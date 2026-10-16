@@ -316,8 +316,11 @@ function finalizeGeminiSchema(schema) {
   }
   if (typeof schema.description !== "string") delete schema.description;
   if (typeof schema.nullable !== "boolean") delete schema.nullable;
-  if (schema.type === "string" && enumValues?.length) schema.enum = enumValues.map(String);
-  else delete schema.enum;
+  if (schema.type === "string" && enumValues?.length) {
+    const values = enumValues.filter((value) => value != null).map(String).filter(Boolean);
+    if (values.length) schema.enum = values;
+    else delete schema.enum;
+  } else delete schema.enum;
   if (schema.type !== "string" || typeof schema.pattern !== "string") delete schema.pattern;
   if (!["number", "integer"].includes(schema.type) || !Number.isFinite(schema.minimum)) delete schema.minimum;
   if (!["number", "integer"].includes(schema.type) || !Number.isFinite(schema.maximum)) delete schema.maximum;
