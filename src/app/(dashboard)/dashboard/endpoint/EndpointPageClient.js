@@ -25,6 +25,7 @@ import styles from "./components/KeyEditor.module.css";
 import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields";
 import { KeyLimitBadge, KeyLimitMeter } from "./components/KeyLimitStatus";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
+import QuotaAccessControls from "./components/QuotaAccessControls";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -706,6 +707,44 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
+  // Save a key's quota-view mode (full | anonymized) for /api/quota.
+  const handleUpdateQuotaAccess = async (id, quotaAccess) => {
+    try {
+      const res = await fetch(`/api/keys/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quotaAccess }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.key) {
+        setKeys(prev => prev.map(k => k.id === id ? { ...k, quotaAccess: data.key.quotaAccess } : k));
+      } else {
+        console.log("Error updating key quota access:", data.error || res.status);
+      }
+    } catch (error) {
+      console.log("Error updating key quota access:", error);
+    }
+  };
+
+  // Save a key's access (restricted flag + allow list).
+  const handleUpdateKeyAccess = async (id, access) => {
+    try {
+      const res = await fetch(`/api/keys/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.key) {
+        setKeys(prev => prev.map(k => k.id === id ? { ...k, access: data.key.access } : k));
+      } else {
+        console.log("Error updating key access:", data.error || res.status);
+      }
+    } catch (error) {
+      console.log("Error updating key access:", error);
+    }
+  };
+
   const handleEditKey = (key) => {
     setEditKey(key);
     setEditName(key.name || "");
@@ -1136,6 +1175,10 @@ export default function APIPageClient({ machineId }) {
                   {key.note && (
                     <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
                   )}
+                  <QuotaAccessControls
+                    apiKey={key}
+                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
+                  />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
