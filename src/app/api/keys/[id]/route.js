@@ -3,6 +3,7 @@ import { deleteApiKey, getApiKeyById, updateApiKey } from "@/lib/localDb";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
+import { QUOTA_ACCESS_MODES } from "@/shared/utils/quotaAccess.js";
 
 // GET /api/keys/[id] - Get single key
 export async function GET(request, { params }) {
@@ -24,7 +25,7 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
-    const { isActive, access, name, note } = body;
+    const { isActive, access, name, note, quotaAccess } = body;
 
     const existing = await getApiKeyById(id);
     if (!existing) {
@@ -61,6 +62,12 @@ export async function PUT(request, { params }) {
     const limits = validateKeyLimitInput(body);
     if (!limits.ok) return NextResponse.json({ error: limits.error }, { status: 400 });
     Object.assign(updateData, limits.value);
+    if (quotaAccess !== undefined) {
+      if (!QUOTA_ACCESS_MODES.includes(quotaAccess)) {
+        return NextResponse.json({ error: "Invalid quotaAccess mode" }, { status: 400 });
+      }
+      updateData.quotaAccess = quotaAccess;
+    }
 
     const updated = await updateApiKey(id, updateData);
 
