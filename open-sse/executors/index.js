@@ -39,8 +39,10 @@ import { DefaultExecutor } from "./default.js";
 import { ClaudeExecutor } from "./claude.js";
 import { MinimaxCodeExecutor } from "./minimax-code.js";
 import { MistralExecutor } from "./mistral.js";
+import { GlmExecutor } from "./glm.js";
 
 const executors = {
+  glm: new GlmExecutor(),
   antigravity: new AntigravityExecutor(),
   azure: new AzureExecutor(),
   claude: new ClaudeExecutor(),
@@ -147,3 +149,4 @@ export { default as TraeExecutor } from "./trae.js";
 export { default as ZedExecutor } from "./zed.js";
 export { default as WindsurfExecutor } from "./windsurf.js";
 export { MistralExecutor } from "./mistral.js";
+export { GlmExecutor } from "./glm.js";

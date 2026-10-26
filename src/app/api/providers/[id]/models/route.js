@@ -109,6 +109,21 @@ async function listModels({ params }, forceRefresh) {
       unsaved: result.unsaved,
       warning: result.warning,
     });
+}
+
+/**
+ * GET /api/providers/[id]/models - Get models list from provider
+ */
+export async function GET(request, { params }) {
+  try {
+    const { id } = await params;
+    const connection = await getProviderConnectionById(id);
+
+    if (!connection) {
+      return NextResponse.json({ error: "Connection not found" }, { status: 404 });
+    }
+
+    return cachedModelList(connection, () => fetchProviderModels(connection));
   } catch (error) {
     console.warn("Failed to fetch provider models", error.name);
     return NextResponse.json({ error: "Failed to fetch provider models" }, { status: 500 });
