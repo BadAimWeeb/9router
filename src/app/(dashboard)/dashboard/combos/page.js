@@ -51,6 +51,7 @@ function normalizeCapEntry(entry) {
 const STRATEGY_OPTIONS = [
   { value: "fallback", label: "Fallback — try in order" },
   { value: "round-robin", label: "Round Robin — rotate" },
+  { value: "sticky-fallback", label: "Sticky Fallback — cache-first" },
   { value: "smart", label: "Smart Router — System One" },
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
@@ -405,6 +406,7 @@ export default function CombosPage() {
             <div className="absolute left-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-[14px] border border-border bg-surface p-3 text-xs leading-relaxed shadow-[var(--lg-shadow)]">
               <dl className="flex flex-col gap-2 text-text-muted">
                 <div><dt className="font-semibold text-text-main">Fallback</dt><dd>Tries models in order; next on failure.</dd></div>
+                <div><dt className="font-semibold text-text-main">Sticky Fallback</dt><dd>Stays on the fallback model to keep its prompt cache warm; repeated failures rotate back to the first model.</dd></div>
                 <div><dt className="font-semibold text-text-main">Round Robin</dt><dd>Rotates models across requests.</dd></div>
                 <div><dt className="font-semibold text-text-main">Smart Router</dt><dd>Picks the best model first; Smart Switch, Strict Lock and Per-Turn preserve cache.</dd></div>
                 <div><dt className="font-semibold text-text-main">Fusion</dt><dd>All models in parallel plus a judge; best quality, highest cost.</dd></div>
