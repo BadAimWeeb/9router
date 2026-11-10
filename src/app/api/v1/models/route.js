@@ -230,6 +230,7 @@ const MODEL_TYPE_TO_KIND = {
   imageToText: "imageToText",
   video: "video",
   systemone: "systemone",
+  realtime: "realtime",
 };
 
 function modelKind(model) {
