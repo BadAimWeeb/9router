@@ -208,7 +208,7 @@ export default function QuotaTable({
 
               {/* Progress + used/total */}
               <div className={`min-w-0 flex-1 ${compact ? "space-y-0.5" : "space-y-1.5"}`}>
-                {!isUnlimited && !isCreditBalance && (
+                {!isUnlimited && !isCreditBalance && !quota.unavailable && (
                 <div
                   role="progressbar"
                   aria-label={`${quota.name} remaining`}
@@ -230,23 +230,27 @@ export default function QuotaTable({
                   <span
                     className="text-text-muted tabular-nums truncate"
                     title={
-                      isUnlimited
+                      quota.unavailable
+                        ? quota.emptyMessage
+                        : isUnlimited
                         ? `${quota.used.toLocaleString()} used · Unlimited`
                         : isCreditBalance
                         ? `Credit balance: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                        : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}`
+                        : `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}`
                     }
                   >
-                    {isUnlimited
+                    {quota.unavailable
+                      ? quota.emptyMessage
+                      : isUnlimited
                       ? `${quota.used.toLocaleString()} used · Unlimited`
                       : isCreditBalance
                       ? `Credit: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                      : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}${
+                      : `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}${
                           quota.unit ? ` ${quota.unit}` : ""
                         }`}
                   </span>
                   <span className={`font-medium tabular-nums ${isUnlimited ? "text-green-600 dark:text-green-400" : isCreditBalance ? "text-blue-600 dark:text-blue-400" : colors.text} shrink-0`}>
-                    {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%`}
+                    {quota.unavailable || isCreditBalance ? "" : isUnlimited ? "Unlimited" : `${quota.remaining}%`}
                   </span>
                 </div>
               </div>
