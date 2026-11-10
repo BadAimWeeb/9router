@@ -285,6 +285,7 @@ const MODEL_TYPE_TO_KIND = {
   // them as LLMs makes clients pick them for chat, where the upstream rejects
   // the protocol with 400 ModelProtocolUnsupported.
   systemone: "systemone",
+  realtime: "realtime",
 };
 
 function modelKind(model) {

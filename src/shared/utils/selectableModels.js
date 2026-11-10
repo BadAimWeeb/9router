@@ -124,7 +124,7 @@ export const liveModelCaps = (model) => {
   };
 };
 
-export const TYPED_KINDS = new Set(["image", "tts", "stt", "embedding", "imageToText", "systemone"]);
+export const TYPED_KINDS = new Set(["image", "tts", "stt", "embedding", "imageToText", "systemone", "realtime"]);
 
 export function buildStandardProviderModels({ alias, hardcodedModels, customModels, modelAliases, kindFilter }) {
   const typed = TYPED_KINDS.has(kindFilter);
