@@ -3,6 +3,18 @@
  * Centralized config for TTS provider UI behavior
  */
 export const TTS_PROVIDER_CONFIG = {
+  "codex": {
+    hasModelSelector: true,
+    defaultModel: "speech",
+    voiceSource: "hardcoded",
+    voicesPerModel: true,
+    defaultFormat: "mp3",
+    formatOptions: [
+      { value: "mp3", label: "MP3 (Binary)" },
+      { value: "wav", label: "WAV (Binary)" },
+      { value: "json", label: "JSON (Base64)" },
+    ],
+  },
   "google-tts": {
     hasLanguageDropdown: false,
     hasModelSelector: false,
@@ -22,6 +34,7 @@ export const TTS_PROVIDER_CONFIG = {
     hasLanguageDropdown: false,
     hasModelSelector: true,
     hasBrowseButton: false,
+    hasVoiceIdInput: true,
     voiceSource: "hardcoded",
     modelKey: "openrouter-tts-models",
     voiceKey: "openrouter-tts-voices",
@@ -68,7 +81,6 @@ export const TTS_PROVIDER_CONFIG = {
     defaultFormat: "wav",
     formatOptions: [
       { value: "wav", label: "WAV (Binary)" },
-      { value: "pcm", label: "PCM (Raw)" },
     ],
   },
   "xai": {
