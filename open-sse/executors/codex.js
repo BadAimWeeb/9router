@@ -62,6 +62,8 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
   "event: response.function_call_arguments.delta",
   '"type":"response.output_text.delta"',
   '"type":"response.function_call_arguments.delta"',
+  "event: response.reasoning",
+  '"type":"response.reasoning',
 ];
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
 const CODEX_MODEL_CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model.";
@@ -557,6 +559,8 @@ export class CodexExecutor extends BaseExecutor {
         if (accountHit) { matched = accountHit; accountFallback = true; break; }
         const retryHit = CODEX_SSE_RETRY_PATTERNS.find(p => lowerText.includes(p));
         if (retryHit) { matched = retryHit; break; }
+        if (/"type"\s*:\s*"(?:function_call|custom_tool_call)"/.test(lowerText)) break;
+        if (/event:\s*response\.(completed|failed|incomplete)|"type"\s*:\s*"response\.(completed|failed|incomplete)"/.test(lowerText)) break;
         if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
       }
     } catch (e) {

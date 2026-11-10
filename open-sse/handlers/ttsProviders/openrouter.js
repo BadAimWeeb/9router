@@ -6,7 +6,8 @@ const { baseUrl, defaultModel, headers } = PROVIDER_MEDIA.openrouter.ttsConfig;
 const { voices } = TTS_MODELS_CONFIG.openrouter;
 
 export default {
-  async synthesize(text, model, credentials, responseFormat, { options = {} } = {}) {
+  supportsUpstreamFormat: true,
+  async synthesize(text, model, credentials, responseFormat, { options = {}, upstreamFormat } = {}) {
     if (!credentials?.apiKey) throw new Error("No OpenRouter API key configured");
 
     // OpenRouter model IDs already contain a slash: vendor/model[/voice].
@@ -31,7 +32,7 @@ export default {
       throw new Error(err?.error?.message || `OpenRouter TTS failed: ${res.status}`);
     }
 
-    if (responseFormat === "json") return responseToBase64(res, format);
+    if (responseFormat === "json" || upstreamFormat) return responseToBase64(res, format);
 
     return {
       success: true,

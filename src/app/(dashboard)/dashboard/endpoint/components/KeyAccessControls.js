@@ -32,8 +32,8 @@ export default function KeyAccessControls({ access, onChange, pickerOpen, setPic
   const [activeProviders, setActiveProviders] = useState([]);
   const [modelAliases, setModelAliases] = useState({});
 
-  const openPicker = async () => {
-    setPickerOpen(true);
+  const openPicker = async (kind = "llm") => {
+    setPickerOpen(kind);
     // Same sources the combo editor feeds the picker with.
     try {
       const [providersRes, aliasRes] = await Promise.all([fetch("/api/providers"), fetch("/api/models/alias")]);
@@ -81,9 +81,20 @@ export default function KeyAccessControls({ access, onChange, pickerOpen, setPic
               </button>
             </span>
           ))}
-          <Button size="sm" variant="secondary" icon="add" onClick={openPicker}>
+          <button
+            onClick={() => openPicker()}
+            className="flex items-center gap-0.5 rounded-xl border border-dashed border-black/10 px-2 py-0.5 text-xs font-medium text-primary hover:border-brand-500/50 dark:border-white/10"
+          >
+            <span className="material-symbols-outlined leading-none" style={{ fontSize: "14px" }}>add</span>
             Add combo or model
-          </Button>
+          </button>
+          <button
+            onClick={() => openPicker("realtime")}
+            className="flex items-center gap-0.5 rounded-xl border border-dashed border-black/10 px-2 py-0.5 text-xs font-medium text-primary hover:border-brand-500/50 dark:border-white/10"
+          >
+            <span className="material-symbols-outlined leading-none" style={{ fontSize: "14px" }}>add</span>
+            Add realtime model
+          </button>
         </div>
       )}
       {/* The picker must be outside the inert, scrollable parent dialog. */}
@@ -97,7 +108,8 @@ export default function KeyAccessControls({ access, onChange, pickerOpen, setPic
           onDeselectBatch={(models) => select(models, false)}
           activeProviders={activeProviders}
           modelAliases={modelAliases}
-          title="Allowed combos and models"
+          title={`Allowed for "${apiKey.name}"`}
+          kindFilter={pickerOpen === "realtime" ? "realtime" : null}
           addedModelValues={access.allow}
           closeOnSelect={false}
         />,
