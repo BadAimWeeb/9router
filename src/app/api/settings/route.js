@@ -16,7 +16,7 @@ const SETTINGS_RESPONSE_HEADERS = {
 };
 
 // Secrets must never be mass-assigned from request body (CWE-915)
-const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted", "keyModelGroups"];
 
 function publicSettings(settings) {
   const { password, oidcClientSecret, ...safeSettings } = withoutPasswordInputs(settings);
