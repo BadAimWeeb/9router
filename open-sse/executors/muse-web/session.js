@@ -4,6 +4,8 @@
 // without notice. Keep upstream-specific constants in this module so that a
 // site update is a one-file fix.
 
+import { toPlaywrightCookies } from "../../utils/webCookieAuth.js";
+
 const SITE = "https://muse.ai";
 const NEW_THREAD_URL = `${SITE}/thread/new`;
 const SESSION_API = `${SITE}/api/session`;
@@ -92,16 +94,7 @@ export function missingSessionCookies(pairs) {
  * Domain makes Chrome reject the whole batch with "Invalid cookie fields".
  */
 export function toMuseCookies(header) {
-  return parseCookiePairs(header).map(({ name, value }) => ({
-    name,
-    value,
-    domain: name.startsWith("__Host-") ? "muse.ai" : ".muse.ai",
-    path: "/",
-    secure: true,
-    httpOnly: false,
-    sameSite: "Lax",
-    expires: -1,
-  }));
+  return toPlaywrightCookies(header, ".muse.ai");
 }
 
 function readSetCookies(response) {
