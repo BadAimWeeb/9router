@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getApiKeys, createApiKey } from "@/lib/localDb";
+import { getApiKeys, createApiKey, updateApiKey } from "@/lib/localDb";
 import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
@@ -26,7 +26,10 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { name } = body;
+    const { name, promptRetentionEnabled } = body;
+    if (Object.hasOwn(body, "promptRetentionEnabled") && typeof promptRetentionEnabled !== "boolean") {
+      return NextResponse.json({ error: "promptRetentionEnabled must be a boolean" }, { status: 400 });
+    }
 
     if (!name) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
@@ -37,13 +40,17 @@ export async function POST(request) {
 
     // Always get machineId from server
     const machineId = await getConsistentMachineId();
-    const apiKey = await createApiKey(name, machineId, limits.value);
+    let apiKey = await createApiKey(name, machineId, limits.value);
+    if (promptRetentionEnabled === true) {
+      apiKey = await updateApiKey(apiKey.id, { promptRetentionEnabled });
+    }
 
     return NextResponse.json({
       key: apiKey.key,
       name: apiKey.name,
       id: apiKey.id,
       machineId: apiKey.machineId,
+      promptRetentionEnabled: apiKey.promptRetentionEnabled,
     }, { status: 201 });
   } catch (error) {
     console.log("Error creating key:", error);
