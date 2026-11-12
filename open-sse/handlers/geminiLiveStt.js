@@ -22,6 +22,8 @@ import { decodePcmAudio, MAX_AUDIO_SECONDS } from "./codexSttAudio.js";
 //   - Transcription deltas are kept per-frame (chunks[]) so sttCore can shape
 //     verbose_json segments without fabricating timestamps.
 
+import { extractUsage } from "../utils/usageTracking.js";
+
 const SETUP_TIMEOUT_MS = 10_000;  // open → setupComplete
 const TURN_TIMEOUT_MS = 60_000;   // audio streamed → turnComplete
 const MAX_TIMEOUT_MS = 300_000;   // clamp ceiling for client-supplied lifecycle knobs
@@ -90,7 +92,7 @@ function firstNumberField(formData, key, fallback) {
  *   incremental inputTranscription deltas (sttCore shapes verbose_json from them).
  * @throws {GeminiLiveError} with .status for the sttCore error envelope.
  */
-export async function transcribeGeminiLive({ cfg, file, model, token, formData, mimeType, signal }) {
+export async function transcribeGeminiLive({ cfg, file, model, token, formData, mimeType, signal, onUsage }) {
   const WS = globalThis.WebSocket;
   if (!WS) throw new GeminiLiveError("Gemini Live transport needs global WebSocket (Node >= 22)", 502);
 
@@ -196,6 +198,7 @@ export async function transcribeGeminiLive({ cfg, file, model, token, formData, 
           if (settled) return;
           const frame = parseFrame(ev?.data);
           if (!frame) return;
+          onUsage?.(extractUsage(frame));
 
           if (frame.error) {
             const e = frame.error;
