@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -90,7 +91,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
 
   // noAuth providers — no credential needed
   if (NO_AUTH_PROVIDERS.has(provider)) {
-    const result = await handleImageGenerationCore({
+    const result = await runImageGeneration({
       body,
       modelInfo: { provider, model },
       credentials: null,
@@ -133,7 +134,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
       continue;
     }
 
-    const result = await handleImageGenerationCore({
+    const result = await runImageGeneration({
       body,
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
@@ -156,7 +157,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
           await updateProviderCredentials(credentials.connectionId, { apiKey: refreshedCredentials.apiKey });
         }
       }
-    });
+    }, { provider, model, connectionId: credentials.connectionId, apiKey, endpoint });
 
     if (result.success) return result.response;
 

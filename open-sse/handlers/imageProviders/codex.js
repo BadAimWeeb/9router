@@ -292,13 +292,16 @@ function buildSseResponse(providerResponse, log, onSuccess) {
           onProgress: (info) => send("progress", info),
           onPartialImage: (info) => send("partial_image", info),
         });
+        if (usage && onUsage) await onUsage(usage.tokens);
         if (!b64) {
+          if (onComplete) await onComplete(false);
           send("error", { message: upstreamError || "Codex completed without an image. No upstream image result was provided." });
         } else {
           await onSuccess?.(usage?.tokens);
           send("done", imageResult(nowSec(), [{ b64_json: b64 }], usage));
         }
       } catch (err) {
+        if (onComplete) await onComplete(false);
         send("error", {
           message: err?.message || "Stream failed",
           ...(err?.code ? { code: err.code } : {}),
@@ -393,6 +396,8 @@ export default {
       } catch {
         throw new Error("Codex Images API returned invalid JSON.");
       }
+      const usage = readImageUsage(payload.usage);
+      if (usage && onUsage) await onUsage(usage.tokens);
       const data = Array.isArray(payload?.data) ? payload.data : [];
       if (!data.some((item) => item?.b64_json || item?.url)) {
         const error = payload?.error || {};
@@ -402,7 +407,6 @@ export default {
         }
         throw err;
       }
-      const usage = readImageUsage(payload.usage);
       const result = imageResult(payload.created || nowSec(), data, usage);
       if (streamToClient) {
         await onRequestSuccess?.(usage?.tokens);
@@ -415,6 +419,7 @@ export default {
       return { sseResponse: buildSseResponse(response, log, onRequestSuccess) };
     }
     const { imageB64: b64, usage, error: upstreamError } = await parseStream(response, log);
+    if (usage && onUsage) await onUsage(usage.tokens);
     if (!b64) {
       throw new Error(upstreamError || "Codex completed without an image. No upstream image result was provided.");
     }
