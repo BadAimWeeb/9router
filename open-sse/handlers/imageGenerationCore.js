@@ -25,6 +25,7 @@ function serializeRequestBody(requestBody) {
  * @param {function} [options.onCredentialsRefreshed]
  * @param {function} [options.onRequestSuccess]
  * @param {function} [options.onUsage] - Receives exact provider-reported usage when available
+ * @param {function} [options.onRequestComplete] - Receives the terminal streaming outcome
  * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string }>}
  */
 export async function handleImageGenerationCore({
@@ -37,6 +38,7 @@ export async function handleImageGenerationCore({
   onCredentialsRefreshed,
   onRequestSuccess,
   onUsage,
+  onRequestComplete,
 }) {
   const { provider, model } = modelInfo;
 
@@ -216,7 +218,7 @@ export async function handleImageGenerationCore({
       });
       // The stream reports success only after receiving a final image.
       if (parsed?.sseResponse) {
-        return { success: true, response: parsed.sseResponse };
+        return { success: true, response: parsed.sseResponse, usagePending: true };
       }
     } else {
       parsed = await providerResponse.json();

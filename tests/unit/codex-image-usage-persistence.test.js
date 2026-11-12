@@ -5,6 +5,7 @@ import { handleImageGeneration } from "../../src/sse/handlers/imageGeneration.js
 const mocks = vi.hoisted(() => ({
   saveRequestUsage: vi.fn(),
   clearAccountError: vi.fn(),
+  provider: "codex",
 }));
 
 vi.mock("../../src/sse/services/auth.js", () => ({
@@ -56,6 +57,7 @@ describe("Image usage persistence", () => {
     vi.stubGlobal("fetch", vi.fn());
     mocks.saveRequestUsage.mockResolvedValue(undefined);
     mocks.clearAccountError.mockResolvedValue(undefined);
+    mocks.provider = "codex";
   });
 
   afterEach(() => {
@@ -78,7 +80,7 @@ describe("Image usage persistence", () => {
       provider: "codex", model: "gpt-6-sol-image", connectionId: "connection-a", apiKey: "client-key", endpoint,
       tokens: { prompt_tokens: 321, completion_tokens: 654, total_tokens: 975, cached_tokens: 111, reasoning_tokens: 22 },
       status: "success",
-    });
+    }));
   });
 
   it("records a completed Codex stream without fabricating usage", async () => {
@@ -93,6 +95,27 @@ describe("Image usage persistence", () => {
     const result = await generate("cx/gpt-6-sol-image", { stream: true });
     expect(await result.text()).toContain("event: error");
     expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
+    reportUsage({ prompt_tokens: 3, completion_tokens: 7, secret: "data:image/png;base64,payload" });
+    await complete(false);
+    await complete(true);
+    expect(mocks.saveRequestUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.saveRequestUsage.mock.calls[0][0]).toEqual(expect.objectContaining({
+      tokens: { prompt_tokens: 3, completion_tokens: 7 }, status: "error",
+    }));
+  });
+
+  it("records no-auth image generation without a connection or invented tokens", async () => {
+    mocks.provider = "sdwebui";
+    mocks.handleImageGenerationCore.mockResolvedValue({
+      success: true, response: Response.json({ data: [{ b64_json: "image" }] }),
+    });
+    await handleImageGeneration(new Request("http://localhost/v1/images/generations", {
+      method: "POST", body: JSON.stringify({ model: "sdwebui/sdxl", prompt: "draw" }),
+    }));
+    expect(mocks.saveRequestUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.saveRequestUsage.mock.calls[0][0]).toEqual(expect.objectContaining({
+      provider: "sdwebui", connectionId: undefined, tokens: {}, status: "success",
+    }));
   });
 
   it.each([true, false])("records Antigravity usage without changing the image (nested: %s)", async (nested) => {
