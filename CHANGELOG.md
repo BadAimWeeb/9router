@@ -34,17 +34,16 @@
 - **API keys**: simplify the endpoint key editor — one pause/resume switch per key, a model-scope summary in the key list that opens the editor, and model access, usage limits and expiry saved together in one dialog with only changed fields sent; the model picker opens as a nested dialog so the editor keeps its state. (thanks @miqonee, #6114)
 
 ## Fixes
-- **Dashboard rendering**: drop the full-screen ambient layer — three viewport-sized `blur(72px)` blobs with `will-change: transform` plus a `soft-light` noise overlay kept the GPU process busy on every page (hundreds of percent, under 10 FPS while moving the mouse) even when idle and with reduced motion/transparency; the static stage gradients remain, the poster-light layer stops animating, and `prefers-reduced-transparency` flattens its blend pass. (thanks @jerviscui, #6095)
-- **Dashboard loading**: ship a subset Material Symbols icon font instead of the full 3.8 MB font, defer Google Analytics until the browser is idle, keep provider registry data out of lightweight config imports, import the dashboard layout directly, stop preloading Usage charts on every dashboard page, and skip runtime i18n DOM scanning on English while caching locale files.
-- **Usage performance**: simplify topology effects and particle count with reduced-motion support, batch live SSE updates so period tables/charts recompute only when their data changes, share one relative-time clock, and isolate the Quota auto-refresh countdown.
-- **Dashboard visuals**: replace the animated landing background with static gradients, remove the navigation backdrop blur, drop the scrim backdrop blur and use a fade for modals, and remove the full-viewport light-theme blend layer.
-- **Usage**: sync live topology connections with chat requests — track concurrent requests independently, publish activity separately from batched usage stats, clear a connection as soon as its stream reaches a terminal event without dropping long-running streams, and keep in-flight requests alive with a 15-minute idle timeout.
-- **Usage**: keep provider topology nodes and edges visible during live activity updates — persist the node dimensions React Flow reports and force a DOM re-measure for any node still unmeasured after 250 ms. (thanks @minhtan143, #6092)
-- **Usage**: sort grouped rows by their displayed totals (cost, tokens, requests, last used) instead of the first detail row, sort the grouping column by its displayed name, and sort the Costs view Input and Output headers by the allocated cost fields. (thanks @kalaso, #6103)
-- **Models**: when every active API key is restricted, model tests select a key whose allow list matches the requested model (including the chat context marker), and test errors show under compatible-provider model rows. (thanks @mj10612, #6109)
-- **Providers**: count OAuth connections on API Key provider cards for dual-auth providers such as OpenDesign Go and OpenCode Go/Zen so card stats, status filters and toggles match the detail page. (thanks @hafizhlf, #6112)
-- **Command Code**: send CLI version 1.96.1 in the `x-command-code-version` identity header so requests pass the upstream version gate. (thanks @shroomgaze, #6107)
-  
+- **Usage**: prompt-retention captures no longer break on large Anthropic `/v1/messages` requests. Retained payloads use a dedicated cap (`OBSERVABILITY_RETENTION_MAX_JSON_SIZE`, default 10MB) instead of the 5KB disk-observability limit, so Original/Client/Translated views stay renderable for real Claude Code bodies, and a client disconnect mid-stream now finalizes the capture instead of leaving the response placeholder empty forever.
+- **Usage**: Original and Client views now show the system prompt. Anthropic `/v1/messages` carries it in a top-level `system` field (string or content-block array) that the message extractor ignored; it is prepended as the first system-role message, along with Responses `instructions` and Gemini `systemInstruction`. OpenAI-wire bodies (system already inside `messages[]`) are unchanged.
+
+## Features
+- **Dashboard**: hide the 9Remote and 9English sidebar promo buttons via environment — `NINEROUTER_HIDE_PROMOS=true` hides both, `NINEROUTER_HIDE_9REMOTE=true` / `NINEROUTER_HIDE_9ENGLISH=true` hide one; the flags surface through `/api/settings`.
+- **Endpoint**: restructure the API keys management list — key names gain an inline rename editor (edit icon, Enter saves, Escape cancels; `PUT /api/keys/[id]` accepts a validated name) and delete refreshes the list and consent panel in place.
+- **Usage**: log prompt-retention consent changes with attribution (key name + masked key, never the raw key) — dashboard toggles, key creation, pause/delete revocations, database imports, and server restarts all land in a 200-entry activity ring shown as a collapsible panel on the API Endpoint page and mirrored to the server log as `[PromptRetention]` lines.
+- Add per-API-key opt-in chat prompt/request/response debugging retention, disabled for new and existing keys. Captures stay in process memory for at most one hour, bounded by observability record/JSON limits, and appear in Usage request details only for signed-in dashboard users. Enable "Retain prompts for debugging" on the API Endpoint page, or send `promptRetentionEnabled: true` when creating/updating a key. Enabling a key is sufficient; global observability/logging flags never grant consent.
+- Disabling retention, pausing/deleting a key, importing keys, or restarting clears captured payloads; in-flight requests cannot restore data after revocation. Disk request details now hold metadata only; startup strips legacy request-detail payloads. Automatic unbounded `logs/` request dumps are removed. Previously created log files, external backups, and copies already downloaded by dashboard users are not erased.
+
 # v0.6.2 (2026-12-13)
 
 ## Features
@@ -184,6 +183,32 @@
 - **Proxy Pools**: upload the Cloudflare worker as a hand-built multipart body with an explicit boundary and Content-Type, instead of a `FormData` the patched fetch serialized as `[object FormData]` (415); add the missing id on the status filter select.
 - **CLI Tools**: configure Pi model input, reasoning and thinking-level maps from `/api/models` caps while leaving unsupported levels unset; offer commandcode and claude live catalogs in the Combo and CLI-tool pickers from one shared provider list.
 - **i18n**: translate the leftover Vietnamese quota labels, status messages and auth hints to English.
+
+# v0.5.120-beta.4 (2026-11-11)
+
+## Upstream
+- Rebase third-party and local changes onto decolua/9router `54a88d04` (v0.5.119), preserving upstream transport, live model discovery, thinking-level metadata, and stream sentinel fixes. Replace the superseded v0.5.117-beta.6 release commit.
+
+## Features
+- Log in to web-cookie providers inside Docker through an embedded Chromium viewer, backed by Xvfb and DevTools screencasting with mouse, keyboard, paste, and popup-tab controls. Viewer capabilities expire when login finishes or is cancelled.
+- Add a Browser workspace for independent, resumable browser sessions and persisted profile creation, renaming, and deletion, with an accessible icon toolbar, popup tabs, an address bar, and viewport-fitted streaming.
+- Manage linked API-key model groups and grant individual models, combos, or all models of a provider via `provider/*`.
+- Configure per-model upstream TTS codecs, PCM sample rates and channels; convert PCM to WAV or MP3 instead of returning raw PCM.
+- Add experimental Codex speech synthesis, MP3 and base64 MP3 output, provider realtime websocket routing, and realtime model categories.
+- Support custom OpenRouter speech models and display account credits, applicable budgets, and daily request limits.
+- Expose supported reasoning effort metadata alongside upstream `thinking_levels`.
+
+## Fixes
+- Upgrade direct Anthropic API-key requests to API version 2026-10-21, remove retired sampling parameters and Claude Code beta headers, and refresh the model catalog and key probes. Non-default sampling settings no longer affect these requests.
+- Record TTS, STT, image/video generation, embeddings, and System One decisions (including smart-router evaluations) in usage even when no token counts are returned; retain account/API-key attribution and failed attempts without counting video status polling as generation.
+- Fix Muse Web browser startup and session refresh rejecting `__Host-` cookies with “Invalid cookie fields” by preserving their host-only domain.
+- Display the realtime websocket endpoint, retry stalled initial Codex streams, and handle realtime turn completion.
+- Use the correct Codex speech tester defaults and supported voices.
+- Support OpenRouter models requiring the dedicated speech endpoint.
+- Use client-compatible `-1m` suffixes for Codex extended-context models.
+- Resolve Antigravity search model aliases and default to Gemini 3.8 Flash.
+- Preserve reported cache token usage across response conversions and streaming diagnostics.
+- Update OpenRouter smoke checks to mock the proxy transport boundary now that upstream fetch uses its own undici instance.
 
 # v0.5.119 (2026-11-11)
 
