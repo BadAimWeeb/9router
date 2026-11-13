@@ -25,6 +25,7 @@ import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/const
 import QuotaAccessControls from "./components/QuotaAccessControls";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
+  const [promptRetentionStatus, setPromptRetentionStatus] = useState({});
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -37,6 +38,9 @@ export default function APIPageClient({ machineId }) {
   const [editNote, setEditNote] = useState("");
   const [editError, setEditError] = useState("");
   const [editLimits, setEditLimits] = useState(() => limitFormFromKey(null));
+  // Recent prompt-retention consent changes (ENABLED/DISABLED/revoked).
+  const [retentionEvents, setRetentionEvents] = useState([]);
+  const [showRetentionLog, setShowRetentionLog] = useState(false);
 
   const [requireApiKey, setRequireApiKey] = useState(false);
   const [requireLogin, setRequireLogin] = useState(true);
@@ -260,9 +264,10 @@ export default function APIPageClient({ machineId }) {
   const fetchData = async () => {
     try {
       const fetchKeys = async () => {
-        const res = await fetch("/api/keys");
+        const res = await fetch("/api/keys?retentionEvents=1");
         if (!res.ok) return [];
         const data = await res.json();
+        setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
         return data.keys || [];
       };
 
@@ -674,6 +679,7 @@ export default function APIPageClient({ machineId }) {
               next.delete(id);
               return next;
             });
+            fetchData();
           }
         } catch (error) {
           console.log("Error deleting key:", error);
@@ -691,6 +697,8 @@ export default function APIPageClient({ machineId }) {
       });
       if (res.ok) {
         setKeys(prev => prev.map(k => k.id === id ? { ...k, isActive } : k));
+        // Pausing a key revokes its retained prompts — refresh the consent log.
+        if (!isActive) fetchData();
       }
     } catch (error) {
       console.log("Error toggling key:", error);
@@ -766,6 +774,30 @@ export default function APIPageClient({ machineId }) {
     } catch (error) {
       console.log("Error updating key:", error);
       setEditError("Failed to save key");
+    }
+  };
+
+  const handleUpdatePromptRetention = async (id, promptRetentionEnabled) => {
+    setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: true, error: null } }));
+    try {
+      const res = await fetch(`/api/keys/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ promptRetentionEnabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.key?.promptRetentionEnabled !== "boolean") {
+        throw new Error(data.error || "Failed to update prompt retention");
+      }
+      setKeys(prev => prev.map(key => key.id === id
+        ? { ...key, promptRetentionEnabled: data.key.promptRetentionEnabled }
+        : key));
+      setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: false, error: null } }));
+    } catch (error) {
+      setPromptRetentionStatus(prev => ({
+        ...prev,
+        [id]: { saving: false, error: error.message || "Failed to update prompt retention" },
+      }));
     }
   };
 
@@ -1148,6 +1180,27 @@ export default function APIPageClient({ machineId }) {
                   {key.note && (
                     <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
                   )}
+                  <div className="mt-3">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={key.promptRetentionEnabled === true}
+                        disabled={promptRetentionStatus[key.id]?.saving === true}
+                        onChange={(event) => handleUpdatePromptRetention(key.id, event.target.checked)}
+                        aria-describedby={`prompt-retention-description-${key.id}`}
+                        className="accent-primary"
+                      />
+                      Retain prompts for debugging
+                      {promptRetentionStatus[key.id]?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
+                    </label>
+                    <p id={`prompt-retention-description-${key.id}`} className="text-xs text-text-muted mt-1">
+                      For this key only, prompts and request/response debugging data are held in memory for up to one hour,
+                      cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.
+                    </p>
+                    {promptRetentionStatus[key.id]?.error && (
+                      <p role="alert" className="text-xs text-red-500 mt-1">{promptRetentionStatus[key.id].error}</p>
+                    )}
+                  </div>
                   <QuotaAccessControls
                     apiKey={key}
                     onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
@@ -1212,6 +1265,35 @@ export default function APIPageClient({ machineId }) {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Prompt retention consent activity */}
+        {retentionEvents.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-border">
+            <button
+              onClick={() => setShowRetentionLog(prev => !prev)}
+              className="flex items-center gap-1.5 text-sm text-text-muted hover:text-text-main transition-colors"
+            >
+              <span className={`material-symbols-outlined text-[16px] transition-transform ${showRetentionLog ? "rotate-90" : ""}`}>chevron_right</span>
+              Prompt retention activity
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-surface-2 text-text-muted">{retentionEvents.length}</span>
+            </button>
+            {showRetentionLog && (
+              <ul className="mt-2 flex flex-col gap-1 max-h-48 overflow-y-auto">
+                {retentionEvents.map((event, i) => (
+                  <li key={`${event.at}-${event.keyId}-${i}`} className="text-xs text-text-muted flex items-center gap-2 flex-wrap">
+                    <span className={`font-medium ${event.enabled ? "text-green-600 dark:text-green-400" : "text-orange-500"}`}>
+                      {event.enabled ? "Enabled" : "Disabled"}
+                    </span>
+                    <span className="text-text-main">{event.keyName || event.keyId}</span>
+                    {event.maskedKey && <code className="font-mono">{event.maskedKey}</code>}
+                    {event.source && <span className="px-1.5 py-0.5 rounded bg-surface-2 text-[10px]">{event.source}</span>}
+                    <span>{new Date(event.at).toLocaleString()}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </Card>
