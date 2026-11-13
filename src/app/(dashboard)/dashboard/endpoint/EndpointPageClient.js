@@ -38,6 +38,9 @@ export default function APIPageClient({ machineId }) {
   const [editNote, setEditNote] = useState("");
   const [editError, setEditError] = useState("");
   const [editLimits, setEditLimits] = useState(() => limitFormFromKey(null));
+  // Recent prompt-retention consent changes (ENABLED/DISABLED/revoked).
+  const [retentionEvents, setRetentionEvents] = useState([]);
+  const [showRetentionLog, setShowRetentionLog] = useState(false);
 
   const [requireApiKey, setRequireApiKey] = useState(false);
   const [requireLogin, setRequireLogin] = useState(true);
@@ -261,9 +264,10 @@ export default function APIPageClient({ machineId }) {
   const fetchData = async () => {
     try {
       const fetchKeys = async () => {
-        const res = await fetch("/api/keys");
+        const res = await fetch("/api/keys?retentionEvents=1");
         if (!res.ok) return [];
         const data = await res.json();
+        setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
         return data.keys || [];
       };
 
@@ -675,6 +679,7 @@ export default function APIPageClient({ machineId }) {
               next.delete(id);
               return next;
             });
+            fetchData();
           }
         } catch (error) {
           console.log("Error deleting key:", error);
@@ -692,6 +697,8 @@ export default function APIPageClient({ machineId }) {
       });
       if (res.ok) {
         setKeys(prev => prev.map(k => k.id === id ? { ...k, isActive } : k));
+        // Pausing a key revokes its retained prompts — refresh the consent log.
+        if (!isActive) fetchData();
       }
     } catch (error) {
       console.log("Error toggling key:", error);
@@ -1258,6 +1265,35 @@ export default function APIPageClient({ machineId }) {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Prompt retention consent activity */}
+        {retentionEvents.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-border">
+            <button
+              onClick={() => setShowRetentionLog(prev => !prev)}
+              className="flex items-center gap-1.5 text-sm text-text-muted hover:text-text-main transition-colors"
+            >
+              <span className={`material-symbols-outlined text-[16px] transition-transform ${showRetentionLog ? "rotate-90" : ""}`}>chevron_right</span>
+              Prompt retention activity
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-surface-2 text-text-muted">{retentionEvents.length}</span>
+            </button>
+            {showRetentionLog && (
+              <ul className="mt-2 flex flex-col gap-1 max-h-48 overflow-y-auto">
+                {retentionEvents.map((event, i) => (
+                  <li key={`${event.at}-${event.keyId}-${i}`} className="text-xs text-text-muted flex items-center gap-2 flex-wrap">
+                    <span className={`font-medium ${event.enabled ? "text-green-600 dark:text-green-400" : "text-orange-500"}`}>
+                      {event.enabled ? "Enabled" : "Disabled"}
+                    </span>
+                    <span className="text-text-main">{event.keyName || event.keyId}</span>
+                    {event.maskedKey && <code className="font-mono">{event.maskedKey}</code>}
+                    {event.source && <span className="px-1.5 py-0.5 rounded bg-surface-2 text-[10px]">{event.source}</span>}
+                    <span>{new Date(event.at).toLocaleString()}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </Card>

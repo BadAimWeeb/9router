@@ -3,17 +3,23 @@ import { getApiKeys, createApiKey, updateApiKey } from "@/lib/localDb";
 import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/keys - List API keys
-export async function GET() {
+// GET /api/keys - List API keys. `?retentionEvents=1` appends the recent
+// prompt-retention consent change log (newest first, capped ring).
+export async function GET(request) {
   try {
     const keys = await getApiKeys();
     // Current-period usage for the dashboard meter; only keys with a limit/expiry.
     for (const k of keys) {
       const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
       k.limitStatus = keyLimitStatus(k, usage);
+    }
+    if (new URL(request?.url || "http://localhost").searchParams.get("retentionEvents") === "1") {
+      const { getRetentionEvents } = await import("@/lib/promptRetention.js");
+      return NextResponse.json({ keys, retentionEvents: getRetentionEvents({ limit: 50 }) });
     }
     return NextResponse.json({ keys });
   } catch (error) {
@@ -43,6 +49,7 @@ export async function POST(request) {
     let apiKey = await createApiKey(name, machineId, limits.value);
     if (promptRetentionEnabled === true) {
       apiKey = await updateApiKey(apiKey.id, { promptRetentionEnabled });
+      recordRetentionChange(apiKey.id, apiKey.name, maskKeyForDisplay(apiKey.key), true, "key-created");
     }
 
     return NextResponse.json({

@@ -4,6 +4,7 @@ import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 import { QUOTA_ACCESS_MODES } from "@/shared/utils/quotaAccess.js";
+import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 // GET /api/keys/[id] - Get single key
 export async function GET(request, { params }) {
@@ -75,6 +76,14 @@ export async function PUT(request, { params }) {
 
     const updated = await updateApiKey(id, updateData);
 
+    if (updated && Object.hasOwn(updateData, "promptRetentionEnabled")) {
+      recordRetentionChange(id, updated.name, maskKeyForDisplay(updated.key), updated.promptRetentionEnabled === true, "dashboard");
+    }
+    // Pausing a key revokes its retained prompts — record the consent loss.
+    if (updated && updateData.isActive === false && updated.promptRetentionEnabled === true) {
+      recordRetentionChange(id, updated.name, maskKeyForDisplay(updated.key), false, "key-paused");
+    }
+
     return NextResponse.json({ key: updated });
   } catch (error) {
     console.log("Error updating key:", error);
@@ -87,9 +96,15 @@ export async function DELETE(request, { params }) {
   try {
     const { id } = await params;
 
+    const existing = await getApiKeyById(id);
     const deleted = await deleteApiKey(id);
     if (!deleted) {
       return NextResponse.json({ error: "Key not found" }, { status: 404 });
+    }
+
+    // Deleting a key revokes any retained prompts for it — record the consent loss.
+    if (existing?.promptRetentionEnabled === true) {
+      recordRetentionChange(id, existing.name, maskKeyForDisplay(existing.key), false, "key-deleted");
     }
 
     return NextResponse.json({ message: "Key deleted successfully" });
