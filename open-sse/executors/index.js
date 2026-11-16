@@ -41,8 +41,10 @@ import { MinimaxCodeExecutor } from "./minimax-code.js";
 import { DevinCliExecutor } from "./devin-cli.js";
 import { MistralExecutor } from "./mistral.js";
 import { GlmExecutor } from "./glm.js";
+import { CohereExecutor } from "./cohere.js";
 
 const executors = {
+  cohere: new CohereExecutor(),
   glm: new GlmExecutor(),
   antigravity: new AntigravityExecutor(),
   azure: new AzureExecutor(),
