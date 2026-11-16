@@ -179,7 +179,17 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
 
   // Auto-strip media blocks the model can't read (vision/audio/pdf) before translation.
   if (!passthrough) {
-    const caps = getCapabilitiesForModel(provider, model);
+    let caps = getCapabilitiesForModel(provider, model);
+    if (provider === "cohere" || provider === "pollinations") {
+      try {
+        const resolveModels = provider === "cohere" ? resolveCohereModels : resolvePollinationsModels;
+        const { models } = await resolveModels(credentials, { proxyOptions: credentials?.providerSpecificData || {} });
+        const live = models.find(entry => entry.id === stripThinkingSuffix(model) || entry.aliases?.includes(stripThinkingSuffix(model)));
+        if (live?.capabilities) caps = { ...caps, ...live.capabilities };
+      } catch (error) {
+        log?.warn?.("MODELS", `${provider} catalog unavailable: ${error.message}`);
+      }
+    }
     if (stripUnsupportedModalities(body, sourceFormat, caps)) {
       log?.debug?.("MODALITY", `stripped unsupported media for ${provider}/${model}`);
     }
