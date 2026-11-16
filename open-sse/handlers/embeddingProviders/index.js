@@ -6,6 +6,8 @@ import openaiCompatNode from "./openaiCompatNode.js";
 import selfhostedEmbedding from "./selfhostedEmbedding.js";
 import ollamaLocal from "./ollamaLocal.js";
 import voyage from "./voyage.js";
+import cohere from "./cohere.js";
+import pollinations from "./pollinations.js";
 
 const OPENAI_COMPAT_PROVIDERS = [
   "openai", "openrouter", "mistral", "fireworks",
@@ -14,6 +16,8 @@ const OPENAI_COMPAT_PROVIDERS = [
 ];
 
 const ADAPTERS = {
+  cohere,
+  pollinations,
   ...Object.fromEntries(OPENAI_COMPAT_PROVIDERS.map((id) => [id, createOpenAIEmbeddingAdapter(id)])),
   gemini,
   google_ai_studio: gemini,

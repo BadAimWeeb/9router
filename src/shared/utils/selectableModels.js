@@ -269,7 +269,7 @@ export function buildModelGroups({
       return;
     }
 
-    if (providerInfo.passthroughModels) {
+    if (providerInfo.passthroughModels && !["cohere", "pollinations"].includes(providerId)) {
       const aliasModels = Object.entries(modelAliasesSafe)
         .filter(([, fullModel]) => fullModel.startsWith(`${alias}/`))
         .map(([aliasName, fullModel]) => ({

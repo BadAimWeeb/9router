@@ -119,11 +119,15 @@ export async function GET(request, { params }) {
     const { id } = await params;
     const connection = await getProviderConnectionById(id);
 
+    if (!connection && id === "pollinations") {
+      return NextResponse.json({ provider: id, ...await resolvePollinationsModels() });
+    }
+
     if (!connection) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    return cachedModelList(connection, () => fetchProviderModels(connection));
+    return await cachedModelList(connection, () => fetchProviderModels(connection));
   } catch (error) {
     console.warn("Failed to fetch provider models", error.name);
     return NextResponse.json({ error: "Failed to fetch provider models" }, { status: 500 });

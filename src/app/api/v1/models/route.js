@@ -30,6 +30,8 @@ import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCap
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { fetchOpencodeLiveModels, openCodeFreeLimits } from "@/app/api/providers/suggested-models/filters.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
+import { resolveCohereModels } from "open-sse/services/cohereModels.js";
+import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 
 export { resetOpencodeModelsCache } from "@/app/api/providers/suggested-models/filters.js";
 
