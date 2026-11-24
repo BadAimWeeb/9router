@@ -15,6 +15,7 @@ import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
+import { getApiKeyByKey } from "@/lib/localDb";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
@@ -31,7 +32,7 @@ import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
-import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
@@ -74,8 +75,13 @@ export async function handleChat(request, clientRawRequest = null) {
   // Claude Code marks a 1M-context request as `<model>[1m]`; the marker matches
   // no combo, alias or provider/model pair, so it must not reach resolution.
   // The capability travels in the anthropic-beta header, forwarded as-is.
-  const { model: originalModel, contextMarker: originalMarker } = stripModelContextMarker(body.model);
-  if (originalMarker) body.model = originalModel;
+  // Codex extended-context catalog ids use the `-1m` suffix, so a `[1m]` marker
+  // on a model that has a `-1m` variant is normalized onto that id; other
+  // markers (e.g. Claude `claude-opus-5[1m]`) are just stripped — the beta
+  // header carries the capability.
+  const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
+  if (contextMarker) body.model = modelStr;
+  let announceMarker = contextMarker || null;
 
   const compactModel = getClaudeCompactModel(clientRawRequest, body);
   // This per-client preference is private to the gateway, including on normal turns.
@@ -92,6 +98,13 @@ export async function handleChat(request, clientRawRequest = null) {
   // Log API key (masked)
   const authHeader = request.headers.get("Authorization");
   const apiKey = extractApiKey(request);
+  // One fetch per request: drives the 1m announcement, token-saver override and
+  // custom prompt override below.
+  const keyRecord = await resolveApiKeyRecord(apiKey);
+  if (contextMarker && contextMarker.toLowerCase() === "1m" && hasOneMCatalogVariant(modelStr)) {
+    body.model = `${modelStr}-1m`;
+    announceMarker = null;
+  }
   if (authHeader && apiKey) {
     const masked = log.maskKey(apiKey);
     log.debug("AUTH", `API Key: ${masked}`);
@@ -320,6 +333,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     const { active, presets } = chatSettings.customPromptConfig || {};
     const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
+    // Per-key overrides: tokenSaverOverride "off" forces every saver off for
+    // this key; customPromptOverride replaces the global custom prompt pair.
+    const keyFlags = resolveKeyFeatureFlags(keyRecord, chatSettings);
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
@@ -331,18 +347,17 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       userAgent,
       apiKey,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
-      rtkEnabled: !!chatSettings.rtkEnabled,
-      headroomEnabled: !!chatSettings.headroomEnabled,
+      rtkEnabled: keyFlags.rtkEnabled,
+      headroomEnabled: keyFlags.headroomEnabled,
       headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
       headroomTimeoutMs: chatSettings.headroomTimeoutMs,
-      cavemanEnabled: !!chatSettings.cavemanEnabled,
+      cavemanEnabled: keyFlags.cavemanEnabled,
       cavemanLevel: chatSettings.cavemanLevel || "full",
-      ponytailEnabled: !!chatSettings.ponytailEnabled,
+      ponytailEnabled: keyFlags.ponytailEnabled,
       ponytailLevel: chatSettings.ponytailLevel || "full",
-      customPromptEnabled: !!chatSettings.customPromptEnabled,
-      customPrompt: promptPreset?.system ?? chatSettings.customPrompt ?? "",
-      customPromptPairs: promptPreset?.pairs,
+      customPromptEnabled: keyFlags.customPromptEnabled,
+      customPrompt: keyFlags.customPrompt,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

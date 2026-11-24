@@ -106,13 +106,14 @@ export async function getKeyAccessContext(request) {
   if (!record) return null;
   const denied = await checkKeyLimits(record);
   const restricted = !!record.access?.restricted;
-  if (!restricted && !denied) return null;
+  if (!restricted && !denied && record.announce1mVariants !== true) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
     restricted,
     denied,
     allow: record.access?.allow || [],
+    announce1mVariants: record.announce1mVariants === true,
     _sets: null,
   };
 }
@@ -263,20 +264,42 @@ export async function filterAdapterModels(ctx, augmented, original) {
 export async function filterModelsListForKey(ctx, list) {
   if (!ctx?.restricted || !Array.isArray(list)) return list;
   const sets = await getAllowSets(ctx);
+  // Hand-built contexts (tests, internal callers) omit `restricted` and keep the
+  // historical enforcing behavior; only getKeyAccessContext explicitly marks
+  // unrestricted+opted-in keys with restricted: false.
+  const enforce = ctx.restricted !== false;
+  // Keys that opted in see Codex extended-context variants under their `[1m]`
+  // marker form; the `-1m` ids are hidden so exactly one variant is listed.
+  const announce1m = ctx.announce1mVariants === true;
   const out = [];
   for (const entry of list) {
     if (!entry?.id) continue;
     if (entry.owned_by === KEY_ACCESS_COMBO_OWNER) {
-      if (sets.combos.has(lower(entry.id))) out.push(entry);
+      if (!enforce || sets.combos.has(lower(entry.id))) out.push(entry);
       continue;
     }
     const info = await getModelInfo(entry.id);
     if (!info?.provider) continue;
-    if (KEY_ACCESS_PROVIDER_AS_MODEL_KINDS.includes(entry.kind)) {
-      if (sets.providers.has(lower(info.provider)) || sets.modelProviders.has(lower(info.provider))) out.push(entry);
+    if (announce1m && info.provider === "codex" && /[a-z0-9]-1m$/i.test(info.model)) {
+      const markerEntry = { ...entry, id: `${entry.id.slice(0, -3)}[1m]` };
+      if (enforce) {
+        if (sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model))) {
+          out.push({ ...markerEntry, owned_by: entry.owned_by });
+        }
+      } else {
+        out.push(markerEntry);
+      }
       continue;
     }
-    if (sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model))) out.push(entry);
+    if (enforce) {
+      if (KEY_ACCESS_PROVIDER_AS_MODEL_KINDS.includes(entry.kind)) {
+        if (sets.providers.has(lower(info.provider)) || sets.modelProviders.has(lower(info.provider))) out.push(entry);
+        continue;
+      }
+      if (sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model))) out.push(entry);
+      continue;
+    }
+    out.push(entry);
   }
   return out;
 }
