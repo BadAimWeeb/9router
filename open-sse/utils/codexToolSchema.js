@@ -43,53 +43,47 @@ function hasLookaround(pattern) {
   return false;
 }
 
-// Copy-on-write walk: returns the original reference when nothing changed, so
-// untouched schemas keep object identity and callers can cheaply detect a no-op.
-// `properties`, `$defs`, and `definitions` are schema maps whose keys are
-// arbitrary names (which may themselves be "pattern" or "uniqueItems") and must
-// not be read as schema keywords; `default` and `enum` hold literal data and are
-// preserved verbatim without recursion. Every other key recurses as a schema node.
-function stripNode(node, stats) {
+// Only schema-bearing keywords recurse: annotations and literal values are data.
+const SCHEMA_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]);
+const SCHEMA_CHILDREN = new Set([
+  "items", "prefixItems", "additionalItems", "contains", "additionalProperties",
+  "unevaluatedItems", "unevaluatedProperties", "propertyNames", "allOf", "anyOf",
+  "oneOf", "not", "if", "then", "else", "contentSchema",
+]);
+
+// Copy only changed paths, retaining identity (and avoiding copies) on a no-op.
+function stripNode(node, stats, schemaMap = false) {
   if (Array.isArray(node)) {
-    let changed = false;
-    const next = node.map((item) => {
-      const cleaned = stripNode(item, stats);
-      if (cleaned !== item) changed = true;
-      return cleaned;
-    });
-    return changed ? next : node;
+    let next;
+    for (let i = 0; i < node.length; i++) {
+      const cleaned = stripNode(node[i], stats);
+      if (cleaned !== node[i]) {
+        next ??= node.slice();
+        next[i] = cleaned;
+      }
+    }
+    return next ?? node;
   }
   if (!node || typeof node !== "object") return node;
 
-  let changed = false;
-  const next = {};
-  for (const [key, value] of Object.entries(node)) {
-    if ((key === "pattern" && (hasUnicodePropertyEscape(value) || hasLookaround(value))) || key === "uniqueItems") {
+  let next;
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (!schemaMap && ((key === "pattern" && (hasUnicodePropertyEscape(value) || hasLookaround(value))) || key === "uniqueItems")) {
       stats.removed++;
-      changed = true;
+      next ??= { ...node };
+      delete next[key];
       continue;
     }
-    if ((key === "properties" || key === "$defs" || key === "definitions") && value && typeof value === "object" && !Array.isArray(value)) {
-      let mapChanged = false;
-      const mapped = {};
-      for (const [entryKey, entrySchema] of Object.entries(value)) {
-        const cleaned = stripNode(entrySchema, stats);
-        if (cleaned !== entrySchema) mapChanged = true;
-        mapped[entryKey] = cleaned;
-      }
-      if (mapChanged) changed = true;
-      next[key] = mapChanged ? mapped : value;
-      continue;
+    const cleaned = schemaMap || SCHEMA_CHILDREN.has(key)
+      ? stripNode(value, stats)
+      : SCHEMA_MAPS.has(key) ? stripNode(value, stats, true) : value;
+    if (cleaned !== value) {
+      next ??= { ...node };
+      Object.defineProperty(next, key, { value: cleaned, enumerable: true, configurable: true, writable: true });
     }
-    if (key === "default" || key === "enum") {
-      next[key] = value;
-      continue;
-    }
-    const cleaned = stripNode(value, stats);
-    if (cleaned !== value) changed = true;
-    next[key] = cleaned;
   }
-  return changed ? next : node;
+  return next ?? node;
 }
 
 // Remove the unsupported constraints Codex's validator rejects while preserving

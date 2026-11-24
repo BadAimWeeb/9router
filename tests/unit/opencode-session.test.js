@@ -207,16 +207,16 @@ describe("OpenCode Free User-Agent Validation", () => {
   it("defaults User-Agent to the v2 CLI form for non-opencode downstream clients", () => {
     const executor = getExecutor("opencode");
     const headersNoUa = executor.buildHeaders({});
-    expect(headersNoUa["User-Agent"]).toBe("opencode/latest/2.0.26/cli");
+    expect(headersNoUa["User-Agent"]).toBe("opencode/latest/2.3.2/cli");
 
     const headersClaude = executor.buildHeaders({ rawHeaders: { "user-agent": "Claude-Code/1.0" } });
-    expect(headersClaude["User-Agent"]).toBe("opencode/latest/2.0.26/cli");
+    expect(headersClaude["User-Agent"]).toBe("opencode/latest/2.3.2/cli");
   });
 
   it("replaces v1-style opencode User-Agents, which upstream now rejects with 403", () => {
     const executor = getExecutor("opencode");
     for (const ua of ["opencode", "opencode/1.15.0", "opencode/1.18.31 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14"]) {
-      expect(executor.buildHeaders({ rawHeaders: { "user-agent": ua } })["User-Agent"]).toBe("opencode/latest/2.0.26/cli");
+      expect(executor.buildHeaders({ rawHeaders: { "user-agent": ua } })["User-Agent"]).toBe("opencode/latest/2.3.2/cli");
     }
   });
 
@@ -278,6 +278,37 @@ describe("OpenCode Stable Session Reuse (429 follow-up)", () => {
 
     expect(forKey("user-A")).not.toBe(forKey("user-B"));
     expect(forKey("user-A")).toMatch(OPENCODE_SESSION_RE);
+  });
+
+  it("isolates stable sessions by named client and generic User-Agent", () => {
+    const credentials = anonymousCredentials("shared-client-key");
+    expect(stableSessionId(credentials, "claude")).not.toBe(stableSessionId(credentials, "codex"));
+    expect(stableSessionId(credentials, "claude")).toBe(stableSessionId(credentials, "claude"));
+    const forUa = (ua) => stableSessionId({ ...credentials, rawHeaders: { ...credentials.rawHeaders, "UsEr-AgEnT": ua } });
+    expect(forUa("CherryStudio/1.0")).not.toBe(forUa("chatbox/2.3"));
+    expect(forUa("CherryStudio/1.0")).toBe(forUa("CherryStudio/1.0"));
+  });
+
+  it.each([null, "foreign-session"])("isolates managed and hinted sessions by generic client (%s)", (providerSessionId) => {
+    const executor = getExecutor("opencode");
+    const forUa = (ua) => executor.prepareRequestCredentials({
+      body: { messages: [{ role: "user", content: "hello" }] },
+      credentials: makeCredentials({ rawHeaders: { "User-Agent": ua } }),
+      providerSessionId,
+      clientTool: null,
+    })._opencodeSession;
+    expect(forUa("app-A")).not.toBe(forUa("app-B"));
+    expect(forUa("app-A")).toBe(forUa("app-A"));
+    expect(forUa("app-A")).toMatch(OPENCODE_SESSION_RE);
+  });
+
+  it("preserves a native session regardless of downstream client", () => {
+    const executor = getExecutor("opencode");
+    const session = generateSessionId();
+    for (const clientTool of [null, "claude", "codex"]) {
+      const result = executor.prepareRequestCredentials({ body: {}, credentials: makeCredentials({ rawHeaders: { "x-opencode-session": session } }), providerSessionId: null, clientTool });
+      expect(result._opencodeSession).toBe(session);
+    }
   });
 
   it("exposes the stable session helper directly", () => {
