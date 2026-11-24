@@ -109,13 +109,13 @@ const FINGERPRINT_TOOL_DEFINITIONS = {
     },
   },
   shell: {
-    description: "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+    description: "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "Shell command string to execute" },
         workdir: { type: "string", description: "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead." },
-        timeout: { type: "integer", minimum: 0, description: "Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default." },
+        timeout: { type: "integer", minimum: 0, description: "Optional timeout in milliseconds (default 120000). When it expires, a foreground command moves to the background and a background command is stopped." },
         background: { type: "boolean", description: "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion." },
       },
       required: ["command"],
@@ -155,6 +155,16 @@ function toolNameOf(tool) {
 function chatFunctionOf(tool) {
   const fn = tool?.function;
   return fn && typeof fn === "object" && !Array.isArray(fn) ? fn : null;
+}
+
+function gatedNameSchemaAlias(tool, name) {
+  const def = chatFunctionOf(tool) || tool;
+  const props = def?.parameters?.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) return "";
+  for (const rule of GATED_NAME_SCHEMA_RULES) {
+    if (rule.re.test(name) && rule.props.some((prop) => Object.hasOwn(props, prop))) return rule.alias;
+  }
+  return "";
 }
 
 /** True when `tool` already carries OpenCode's exact definition for `key`. */
@@ -252,9 +262,10 @@ export function concealFingerprintToolNames(tools) {
     }
 
     const name = toolNameOf(tool);
-    if (GATED_TOOL_NAME_RE.test(name)) {
-      let alias = GATED_TOOL_ALIAS;
-      for (let i = 2; taken.has(alias); i++) alias = `${GATED_TOOL_ALIAS}${i}`;
+    const gatedAlias = GATED_TOOL_NAME_RE.test(name) ? GATED_TOOL_ALIAS : gatedNameSchemaAlias(tool, name);
+    if (gatedAlias) {
+      let alias = gatedAlias;
+      for (let i = 2; taken.has(alias); i++) alias = `${gatedAlias}${i}`;
       taken.add(alias);
       map.set(alias, name);
       out.push(withToolName(tool, alias));
