@@ -14,6 +14,7 @@ import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
+import { getApiKeyByKey } from "@/lib/localDb";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
@@ -27,7 +28,7 @@ import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
-import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 
@@ -57,8 +58,13 @@ export async function handleChat(request, clientRawRequest = null) {
   // Claude Code marks a 1M-context request as `<model>[1m]`; the marker matches
   // no combo, alias or provider/model pair, so it must not reach resolution.
   // The capability travels in the anthropic-beta header, forwarded as-is.
+  // Codex extended-context catalog ids use the `-1m` suffix, so a `[1m]` marker
+  // on a model that has a `-1m` variant is normalized onto that id; other
+  // markers (e.g. Claude `claude-opus-5[1m]`) are just stripped — the beta
+  // header carries the capability.
   const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
   if (contextMarker) body.model = modelStr;
+  let announceMarker = contextMarker || null;
 
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
   const sessionId = session?.sessionId || null;
@@ -68,6 +74,13 @@ export async function handleChat(request, clientRawRequest = null) {
   // Log API key (masked)
   const authHeader = request.headers.get("Authorization");
   const apiKey = extractApiKey(request);
+  // One fetch per request: drives the 1m announcement, token-saver override and
+  // custom prompt override below.
+  const keyRecord = await resolveApiKeyRecord(apiKey);
+  if (contextMarker && contextMarker.toLowerCase() === "1m" && hasOneMCatalogVariant(modelStr)) {
+    body.model = `${modelStr}-1m`;
+    announceMarker = null;
+  }
   if (authHeader && apiKey) {
     const masked = log.maskKey(apiKey);
     log.debug("AUTH", `API Key: ${masked}`);
@@ -129,7 +142,7 @@ export async function handleChat(request, clientRawRequest = null) {
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, keyRecord);
         },
         log,
         comboName: modelStr,
@@ -145,7 +158,7 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: augmentedModels,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
         adapterAdded
       ),
       log,
@@ -179,7 +192,7 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
         adapterAdded
       ),
       log,
@@ -188,13 +201,45 @@ export async function handleChat(request, clientRawRequest = null) {
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  const wantsMarkerAnnounce = announceMarker ? keyRecord?.announce1mVariants === true : false;
+  const announceTarget = wantsMarkerAnnounce && hasOneMCatalogVariant(modelStr)
+    ? `${modelStr}[1m]`
+    : null;
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, announceTarget, keyRecord);
+}
+
+// Fetch the presented key's record once per request; null for local/unknown keys.
+async function resolveApiKeyRecord(apiKey) {
+  if (!apiKey) return null;
+  try {
+    return await getApiKeyByKey(apiKey);
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Handle single model chat request
+ * Resolve the chat feature flags for a request's key: the key record's
+ * tokenSaverOverride forces the savers off, and customPromptOverride replaces
+ * the global custom prompt pair. Pure so it is testable without the handler.
+ * @param {object|null} keyRecord row from getApiKeyByKey()
+ * @param {object} chatSettings global settings
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null) {
+export function resolveKeyFeatureFlags(keyRecord, chatSettings) {
+  const tokenSaverForcedOff = keyRecord?.tokenSaverOverride === "off";
+  const keyPromptOverride = keyRecord?.customPromptOverride || null;
+  return {
+    tokenSaverForcedOff,
+    rtkEnabled: !tokenSaverForcedOff && !!chatSettings.rtkEnabled,
+    headroomEnabled: !tokenSaverForcedOff && !!chatSettings.headroomEnabled,
+    cavemanEnabled: !tokenSaverForcedOff && !!chatSettings.cavemanEnabled,
+    ponytailEnabled: !tokenSaverForcedOff && !!chatSettings.ponytailEnabled,
+    customPromptEnabled: keyPromptOverride ? keyPromptOverride.enabled === true : !!chatSettings.customPromptEnabled,
+    customPrompt: keyPromptOverride ? keyPromptOverride.prompt || "" : chatSettings.customPrompt || "",
+  };
+}
+
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, keyRecord = null) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -224,7 +269,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, keyRecord);
           },
           log,
           comboName: modelStr,
@@ -242,7 +287,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         body,
         models: augmentedModels,
         handleSingleModel: withCapacityAdapterStripping(
-          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
           adapterAdded
         ),
         log,
@@ -324,6 +369,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // Use shared chatCore
     const chatSettings = await getSettings();
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
+    // Per-key overrides: tokenSaverOverride "off" forces every saver off for
+    // this key; customPromptOverride replaces the global custom prompt pair.
+    const keyFlags = resolveKeyFeatureFlags(keyRecord, chatSettings);
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo,
@@ -335,17 +383,17 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       userAgent,
       apiKey,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
-      rtkEnabled: !!chatSettings.rtkEnabled,
-      headroomEnabled: !!chatSettings.headroomEnabled,
+      rtkEnabled: keyFlags.rtkEnabled,
+      headroomEnabled: keyFlags.headroomEnabled,
       headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
       headroomTimeoutMs: chatSettings.headroomTimeoutMs,
-      cavemanEnabled: !!chatSettings.cavemanEnabled,
+      cavemanEnabled: keyFlags.cavemanEnabled,
       cavemanLevel: chatSettings.cavemanLevel || "full",
-      ponytailEnabled: !!chatSettings.ponytailEnabled,
+      ponytailEnabled: keyFlags.ponytailEnabled,
       ponytailLevel: chatSettings.ponytailLevel || "full",
-      customPromptEnabled: !!chatSettings.customPromptEnabled,
-      customPrompt: chatSettings.customPrompt || "",
+      customPromptEnabled: keyFlags.customPromptEnabled,
+      customPrompt: keyFlags.customPrompt,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,
