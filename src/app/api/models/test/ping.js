@@ -2,7 +2,7 @@ import { getApiKeys } from "@/lib/localDb";
 import { isRestrictedKeyModelAllowed } from "@/sse/services/keyAccess.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { getModelMeta } from "open-sse/config/providerModels.js";
-import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { normalizeChatModel } from "open-sse/utils/modelMarkers.js";
 import { unwrapClineEnvelope } from "open-sse/shared/clineEnvelope.js";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
@@ -68,8 +68,7 @@ async function getInternalHeaders(model) {
 }
 
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
-  // Chat strips the context marker before enforcing key access.
-  const accessModel = kind === "llm" ? stripModelContextMarker(model).model : model;
+  const accessModel = kind === "llm" ? normalizeChatModel(model) : model;
   const headers = await getInternalHeaders(accessModel);
   const start = Date.now();
 

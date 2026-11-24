@@ -90,6 +90,23 @@ describe("model test route kind routing", () => {
     );
   });
 
+  it("chooses the key for the extended catalog variant when chat rewrites a context marker", async () => {
+    mocks.getApiKeys.mockResolvedValue([
+      { key: "sk-base", access: { restricted: true, allow: ["cx/gpt-6.2-sol"] } },
+      { key: "sk-extended", access: { restricted: true, allow: ["cx/gpt-6.2-sol-1m"] } },
+    ]);
+    global.fetch.mockResolvedValue(Response.json({ choices: [{ message: { content: "OK" } }] }));
+    const { POST } = await import("../../src/app/api/models/test/route.js");
+    await POST(new Request("http://localhost/api/models/test", {
+      method: "POST",
+      body: JSON.stringify({ model: "cx/gpt-6.2-sol[1m]" }),
+    }));
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/chat/completions"),
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer sk-extended" }) }),
+    );
+  });
+
   it("routes image model tests to /api/v1/images/generations", async () => {
     const { POST } = await import("../../src/app/api/models/test/route.js");
 
