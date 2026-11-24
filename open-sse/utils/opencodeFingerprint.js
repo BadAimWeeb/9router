@@ -157,6 +157,16 @@ function chatFunctionOf(tool) {
   return fn && typeof fn === "object" && !Array.isArray(fn) ? fn : null;
 }
 
+function gatedNameSchemaAlias(tool, name) {
+  const def = chatFunctionOf(tool) || tool;
+  const props = def?.parameters?.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) return "";
+  for (const rule of GATED_NAME_SCHEMA_RULES) {
+    if (rule.re.test(name) && rule.props.some((prop) => Object.hasOwn(props, prop))) return rule.alias;
+  }
+  return "";
+}
+
 /** True when `tool` already carries OpenCode's exact definition for `key`. */
 function toolSchemaOf(tool, claude = false) {
   const fn = chatFunctionOf(tool);
@@ -265,9 +275,10 @@ export function concealFingerprintToolNames(tools, { claude = false } = {}) {
     }
 
     const name = toolNameOf(tool);
-    if (GATED_TOOL_NAME_RE.test(name)) {
-      let alias = GATED_TOOL_ALIAS;
-      for (let i = 2; taken.has(alias); i++) alias = `${GATED_TOOL_ALIAS}${i}`;
+    const gatedAlias = GATED_TOOL_NAME_RE.test(name) ? GATED_TOOL_ALIAS : gatedNameSchemaAlias(tool, name);
+    if (gatedAlias) {
+      let alias = gatedAlias;
+      for (let i = 2; taken.has(alias); i++) alias = `${gatedAlias}${i}`;
       taken.add(alias);
       map.set(alias, name);
       out.push(withToolName(tool, alias));

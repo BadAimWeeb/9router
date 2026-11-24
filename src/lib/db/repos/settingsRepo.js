@@ -254,19 +254,21 @@ export async function getSettings() {
 export async function updateSettings(updates, validateUpdate) {
   const db = await getAdapter();
   let next;
-  const passwordUpdate = Object.hasOwn(updates, "password");
+  let passwordUpdate;
   db.transaction(function () {
     const current = readRaw(db);
-    next = { ...current, ...updates };
+    const patch = typeof updates === "function" ? updates(current) : updates;
+    next = { ...current, ...patch };
+    passwordUpdate = Object.hasOwn(patch, "password");
     validateUpdate?.(current, next);
     if (passwordUpdate) rotatePasswordSessions(db);
     if (current.oidcIssuerUrl !== next.oidcIssuerUrl) retainLegacyOidcIssuer(db, next.oidcIssuerUrl);
     // Legacy clients edit only the active preset's system text, never its pairs.
-    if (typeof updates.customPrompt === "string" && !updates.customPromptConfig) {
+    if (typeof patch.customPrompt === "string" && !patch.customPromptConfig) {
       const config = current.customPromptConfig;
       const active = config?.presets?.find(p => p.name === config.active);
-      if (active) active.system = updates.customPrompt;
-      else next.customPromptConfig = legacyPromptConfig(updates.customPrompt);
+      if (active) active.system = patch.customPrompt;
+      else next.customPromptConfig = legacyPromptConfig(patch.customPrompt);
     }
     if (next.customPromptConfig) delete next.customPrompt;
     next = withoutPasswordInputs(next);
