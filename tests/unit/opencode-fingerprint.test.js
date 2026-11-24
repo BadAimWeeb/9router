@@ -157,6 +157,49 @@ describe("opencodeFingerprint — request side", () => {
     expect(restored.choices[0].message.tool_calls[0].function.name).toBe("terminal");
   });
 
+  it.each([true, false])("roundtrips gated aliases without collisions (flat=%s)", (isFlat) => {
+    const originals = ["ReportFindings", "exec_command", "Edit", "Read"];
+    const aliases = ["run_command2", "run_command3", "file_edit2", "file_read2"];
+    const tools = [
+      ...flat(["run_command", "file_edit", "file_read", "ScheduleWakeup", "DeferredToolPlaceholder", "write_stdin"]),
+      ...originals.map((name) => ({ type: "function", name, parameters: { type: "object", properties: { old_string: { type: "string" }, file_path: { type: "string" } } } })),
+    ];
+    const body = {
+      tools: isFlat ? tools : tools.map(({ name, parameters, ...rest }) => ({ ...rest, function: { name, parameters } })),
+      tool_choice: isFlat ? { type: "function", name: "Edit" } : { type: "function", function: { name: "Edit" } },
+      input: originals.map((name) => ({ type: "function_call", name, arguments: "{}" })),
+      messages: [{ role: "assistant", tool_calls: originals.map((name) => ({ type: "function", function: { name, arguments: "{}" } })) }],
+    };
+    const map = applyFingerprintTools(body, isFlat);
+    expect([...map]).toEqual(aliases.map((alias, i) => [alias, originals[i]]));
+    expect(new Set(namesOf(body.tools)).size).toBe(body.tools.length);
+    expect(body.tool_choice.name ?? body.tool_choice.function.name).toBe("file_edit2");
+    expect(body.input.map((item) => item.name)).toEqual(aliases);
+    expect(body.messages.flatMap((msg) => msg.tool_calls || []).map((call) => call.function.name)).toEqual(aliases);
+    expect(restoreToolNames({ output: body.input }, map).output.map((item) => item.name)).toEqual(originals);
+    expect(restoreToolNames({ choices: [{ message: body.messages.find((msg) => msg.tool_calls) }] }, map)
+      .choices[0].message.tool_calls.map((call) => call.function.name)).toEqual(originals);
+    expect(namesOf(body.tools)).toEqual(expect.arrayContaining(["ScheduleWakeup", "DeferredToolPlaceholder", "write_stdin"]));
+    const edit = body.tools.find((tool) => (tool.name ?? tool.function?.name) === "file_edit2");
+    expect((edit.function || edit).parameters).toBe(tools[8].parameters);
+  });
+
+  it.each(["old_string", "new_string"])("gates Edit on the individual %s property", (prop) => {
+    const { tools, map } = concealFingerprintToolNames([{ name: "Edit", parameters: { properties: { [prop]: {} } } }]);
+    expect(tools[0].name).toBe("file_edit");
+    expect(map.get("file_edit")).toBe("Edit");
+  });
+
+  it("leaves near-miss schema combinations alone", () => {
+    const tools = [
+      { name: "read", parameters: { properties: { file_path: {} } } },
+      { name: "Edit", parameters: { properties: { file_path: {} } } },
+      { name: "Read", parameters: { properties: { offset: {} } } },
+      { name: "Read", parameters: { properties: [] } },
+    ];
+    expect(namesOf(concealFingerprintToolNames(tools).tools)).toEqual(["read_client", "Edit", "Read", "Read"]);
+  });
+
   it("never throws on malformed tools", () => {
     for (const tools of [null, undefined, "nope", [null, 42, []], [{}, { name: "" }]]) {
       expect(() => concealFingerprintToolNames(tools)).not.toThrow();
@@ -172,13 +215,13 @@ describe("opencodeFingerprint — in-place normalization", () => {
     type: "function",
     name,
     description:
-      "Execute a shell command and return its output. Commands run on " + os + " using " + shell + ". Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+      "Execute a shell command and return its output. Commands run on " + os + " using " + shell + ". Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "Shell command string to execute" },
         workdir: { type: "string", description: "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead." },
-        timeout: { type: "integer", minimum: 0, description: "Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default." },
+        timeout: { type: "integer", minimum: 0, description: "Optional timeout in milliseconds (default 120000). When it expires, a foreground command moves to the background and a background command is stopped." },
         background: { type: "boolean", description: "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion." },
       },
       required: ["command"],

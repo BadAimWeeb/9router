@@ -18,7 +18,7 @@ import {
 
 // OpenCode v2 UA shape: opencode/<channel>/<version>/<client>. Upstream rejects
 // the v1 "opencode/1.18.x" form with 403 FreeTierError since 2026-10-14.
-const OPENCODE_UA = "opencode/latest/2.0.26/cli";
+const OPENCODE_UA = "opencode/latest/2.3.2/cli";
 const OPENCODE_CLIENT = "cli";
 const MAX_SESSION_LENGTH = 256;
 const MAX_TOOL_NAME_LEN = 128;
@@ -68,7 +68,7 @@ function hasValidOpencodeVersion(ua) {
   const m = String(ua || "").match(/^opencode\/[a-z0-9-]+\/(\d+)\.\d+\.\d+\/[a-z0-9-]+$/i);
   return !!m && parseInt(m[1], 10) >= 2;
 }
-// Models served by /inference/v1/responses; every other model stays on /chat/completions.
+// Models served by /inference/openai/v1/responses; every other model stays on /chat/completions.
 const RESPONSES_MODELS = new Set([
   "muse-spark-1.2-contributor-free",
   "muse-spark-1.3-contributor-free",
@@ -179,20 +179,33 @@ const stableSessionCleanup = setInterval(() => {
 }, MEMORY_CONFIG.sessionCleanupIntervalMs);
 if (stableSessionCleanup.unref) stableSessionCleanup.unref();
 
-function identityKey(credentials) {
-  const connectionId = credentials?.connectionId || credentials?.id;
-  if (connectionId) return `opencode:conn:${String(connectionId).slice(0, 128)}`;
+// Unknown clients still get separate pools when their User-Agent differs.
+function clientIdentity(clientTool, headers) {
+  const named = String(clientTool || "").trim();
+  if (named) return named;
+  for (const [key, value] of Object.entries(headers || {})) {
+    if (key.toLowerCase() === "user-agent" && value) {
+      return crypto.createHash("sha256").update(String(value)).digest("hex");
+    }
+  }
+  return "";
+}
+
+function identityKey(credentials, clientTool) {
   const raw = credentials?.rawHeaders || {};
+  const client = clientIdentity(clientTool, raw);
+  const connectionId = credentials?.connectionId || credentials?.id;
+  if (connectionId) return JSON.stringify(["opencode:conn", String(connectionId), client]);
   const auth = raw.authorization || raw.Authorization || raw["x-api-key"] || raw["X-Api-Key"] || "";
   if (auth) {
     const digest = crypto.createHash("sha256").update(String(auth)).digest("hex").slice(0, 32);
-    return `opencode:auth:${digest}`;
+    return JSON.stringify(["opencode:auth", digest, client]);
   }
-  return "opencode:default";
+  return JSON.stringify(["opencode:default", client]);
 }
 
-export function stableSessionId(credentials) {
-  const key = identityKey(credentials);
+export function stableSessionId(credentials, clientTool = "") {
+  const key = identityKey(credentials, clientTool);
   const existing = stableOpencodeSessions.get(key);
   if (existing) {
     existing.lastUsed = Date.now();
@@ -277,6 +290,7 @@ function resolveOpencodeSession(body, credentials, providerSessionId, clientTool
   const headers = credentials?.rawHeaders || {};
   const native = nativeSession(headers);
   if (native) return native;
+  const client = clientIdentity(clientTool, headers);
 
   let incoming = null;
   for (const [key, value] of Object.entries(headers)) {
@@ -287,7 +301,7 @@ function resolveOpencodeSession(body, credentials, providerSessionId, clientTool
   }
 
   const hinted = incoming || normalizeSession(providerSessionId);
-  if (hinted) return translateSessionId(hinted, clientTool);
+  if (hinted) return translateSessionId(hinted, client);
 
   if (credentials?.connectionId || bodyHasSessionHints(body)) {
     let viaManager = null;
@@ -301,10 +315,10 @@ function resolveOpencodeSession(body, credentials, providerSessionId, clientTool
     } catch {
       viaManager = null;
     }
-    if (viaManager) return translateSessionId(viaManager, clientTool);
+    if (viaManager) return translateSessionId(viaManager, client);
   }
 
-  return stableSessionId(credentials);
+  return stableSessionId(credentials, client);
 }
 
 function normalizeResponsesTools(body) {
@@ -506,13 +520,13 @@ export class OpenCodeExecutor extends BaseExecutor {
     }
   }
 
-  // Free tier moved from /zen/v1 to /inference/v1 (OpenCode v2); /zen/v1 now
+  // Free tier moved from /zen/v1 to /inference (OpenCode v2); /zen/v1 now
   // answers every free request with 403 FreeTierError.
   buildUrl(model) {
     const base = this.config.baseUrl;
-    if (isResponsesModel(model)) return `${base}/inference/v1/responses`;
-    if (isMessagesModel(model)) return `${base}/inference/v1/messages`;
-    return `${base}/inference/v1/chat/completions`;
+    if (isResponsesModel(model)) return `${base}/inference/openai/v1/responses`;
+    if (isMessagesModel(model)) return `${base}/inference/anthropic/v1/messages`;
+    return `${base}/inference/openai/v1/chat/completions`;
   }
 
   buildHeaders(credentials, stream = true, url = "") {
