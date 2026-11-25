@@ -675,6 +675,19 @@ export async function buildModelsList(kindFilter, options = {}) {
       let liveModelKindById = new Map();
       let liveById = new Map();
 
+      // Compatible providers mirror the GUI list ("Add OpenAI-compatible models
+      // manually or import them from the /models endpoint."): the connection's
+      // enabledModels plus its custom models. The static registry and the node's
+      // live /models catalog do NOT leak in — import from /models is how a model
+      // gets announced. Discovery runs only while the GUI list is still empty,
+      // so a fresh connection has something to show before the first import.
+      let guiOnly = false;
+      if (isCompatibleProvider) {
+        const customCount = customModels.filter((m) =>
+          m?.id && (m.providerAlias === staticAlias || m.providerAlias === outputAlias || m.providerAlias === providerId)).length;
+        guiOnly = hasExplicitEnabledModels || customCount > 0;
+      }
+
       let rawModelIds = hasExplicitEnabledModels
         ? Array.from(
             new Set(
@@ -684,6 +697,7 @@ export async function buildModelsList(kindFilter, options = {}) {
             ),
           )
         : providerModels.map((model) => model.id);
+      if (guiOnly && !hasExplicitEnabledModels) rawModelIds = [];
 
       // Runtime context windows reported by a compatible node itself (e.g. the window
       // LM Studio loaded). They beat the static table, which can only guess from the id.
@@ -741,6 +755,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
       const customModelKindById = new Map();
+      const customContextById = new Map();
       const customModelIds = customModels
         .filter((m) => {
           if (!m?.id) return false;
@@ -753,7 +768,13 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .map((m) => {
           const modelId = String(m.id).trim();
-          if (modelId) customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
+          if (modelId) {
+            customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
+            // Manually saved context window (from import or hand edit) beats the
+            // node's live report and the static table.
+            const saved = Number(m.caps?.contextWindow);
+            if (Number.isFinite(saved) && saved > 0) customContextById.set(modelId, Math.floor(saved));
+          }
           return modelId;
         })
         .filter((modelId) => modelId !== "");
