@@ -15,6 +15,7 @@ import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
 import { readResponsesJsonChunk, ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
 import { errorResponse } from "../utils/error.js";
+import { FORMATS } from "../translator/formats.js";
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -364,6 +365,7 @@ export class CodexExecutor extends BaseExecutor {
       await this.prefetchImages(args.body);
     }
 
+    const nativeResponsesStream = args.clientRequestedStreaming === true && args.sourceFormat === FORMATS.OPENAI_RESPONSES;
     // Retry loop for SSE-level overloaded errors (200 OK body contains event: error)
     // Reuses 503 retry config — same semantic: upstream temporarily unavailable
     const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
@@ -374,10 +376,12 @@ export class CodexExecutor extends BaseExecutor {
     // forwarding it in-stream reached clients as an empty 200.
     const accountCount = args.credentials?.availableAccountCount;
     const singleAccount = accountCount != null && Number(accountCount) <= 1;
+    // Native Responses streaming clients are the exception: they receive an in-stream `error` /
+    // `response.failed` as protocol events, so their first data event is released at once.
     let attempt = 0;
     while (true) {
       const result = await super.execute(args);
-      const peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false);
+      const peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false, { eager: nativeResponsesStream });
       if (peek.timeoutError) {
         result.response = errorResponse(HTTP_STATUS.GATEWAY_TIMEOUT, peek.timeoutError.message);
         return result;
@@ -418,7 +422,7 @@ export class CodexExecutor extends BaseExecutor {
   // Peek first N bytes of SSE body to detect upstream transient errors.
   // Returns the peek result, or { timeoutError } if a buffered JSON request stalls.
   // Caller must use replacementBody when no error matched (original body has been read).
-  async _peekSseTransientError(response, buffersJson = false) {
+  async _peekSseTransientError(response, buffersJson = false, { eager = false } = {}) {
     if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody: null };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -466,6 +470,11 @@ export class CodexExecutor extends BaseExecutor {
               release = true;
               break;
             }
+            if (eager && classified.kind !== "comment" && classified.kind !== "heartbeat") {
+              // Native Responses clients receive the first protocol event immediately.
+              release = true;
+              break;
+            }
             if (classified.kind === "comment" || classified.kind === "heartbeat" || classified.kind === "handshake") {
               // Bound the uncommitted window; past either limit the stream is released untouched.
               // Queue heartbeats only count against the time limit.
@@ -473,7 +482,7 @@ export class CodexExecutor extends BaseExecutor {
                 release = true;
                 break;
               }
-              if (Date.now() - holdStartedAt > CODEX_SSE_BOOTSTRAP_MAX_WAIT_MS) {
+              if (Date.now() - holdStartedAt >= CODEX_SSE_BOOTSTRAP_MAX_WAIT_MS) {
                 release = true;
                 break;
               }
