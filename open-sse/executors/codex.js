@@ -13,6 +13,7 @@ import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/
 import { dbg } from "../utils/debugLog.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
+import { FORMATS } from "../translator/formats.js";
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -353,14 +354,15 @@ export class CodexExecutor extends BaseExecutor {
       await this.prefetchImages(args.body);
     }
 
+    const nativeResponsesStream = args.clientRequestedStreaming === true && args.sourceFormat === FORMATS.OPENAI_RESPONSES;
     // Retry loop for SSE-level overloaded errors (200 OK body contains event: error)
     // Reuses 503 retry config — same semantic: upstream temporarily unavailable
     const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
     const { attempts, delayMs } = resolveRetryEntry(retryConfig[503]);
-    // A single eligible account has nothing to fail over to: release the first event at once.
-    // With several accounts, hold the handshake to catch an in-stream overload before commit.
+    // Native Responses clients and single-account requests release the first data event.
+    // Otherwise hold the handshake so an overload can rotate accounts before commitment.
     const accountCount = args.credentials?.availableAccountCount;
-    const peekMode = accountCount != null && Number(accountCount) <= 1 ? "eager" : "bootstrap";
+    const peekMode = nativeResponsesStream || (accountCount != null && Number(accountCount) <= 1) ? "eager" : "bootstrap";
     let attempt = 0;
     while (true) {
       const result = await super.execute(args);
