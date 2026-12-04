@@ -282,7 +282,10 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     if (!credentials || credentials.allRateLimited) {
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
-        const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
+        const upstreamStatus = lastStatus || Number(credentials.lastErrorCode) || 0;
+        const status = upstreamStatus === HTTP_STATUS.RATE_LIMITED
+          ? HTTP_STATUS.RATE_LIMITED
+          : HTTP_STATUS.SERVICE_UNAVAILABLE;
         log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
         return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
       }
