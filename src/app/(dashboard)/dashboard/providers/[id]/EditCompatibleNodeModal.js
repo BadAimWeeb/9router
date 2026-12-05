@@ -10,12 +10,24 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
     prefix: "",
     apiType: "chat",
     baseUrl: "https://api.openai.com/v1",
+    customBody: "",
   });
   const [saving, setSaving] = useState(false);
   const [checkKey, setCheckKey] = useState("");
   const [checkModelId, setCheckModelId] = useState("");
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
+
+  let customBody = {};
+  let customBodyError = "";
+  try {
+    customBody = JSON.parse(formData.customBody.trim() || "{}");
+    if (!customBody || typeof customBody !== "object" || Array.isArray(customBody)) {
+      customBodyError = "Custom body must be a JSON object.";
+    }
+  } catch {
+    customBodyError = "Enter a valid JSON object.";
+  }
 
   useEffect(() => {
     if (node) {
@@ -24,6 +36,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
         prefix: node.prefix || "",
         apiType: node.apiType || "chat",
         baseUrl: node.baseUrl || (isAnthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"),
+        customBody: JSON.stringify(node.customBody || {}, null, 2),
       });
     }
   }, [node, isAnthropic]);
@@ -35,12 +48,14 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
 
   const handleSubmit = async () => {
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
+    if (customBodyError) return;
     setSaving(true);
     try {
       const payload = {
         name: formData.name,
         prefix: formData.prefix,
         baseUrl: formData.baseUrl,
+        customBody,
       };
       if (!isAnthropic) {
         payload.apiType = formData.apiType;
@@ -52,6 +67,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
   };
 
   const handleValidate = async () => {
+    if (customBodyError) return;
     setValidating(true);
     try {
       const res = await fetch("/api/provider-nodes/validate", {
@@ -61,7 +77,8 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: isAnthropic ? "anthropic-compatible" : "openai-compatible",
-          modelId: checkModelId.trim() || undefined
+          modelId: checkModelId.trim() || undefined,
+          customBody,
         }),
       });
       const data = await res.json();
@@ -78,6 +95,25 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
   return (
     <Modal isOpen={isOpen} title={`Edit ${isAnthropic ? "Anthropic" : "OpenAI"} Compatible`} onClose={onClose}>
       <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="edit-compatible-custom-body" className="text-sm font-medium text-text-main">
+            Custom Body (JSON)
+          </label>
+          <textarea
+            id="edit-compatible-custom-body"
+            value={formData.customBody}
+            onChange={(e) => setFormData({ ...formData, customBody: e.target.value })}
+            placeholder="{}"
+            rows={5}
+            aria-invalid={!!customBodyError}
+            aria-describedby="edit-compatible-custom-body-hint"
+            className="w-full py-2.5 px-3 text-[16px] sm:text-sm font-mono text-text-main bg-surface-2 rounded-[10px] border border-border focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+          />
+          <p id="edit-compatible-custom-body-hint" className="text-xs text-text-muted">
+            Custom keys override request fields. Use dots for nested paths (metadata.region). In JSON, use {"\\\\."} for a literal dot and {"\\\\\\\\"} for a literal backslash. Object values replace their target. Leave empty or use {"{}"} to clear overrides.
+          </p>
+          {customBodyError && <p role="alert" className="text-xs text-red-500">{customBodyError}</p>}
+        </div>
         <Input
           label="Name"
           value={formData.name}
@@ -154,6 +190,7 @@ EditCompatibleNodeModal.propTypes = {
     prefix: PropTypes.string,
     apiType: PropTypes.string,
     baseUrl: PropTypes.string,
+    customBody: PropTypes.object,
   }),
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
