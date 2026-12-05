@@ -4,7 +4,7 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext }) {
+function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext, onRename }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -47,6 +47,17 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
               {copied === `model-${modelId}` ? "Copied!" : "Copy"}
             </span>
           </div>
+          {onRename && (
+            <button
+              type="button"
+              onClick={onRename}
+              className="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary"
+              title="Edit display name"
+              aria-label={`Edit display name for ${modelId}`}
+            >
+              <span className="material-symbols-outlined text-sm">drive_file_rename_outline</span>
+            </button>
+          )}
           {onEditContext && (
             <div className="relative group/btn">
               <button
@@ -87,7 +98,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onEditCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onEditCustomModel, onRenameCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -130,6 +141,10 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
   const [editingModelId, setEditingModelId] = useState(null);
   const [editContextWindow, setEditContextWindow] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editingNameId, setEditingNameId] = useState(null);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState("");
 
   const startEditContext = (modelId) => {
     const record = customRecordById.get(modelId);
@@ -161,6 +176,20 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       console.log("Error updating model context:", error);
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const saveDisplayName = async (value) => {
+    if (!editingNameId || savingName) return;
+    setSavingName(true);
+    setNameError("");
+    try {
+      await onRenameCustomModel(editingNameId, value?.trim() || null);
+      setEditingNameId(null);
+    } catch (error) {
+      setNameError(error?.message || "Failed to rename model");
+    } finally {
+      setSavingName(false);
     }
   };
 
@@ -277,7 +306,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               <div key={`${source}-${providerStorageAlias}/${id}`} className="flex flex-col gap-1">
                 <CompatibleModelRow
                   modelId={id}
-                  displayName={record?.name}
+                  displayName={record?.displayName || record?.name}
                   fullModel={`${providerDisplayAlias}/${id}`}
                   copied={copied}
                   onCopy={onCopy}
@@ -287,7 +316,28 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
                   isTesting={testingModelId === id}
                   contextWindow={Number.isFinite(savedContext) && savedContext > 0 ? savedContext : null}
                   onEditContext={source === "custom" ? () => startEditContext(id) : undefined}
+                  onRename={source === "custom" ? () => { setEditingNameId(id); setEditDisplayName(record?.displayName || ""); setNameError(""); } : undefined}
                 />
+                {editingNameId === id && (
+                  <div className="flex items-center gap-2 pl-3 flex-wrap">
+                    <label className="text-xs text-text-muted" htmlFor={`name-${id}`}>Display name</label>
+                    <input
+                      id={`name-${id}`}
+                      type="text"
+                      value={editDisplayName}
+                      maxLength={128}
+                      placeholder={record?.name || id}
+                      onChange={(event) => setEditDisplayName(event.target.value)}
+                      onKeyDown={(event) => event.key === "Enter" && saveDisplayName(editDisplayName)}
+                      className="w-64 max-w-full px-2 py-1 text-xs border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                      autoFocus
+                    />
+                    <button type="button" onClick={() => saveDisplayName(editDisplayName)} disabled={savingName} className="px-2 py-1 rounded-lg text-xs font-medium bg-primary text-white disabled:opacity-50">Save</button>
+                    <button type="button" onClick={() => saveDisplayName(null)} disabled={savingName} className="px-2 py-1 rounded-lg text-xs border border-border">Reset</button>
+                    <button type="button" onClick={() => setEditingNameId(null)} className="px-2 py-1 rounded-lg text-xs border border-border">Cancel</button>
+                    {nameError && <span className="text-[11px] text-red-500">{nameError}</span>}
+                  </div>
+                )}
                 {editingModelId === id && (
                   <div className="flex items-center gap-2 pl-3">
                     <label className="text-xs text-text-muted" htmlFor={`ctx-${id}`}>Context size (tokens)</label>
@@ -337,6 +387,7 @@ CompatibleModelsSection.propTypes = {
   onDeleteAlias: PropTypes.func.isRequired,
   onAddCustomModel: PropTypes.func.isRequired,
   onEditCustomModel: PropTypes.func.isRequired,
+  onRenameCustomModel: PropTypes.func.isRequired,
   onDeleteCustomModel: PropTypes.func.isRequired,
   connections: PropTypes.arrayOf(PropTypes.shape({
     id: PropTypes.string,
