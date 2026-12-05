@@ -5,6 +5,7 @@ export function readReportedContextWindow(model) {
     model?.context_length,
     model?.context_window,
     model?.limit?.context,
+    model?.model_info?.context_window,
     model?.top_provider?.context_length,
   ];
   for (const value of candidates) {
