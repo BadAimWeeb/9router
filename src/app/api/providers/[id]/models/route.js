@@ -23,6 +23,8 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
+import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
+import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -43,26 +45,14 @@ export function withModelCapabilities(provider, models) {
     const caps = getCapabilitiesForModel(provider, id);
     const levels = getThinkingLevels(provider, id);
 
-    // Node-reported runtime context (vLLM max_model_len, OpenRouter-style
-    // context_length/context_window/limit.context, LM Studio
-    // loaded_context_length) wins over the static registry guess; the importer
-    // caches it on the custom model so /v1/models announces the saved value.
-    const liveContextCandidates = [
-      model?.loaded_context_length,
-      model?.max_model_len,
-      model?.context_length,
-      model?.context_window,
-      model?.limit?.context,
-    ];
-    let liveContext;
-    for (const value of liveContextCandidates) {
-      const n = Number(value);
-      if (Number.isFinite(n) && n > 0) { liveContext = Math.floor(n); break; }
-    }
+    const detectedContextLength = provider === "openrouter"
+      ? readOpenRouterContextWindow(model)
+      : readReportedContextWindow(model);
 
     return {
       ...model,
-      contextLength: liveContext ?? model.contextLength ?? caps.contextWindow,
+      detectedContextLength,
+      contextLength: detectedContextLength ?? model.contextLength ?? caps.contextWindow,
       // MiniMax advertises its own output limit per model; without it the
       // generic rule hides the value the catalogue reports.
       ...(provider === "minimax" ? { maxOutputTokens: model.maxOutputTokens ?? caps.maxOutput } : {}),
@@ -362,7 +352,9 @@ const PROVIDER_MODELS_CONFIG = {
     }
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
-  openrouter: createOpenAIModelsConfig("https://openrouter.ai/api/v1/models"),
+  openrouter: {
+    customResolver: async () => ({ models: await resolveOpenRouterCatalog() }),
+  },
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
     parseResponse: normalizeRoutedNousModels,
@@ -418,7 +410,7 @@ const PROVIDER_MODELS_CONFIG = {
     headers: { "Content-Type": "application/json" },
     authHeader: "Authorization",
     authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
+    parseResponse: (data) => data.data || data.output?.models || []
   },
   "volcengine-ark": createOpenAIModelsConfig("https://ark.cn-beijing.volces.com/api/coding/v3/models"),
   byteplus: createOpenAIModelsConfig("https://ark.ap-southeast.bytepluses.com/api/coding/v3/models"),
