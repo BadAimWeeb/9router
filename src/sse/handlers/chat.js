@@ -31,19 +31,9 @@ import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
-import { detectClientTool } from "open-sse/utils/clientDetector.js";
-import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
-
-function getClaudeCompactModel({ headers, endpoint }, body) {
-  const model = headers?.[CLAUDE_COMPACT_HEADER];
-  if (!model || !isValidClaudeCompactModel(model)) return null;
-  if (!/^\/(?:api\/)?v1\/(?:v1\/)?messages\/?$/.test(endpoint)) return null;
-  if (detectClientTool(headers, body) !== "claude") return null;
-  if (!CLAUDE_COMPACT_TRIGGERS.includes(headers["x-claude-code-compaction"])) return null;
-  const requestClass = headers["x-claude-code-request-class"];
-  if (requestClass && requestClass !== "compaction") return null;
-  return model.trim();
-}
+import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { requiresVisionWithTools, mixedModalityErrorMessage } from "open-sse/services/mixedModality.js";
+import { resolveRouteCapabilities, resolveComboRouteCapabilities } from "../services/routeCapabilities.js";
 
 /**
  * Handle chat completion request
@@ -178,12 +168,16 @@ export async function handleChat(request, clientRawRequest = null) {
       });
     }
 
+    const routeCapabilities = requiredCapabilities.has("visionWithTools")
+      ? await resolveComboRouteCapabilities(augmentedModels)
+      : null;
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[modelStr] || {};
     log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
     return handleComboChat({
       body,
       models: augmentedModels,
+      routeCapabilities,
       handleSingleModel: withCapacityAdapterStripping(
         (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
         adapterAdded
@@ -215,9 +209,13 @@ export async function handleChat(request, clientRawRequest = null) {
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
+    const routeCapabilities = requiredCapabilities.has("visionWithTools")
+      ? await resolveComboRouteCapabilities(soloAugmented)
+      : null;
     return handleComboChat({
       body,
       models: soloAugmented,
+      routeCapabilities,
       handleSingleModel: withCapacityAdapterStripping(
         (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
         adapterAdded
@@ -305,6 +303,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         });
       }
 
+      const routeCapabilities = requiredCapabilities.has("visionWithTools")
+        ? await resolveComboRouteCapabilities(augmentedModels)
+        : null;
       const comboStickyLimit = chatSettings.comboStickyRoundRobinLimit;
       const comboCfg = comboStrategies[modelStr] || {};
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
@@ -313,6 +314,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return handleComboChat({
         body,
         models: augmentedModels,
+        routeCapabilities,
         handleSingleModel: withCapacityAdapterStripping(
           (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
           adapterAdded
@@ -342,6 +344,16 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  const mixedModalityRequest = requiresVisionWithTools(body);
+  const routeCapabilities = mixedModalityRequest
+    ? await resolveRouteCapabilities(provider, model)
+    : getCapabilitiesForModel(provider, model);
+  if (mixedModalityRequest && routeCapabilities.visionWithTools === false) {
+    return errorResponse(
+      HTTP_STATUS.BAD_REQUEST,
+      mixedModalityErrorMessage(provider, model, modelInfo.upstreamProvider)
+    );
+  }
 
   if (getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model) === "realtime") {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/realtime endpoint`);
@@ -433,6 +445,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       providerThinking,
       // Per-provider user overrides (custom headers / connect timeout) from settings
       providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
+      routeCapabilities,
       // Detect source format by endpoint + body
       sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
       onCredentialsRefreshed: async (newCreds) => {
