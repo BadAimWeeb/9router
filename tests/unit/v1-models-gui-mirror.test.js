@@ -132,6 +132,7 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
       { id: "vendor/not-added", context_length: 64000 },
     ] }));
 
+    const { getCapabilitiesForModel } = await import("open-sse/providers/capabilities.js");
     const response = await route.GET(new Request("http://localhost/v1/models"));
     const body = await response.json();
     const listed = body.data.filter((model) => model.id.startsWith("openrouter/vendor/"));
@@ -140,6 +141,7 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
       context_length: 128000,
       pricing: { prompt: "0.000015", completion: "0.00006" },
     });
+    expect(listed.find((model) => model.id === "openrouter/vendor/model").capabilities).toMatchObject({ ...getCapabilitiesForModel("openrouter", "vendor/model"), contextWindow: 128000 });
     expect(listed.find((model) => model.id === "openrouter/vendor/manual").context_length).toBe(99000);
   });
 });
