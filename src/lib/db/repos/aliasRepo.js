@@ -44,7 +44,7 @@ export async function addCustomModel({ providerAlias, id, type = "llm", name, ca
       const next = {
         ...prev,
         ...(name ? { name } : {}),
-        ...(caps ? { caps } : {}),
+        ...(caps !== undefined ? { caps } : {}),
         ...(transport ? { transport } : {}),
         ...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
         ...(upstreamFormat !== undefined ? { upstreamFormat } : {}),
