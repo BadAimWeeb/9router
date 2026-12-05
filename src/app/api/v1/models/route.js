@@ -25,7 +25,11 @@ import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCap
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
-import { readReportedContextWindow } from "open-sse/services/modelContext.js";
+import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
+import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
+import { openRouterPricingForListing } from "@/shared/utils/openrouterPricing.js";
+import { getPricing } from "@/lib/db/index.js";
+import { getPricingForModel as getStaticPricingForModel } from "open-sse/providers/pricing.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -72,6 +76,18 @@ function comboSeatCapabilities(seat) {
 // returns { models: [{ id, name? }, ...] } | null on failure.
 // Adding a provider here makes /v1/models prefer the live catalog for it.
 const LIVE_MODEL_RESOLVERS = {
+  openrouter: async () => ({
+    models: (await resolveOpenRouterCatalog()).map((model) => {
+      const contextWindow = readOpenRouterContextWindow(model);
+      return {
+        ...model,
+        capabilities: {
+          ...model.capabilities,
+          ...(contextWindow ? { contextWindow } : {}),
+        },
+      };
+    }),
+  }),
   opencode: async (conn) => {
     try {
       const res = await fetch("https://opencode.ai/zen/v1/models", {
@@ -253,6 +269,22 @@ function reasoningMetadata(provider, model) {
     supported_reasoning_efforts: levels,
     supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })),
   };
+}
+
+function staticPricingForListing(pricing) {
+  if (!pricing) return null;
+  const clean = {};
+  const fields = {
+    prompt: pricing.input,
+    completion: pricing.output,
+    input_cache_read: pricing.cached,
+    input_cache_write: pricing.cache_creation,
+    internal_reasoning: pricing.reasoning,
+  };
+  for (const [key, value] of Object.entries(fields)) {
+    if (Number.isFinite(value) && value >= 0) clean[key] = String(value / 1_000_000);
+  }
+  return Object.keys(clean).length ? clean : null;
 }
 
 // For dynamic/unknown model IDs (compatible providers, alias map, custom models)
@@ -482,6 +514,13 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
 
+  let configuredPricing = {};
+  try {
+    configuredPricing = await getPricing();
+  } catch (error) {
+    console.log("Could not fetch pricing, using static catalog", error?.message || error);
+  }
+
   const models = [];
   const combosByName = new Map(
     combos.filter((c) => typeof c?.name === "string").map((c) => [c.name, c]),
@@ -522,12 +561,14 @@ export async function buildModelsList(kindFilter, options = {}) {
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || getStaticPricingForModel(providerId, model.id));
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
           owned_by: alias,
           capabilities: getCapabilitiesForModel(alias, model.id),
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
+          ...(pricing ? { pricing } : {}),
         });
       }
     }
@@ -542,10 +583,12 @@ export async function buildModelsList(kindFilter, options = {}) {
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
 
+      const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getStaticPricingForModel(providerAlias, modelId));
       models.push({
         id: `${providerAlias}/${modelId}`,
         object: "model",
         owned_by: providerAlias,
+        ...(pricing ? { pricing } : {}),
       });
     }
   } else {
@@ -571,6 +614,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       );
       let liveModelKindById = new Map();
       let liveCapabilitiesById = new Map();
+      let livePricingById = new Map();
 
       // Compatible providers mirror the GUI list ("Add OpenAI-compatible models
       // manually or import them from the /models endpoint."): the connection's
@@ -613,21 +657,26 @@ export async function buildModelsList(kindFilter, options = {}) {
       // -thinking/-agentic variants per account). On failure, fall back to
       // whatever rawModelIds already holds.
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && !hasExplicitEnabledModels && !guiOnly) {
+      if (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly))) {
         try {
           const live = await liveResolver(conn);
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
-            rawModelIds = live.models.map((m) => m.id);
-            liveModelKindById = new Map(
-              live.models
-                .filter((m) => m?.id)
-                .map((m) => [m.id, modelKind(m)])
-            );
+            if (providerId !== "openrouter") rawModelIds = live.models.map((m) => m.id);
+            if (providerId !== "openrouter") {
+              liveModelKindById = new Map(
+                live.models
+                  .filter((m) => m?.id)
+                  .map((m) => [m.id, modelKind(m)])
+              );
+            }
             liveCapabilitiesById = new Map(
               live.models
                 .filter((m) => m?.id && m.capabilities)
                 .map((m) => [m.id, m.capabilities])
             );
+            if (providerId === "openrouter") {
+              livePricingById = new Map(live.models.filter((m) => m?.id && m.pricing).map((m) => [m.id, m.pricing]));
+            }
           }
         } catch (err) {
           console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
@@ -709,10 +758,15 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[modelId])
+          || openRouterPricingForListing(livePricingById.get(modelId))
+          || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
+          || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId));
         const model = {
           id: `${outputAlias}/${modelId}`,
           object: "model",
           owned_by: outputAlias,
+          ...(pricing ? { pricing } : {}),
         };
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
