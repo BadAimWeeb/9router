@@ -781,7 +781,10 @@ export async function buildModelsList(kindFilter, options = {}) {
         // dynamically-discovered LLM models still surface vision/reasoning/search/tools.
         const liveCaps = liveCapabilitiesById.get(modelId);
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
-        const caps = liveCaps || serviceCaps || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
+        const staticCaps = kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null;
+        const caps = providerId === "openrouter" && liveCaps
+          ? { ...staticCaps, ...liveCaps }
+          : liveCaps || serviceCaps || staticCaps;
         if (caps) model.capabilities = caps;
         // Token limits under the snake_case names the OpenAI/OpenRouter
         // convention uses. `capabilities.contextWindow` is camelCase and nested,
