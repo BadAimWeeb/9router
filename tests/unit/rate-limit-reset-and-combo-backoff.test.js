@@ -119,7 +119,7 @@ describe("parseUpstreamError", () => {
 describe("unavailableResponse", () => {
   it("returns structured rate_limit_error body and x-should-retry: false on 429", async () => {
     const retryAt = new Date(Date.now() + 780 * 1000).toISOString();
-    const res = unavailableResponse(429, "[claude/claude-opus-5-5] rate limited", retryAt, "reset after 13m");
+    const res = unavailableResponse(429, "[claude/claude-opus-5-5] rate limited", retryAt, "reset after 13m", { "x-should-retry": "true" });
     expect(res.status).toBe(429);
     expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(779);
     expect(res.headers.get("x-should-retry")).toBe("false");
