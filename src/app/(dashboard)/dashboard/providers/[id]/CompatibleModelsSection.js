@@ -87,7 +87,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onEditCustomModel, onDeleteCustomModel, connections, isAnthropic }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -146,8 +146,13 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     // contextWindow when clearing; sending it with the new value when setting.
     const record = customRecordById.get(editingModelId);
     const caps = { ...(record?.caps || {}) };
-    if (contextWindow) caps.contextWindow = contextWindow;
-    else delete caps.contextWindow;
+    if (contextWindow) {
+      caps.contextWindow = contextWindow;
+      caps.contextSource = "manual";
+    } else {
+      delete caps.contextWindow;
+      delete caps.contextSource;
+    }
     setSavingEdit(true);
     try {
       await onEditCustomModel(editingModelId, caps);
@@ -203,8 +208,10 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         if (allModels.some((entry) => entry.id === modelId)) continue;
         // Cache the node-reported context window so /v1/models announces it
         // without re-asking the node; editable per model afterwards.
-        const contextLength = Number(model.contextLength);
-        const caps = Number.isFinite(contextLength) && contextLength > 0 ? { contextWindow: Math.floor(contextLength) } : undefined;
+        const contextLength = Number(model.detectedContextLength);
+        const caps = Number.isFinite(contextLength) && contextLength > 0
+          ? { contextWindow: Math.floor(contextLength), contextSource: "detected" }
+          : undefined;
         await onAddCustomModel(modelId, "llm", undefined, caps);
         importedCount += 1;
       }

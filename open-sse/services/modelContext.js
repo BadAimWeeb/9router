@@ -1,0 +1,15 @@
+export function readReportedContextWindow(model) {
+  const candidates = [
+    model?.loaded_context_length,
+    model?.max_model_len,
+    model?.context_length,
+    model?.context_window,
+    model?.limit?.context,
+    model?.top_provider?.context_length,
+  ];
+  for (const value of candidates) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+  }
+  return null;
+}
