@@ -1,4 +1,4 @@
-export default {
+const comboDisplayNameMigration = {
   version: 2,
   name: "combo-display-name",
   up(db) {
@@ -10,3 +10,5 @@ export default {
     }
   },
 };
+
+export default comboDisplayNameMigration;
