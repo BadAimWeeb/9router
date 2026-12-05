@@ -14,3 +14,10 @@ export function readReportedContextWindow(model) {
   }
   return null;
 }
+
+export function readOpenRouterContextWindow(model) {
+  const providerContext = Number(model?.top_provider?.context_length);
+  return Number.isFinite(providerContext) && providerContext > 0
+    ? Math.floor(providerContext)
+    : readReportedContextWindow(model);
+}
