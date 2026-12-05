@@ -32,6 +32,11 @@ import { fetchOpencodeLiveModels, openCodeFreeLimits } from "@/app/api/providers
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
+import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
+import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
+import { openRouterPricingForListing } from "@/shared/utils/openrouterPricing.js";
+import { getPricing } from "@/lib/db/index.js";
+import { getPricingForModel as getStaticPricingForModel } from "open-sse/providers/pricing.js";
 
 export { resetOpencodeModelsCache } from "@/app/api/providers/suggested-models/filters.js";
 
@@ -251,6 +256,22 @@ function reasoningMetadata(provider, model) {
   };
 }
 
+function staticPricingForListing(pricing) {
+  if (!pricing) return null;
+  const clean = {};
+  const fields = {
+    prompt: pricing.input,
+    completion: pricing.output,
+    input_cache_read: pricing.cached,
+    input_cache_write: pricing.cache_creation,
+    internal_reasoning: pricing.reasoning,
+  };
+  for (const [key, value] of Object.entries(fields)) {
+    if (Number.isFinite(value) && value >= 0) clean[key] = String(value / 1_000_000);
+  }
+  return Object.keys(clean).length ? clean : null;
+}
+
 // For dynamic/unknown model IDs (compatible providers, alias map, custom models)
 // fall back to provider-level kind matching when per-model type is unavailable.
 function inferKindFromUnknownModelId(modelId) {
@@ -259,27 +280,6 @@ function inferKindFromUnknownModelId(modelId) {
   if (/tts|speech|audio|voice/.test(lower)) return "tts";
   if (/image|imagen|dall-?e|flux|sdxl|sd-|stable-diffusion/.test(lower)) return "image";
   return LLM_KIND;
-}
-
-// Runtime context-window fields an OpenAI-compatible /models response may carry,
-// in priority order. Only fields that describe the window the server will actually
-// accept are read: LM Studio `loaded_context_length` (its /api/v0 list), vLLM
-// `max_model_len`, and the OpenRouter-style `context_length` / `context_window` /
-// `limit.context`. A model's trained maximum (`max_context_length`, llama.cpp
-// `meta.n_ctx_train`) is deliberately ignored: it overstates a smaller loaded window.
-function readCompatibleContextLength(model) {
-  const candidates = [
-    model?.loaded_context_length,
-    model?.max_model_len,
-    model?.context_length,
-    model?.context_window,
-    model?.limit?.context,
-  ];
-  for (const value of candidates) {
-    const n = Number(value);
-    if (Number.isFinite(n) && n > 0) return Math.floor(n);
-  }
-  return null;
 }
 
 // Hosts whose LM Studio native list (/api/v0/models) was not reachable; skipped for a while
@@ -362,7 +362,7 @@ async function fetchCompatibleModels(connection) {
     for (const model of parseOpenAIStyleModels(data)) {
       const id = model?.id || model?.name || model?.model;
       if (typeof id !== "string" || id.trim() === "" || byId.has(id)) continue;
-      byId.set(id, { id, contextLength: readCompatibleContextLength(model) });
+      byId.set(id, { id, contextLength: readReportedContextWindow(model) });
     }
     const models = Array.from(byId.values());
     if (isOpenAICompatible && models.length > 0 && models.every((m) => m.contextLength === null)) {
@@ -519,6 +519,13 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
 
+  let configuredPricing = {};
+  try {
+    configuredPricing = await getPricing();
+  } catch (error) {
+    console.log("Could not fetch pricing, using static catalog", error?.message || error);
+  }
+
   const models = [];
   const combosByName = new Map(
     combos.filter((c) => typeof c?.name === "string").map((c) => [c.name, c]),
@@ -559,12 +566,14 @@ export async function buildModelsList(kindFilter, options = {}) {
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model)) && !isListedAsImage(model, kindFilter)) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || getStaticPricingForModel(providerId, model.id));
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
           owned_by: alias,
           capabilities: getCapabilitiesForModel(alias, model.id),
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
+          ...(pricing ? { pricing } : {}),
         });
       }
     }
@@ -579,10 +588,12 @@ export async function buildModelsList(kindFilter, options = {}) {
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
 
+      const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getStaticPricingForModel(providerAlias, modelId));
       models.push({
         id: `${providerAlias}/${modelId}`,
         object: "model",
         owned_by: providerAlias,
+        ...(pricing ? { pricing } : {}),
       });
     }
   } else {
@@ -761,10 +772,15 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (!kindFilter.includes(kind) && !allowAsLlm && !allowAsImage) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[modelId])
+          || openRouterPricingForListing(livePricingById.get(modelId))
+          || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
+          || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId));
         const model = {
           id: `${outputAlias}/${modelId}`,
           object: "model",
           owned_by: outputAlias,
+          ...(pricing ? { pricing } : {}),
         };
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same

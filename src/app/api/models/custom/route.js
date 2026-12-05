@@ -16,7 +16,8 @@ function sanitizeCaps(caps) {
   }
   const contextWindow = Number(caps.contextWindow);
   if (Number.isFinite(contextWindow) && contextWindow > 0) clean.contextWindow = Math.floor(contextWindow);
-  return Object.keys(clean).length ? clean : null;
+  if (caps.contextSource === "detected" || caps.contextSource === "manual") clean.contextSource = caps.contextSource;
+  return clean;
 }
 
 // Accepted STT transport markers live in the shared whitelist

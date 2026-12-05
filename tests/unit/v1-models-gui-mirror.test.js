@@ -111,4 +111,35 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     const body = await res.json();
     expect(Array.isArray(body.data)).toBe(true);
   });
+
+  it("adds cached OpenRouter context and listed pricing only to registered models", async () => {
+    const { db, route } = await boot();
+    const { clearOpenRouterCatalog } = await import("open-sse/services/openrouterCatalog.js");
+    clearOpenRouterCatalog();
+    stubConnections(db, [{
+      id: "openrouter-1",
+      provider: "openrouter",
+      authType: "apikey",
+      apiKey: "sk-test",
+      isActive: true,
+      providerSpecificData: {},
+    }]);
+    await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/model", type: "llm" });
+    await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/manual", type: "llm", caps: { contextWindow: 99000, contextSource: "manual" } });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [
+      { id: "vendor/model", context_length: 200000, top_provider: { context_length: 128000 }, pricing: { prompt: "0.000015", completion: "0.00006" } },
+      { id: "vendor/manual", context_length: 200000, pricing: { prompt: "0", completion: "0" } },
+      { id: "vendor/not-added", context_length: 64000 },
+    ] }));
+
+    const response = await route.GET(new Request("http://localhost/v1/models"));
+    const body = await response.json();
+    const listed = body.data.filter((model) => model.id.startsWith("openrouter/vendor/"));
+    expect(listed.map((model) => model.id).sort()).toEqual(["openrouter/vendor/manual", "openrouter/vendor/model"]);
+    expect(listed.find((model) => model.id === "openrouter/vendor/model")).toMatchObject({
+      context_length: 128000,
+      pricing: { prompt: "0.000015", completion: "0.00006" },
+    });
+    expect(listed.find((model) => model.id === "openrouter/vendor/manual").context_length).toBe(99000);
+  });
 });

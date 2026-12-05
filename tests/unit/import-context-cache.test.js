@@ -40,6 +40,7 @@ describe("import caches node-reported context windows", () => {
       { id: "alt-shape", context_window: 65536 },
       { id: "nested-limit", limit: { context: 32768 } },
       { id: "lmstudio", loaded_context_length: 16384 },
+      { model: "qwen3-max", model_info: { context_window: 262144 } },
       { id: "no-report" },
     ]);
     const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
@@ -48,26 +49,37 @@ describe("import caches node-reported context windows", () => {
     expect(byId["alt-shape"].contextLength).toBe(65536);
     expect(byId["nested-limit"].contextLength).toBe(32768);
     expect(byId["lmstudio"].contextLength).toBe(16384);
-    // No live window → the static registry guess (documented gap-fill behavior).
+    expect(byId["vllm-model"].detectedContextLength).toBe(131072);
+    expect(rows.find((row) => row.model === "qwen3-max").detectedContextLength).toBe(262144);
+    // No live window → expose a static display fallback, but never cache it as detected.
     expect(byId["no-report"].contextLength).toBeGreaterThan(0);
+    expect(byId["no-report"].detectedContextLength).toBeNull();
   });
 
-  it("custom model API stores contextWindow in caps; re-upsert edits it; empty-string-free flow", async () => {
+  it("custom model API edits and clears contextWindow without dropping other caps", async () => {
     const db = await boot();
+    const route = await import("@/app/api/models/custom/route.js");
+    const post = (caps) => route.POST(new Request("http://localhost/api/models/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerAlias: "node1", id: "m1", type: "llm", caps }),
+    }));
     await db.addCustomModel({ providerAlias: "node1", id: "m1", type: "llm", caps: { contextWindow: 131072, vision: true } });
 
+    let response = await post({ vision: true, contextWindow: 999424, contextSource: "manual" });
+    expect(response.status).toBe(200);
     let models = await db.getCustomModels();
-    expect(models.find((m) => m.id === "m1").caps).toEqual({ vision: true, contextWindow: 131072 });
+    expect(models.find((m) => m.id === "m1").caps).toEqual({ vision: true, contextWindow: 999424, contextSource: "manual" });
 
-    // Manual edit: replace caps wholesale (contextWindow changed, vision kept).
-    await db.addCustomModel({ providerAlias: "node1", id: "m1", type: "llm", caps: { vision: true, contextWindow: 999424 } });
-    models = await db.getCustomModels();
-    expect(models.find((m) => m.id === "m1").caps).toEqual({ vision: true, contextWindow: 999424 });
-
-    // Clearing: re-upsert caps without contextWindow removes it.
-    await db.addCustomModel({ providerAlias: "node1", id: "m1", type: "llm", caps: { vision: true } });
+    response = await post({ vision: true });
+    expect(response.status).toBe(200);
     models = await db.getCustomModels();
     expect(models.find((m) => m.id === "m1").caps).toEqual({ vision: true });
+
+    response = await post({});
+    expect(response.status).toBe(200);
+    models = await db.getCustomModels();
+    expect(models.find((m) => m.id === "m1").caps).toEqual({});
   });
 
   it("sanitizeCaps rejects non-positive and non-numeric contextWindow", async () => {
