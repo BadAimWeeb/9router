@@ -37,6 +37,7 @@ describe("OpenRouter catalog cache", () => {
     await expect(resolveOpenRouterCatalog()).resolves.toEqual([{ id: "old" }]);
     now.mockReturnValue(1000 + 5 * 60 * 1000 + 1);
     await expect(resolveOpenRouterCatalog()).resolves.toEqual([{ id: "old" }]);
+    await expect(resolveOpenRouterCatalog()).resolves.toEqual([{ id: "old" }]);
     expect(upstream).toHaveBeenCalledTimes(2);
   });
 
