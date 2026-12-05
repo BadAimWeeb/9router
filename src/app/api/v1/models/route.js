@@ -62,7 +62,7 @@ const ALIAS_TO_PROVIDER_ID = {
   ...ALIAS_TO_ID,
 };
 
-function comboSeatCapabilities(seat) {
+function comboSeatCapabilities(seat, customCapabilities = null) {
   const slash = seat.indexOf("/");
   if (slash <= 0) return null;
   const alias = seat.slice(0, slash);
@@ -70,7 +70,9 @@ function comboSeatCapabilities(seat) {
   // capability lookup — it is not part of the model id. Otherwise the lookup
   // misses the provider-scoped catalog entry and falls through to a default.
   const model = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim();
-  return getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, model);
+  const capabilities = getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, model);
+  const custom = customCapabilities?.get(`${alias}/${model}`);
+  return custom ? { ...capabilities, ...custom } : capabilities;
 }
 
 // Per-provider live model resolvers. Each receives a connection record and
@@ -415,7 +417,7 @@ function comboMatchesKinds(combo, kindFilter) {
 // treated as a literal model and publishes the 200k floor. Expand nested
 // names (cycle-guarded) so the published window is the true min across the
 // whole chain.
-function comboSeatLimits(combo, combosByName, visiting = new Set()) {
+function comboSeatLimits(combo, combosByName, customCapabilities, visiting = new Set()) {
   const name = typeof combo?.name === "string" ? combo.name : null;
   if (name) {
     if (visiting.has(name)) return { contextWindow: undefined, maxOutput: undefined };
@@ -431,13 +433,13 @@ function comboSeatLimits(combo, combosByName, visiting = new Set()) {
       if (slash <= 0) {
         const nested = combosByName.get(seat);
         if (nested) {
-          const nestedLimits = comboSeatLimits(nested, combosByName, visiting);
+          const nestedLimits = comboSeatLimits(nested, combosByName, customCapabilities, visiting);
           if (Number.isFinite(nestedLimits.contextWindow)) contextWindow = Math.min(contextWindow, nestedLimits.contextWindow);
           if (Number.isFinite(nestedLimits.maxOutput)) maxOutput = Math.min(maxOutput, nestedLimits.maxOutput);
           continue;
         }
       }
-      const caps = comboSeatCapabilities(seat) || getCapabilitiesForModel(null, seat);
+      const caps = comboSeatCapabilities(seat, customCapabilities) || getCapabilitiesForModel(null, seat);
       if (Number.isFinite(caps?.contextWindow)) contextWindow = Math.min(contextWindow, caps.contextWindow);
       if (Number.isFinite(caps?.maxOutput)) maxOutput = Math.min(maxOutput, caps.maxOutput);
     }
@@ -515,6 +517,19 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
 
+  const customCapabilities = new Map();
+  for (const customModel of customModels) {
+    if (!customModel?.id || !customModel.caps || (customModel.type || LLM_KIND) !== LLM_KIND) continue;
+    const aliases = new Set([
+      customModel.providerAlias,
+      PROVIDER_ID_TO_ALIAS[customModel.providerAlias],
+      activeConnectionByProvider.get(customModel.providerAlias)?.providerSpecificData?.prefix,
+    ]);
+    for (const alias of aliases) {
+      if (alias) customCapabilities.set(`${alias}/${customModel.id}`, customModel.caps);
+    }
+  }
+
   let configuredPricing = {};
   try {
     configuredPricing = await getPricing();
@@ -541,13 +556,13 @@ export async function buildModelsList(kindFilter, options = {}) {
     if (combo.kind === "webSearch" || combo.kind === "webFetch") {
       entry.kind = combo.kind;
     } else {
-      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, comboSeatCapabilities);
+      const comboCaps = aggregateComboCapabilities(combo.models, comboByName, (seat) => comboSeatCapabilities(seat, customCapabilities));
       if (comboCaps) entry.capabilities = comboCaps;
       // Any seat can serve the request, so the only window a combo can promise is
       // its smallest. Combo entries were the only models on this endpoint that
       // published no limits at all, which leaves a client to guess from the name —
       // and it guesses high (see the snake_case note on the per-provider path).
-      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName);
+      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName, customCapabilities);
       if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
       if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
     }

@@ -76,6 +76,7 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-c", type: "llm", caps: { contextWindow: 321000 } });
     // Custom model B overrides the imported context: manual edit wins.
     await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-b", type: "llm", caps: { contextWindow: 123000 } });
+    await db.createCombo({ name: "combo-with-custom", models: ["openai-compatible-chat-n1/model-c", "openai-compatible-chat-n1/model-b"] });
 
     const res = await route.GET(new Request("http://localhost/v1/models"));
     const body = await res.json();
@@ -86,6 +87,8 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     // Manual edit on B wins (123000, not whatever a live node would say).
     expect(byId["openai-compatible-chat-n1/model-b"].context_length).toBe(123000);
     expect(byId["openai-compatible-chat-n1/model-c"].context_length).toBe(321000);
+    expect(byId["combo-with-custom"].context_length).toBe(123000);
+    expect(byId["combo-with-custom"].capabilities.contextWindow).toBe(123000);
     // A has no stored value — falls back to pattern-matched capability defaults,
     // but must never be undefined-crashing.
     expect("context_length" in byId["openai-compatible-chat-n1/model-a"]).toBe(true);
