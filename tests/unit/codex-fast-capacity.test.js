@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BaseExecutor } from "../../open-sse/executors/base.js";
 import { CodexExecutor } from "../../open-sse/executors/codex.js";
+import { FORMATS } from "../../open-sse/translator/formats.js";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules(); });
 
@@ -27,6 +29,75 @@ describe("Codex fast tier and capacity handling", () => {
     expect(spy).toHaveBeenCalledTimes(2);
     expect(await result.response.text()).toContain('"ok"');
   });
+
+  const nativeArgs = { body: { input: "hi" }, stream: true, clientRequestedStreaming: true, sourceFormat: FORMATS.OPENAI_RESPONSES };
+  const created = 'event: response.created\ndata: {"type":"response.created"}\n\n';
+  const overload = 'event: error\ndata: {"type":"error","code":"server_is_overloaded","message":"Try again"}\n\n';
+  const sseInit = { headers: { "content-type": "text/event-stream" } };
+
+  it("releases the creation event before the next upstream event", async () => {
+    const encoder = new TextEncoder();
+    let upstream;
+    const stream = new ReadableStream({ start: (controller) => { upstream = controller; } });
+    upstream.enqueue(encoder.encode(created));
+    const base = vi.spyOn(BaseExecutor.prototype, "execute").mockResolvedValueOnce({ response: new Response(stream, sseInit) });
+    const executor = new CodexExecutor();
+    executor.config = { ...executor.config, retry: { 503: { attempts: 0, delayMs: 0 } } };
+    let result;
+    const pending = executor.execute(nativeArgs).then((value) => { result = value; });
+    try {
+      await vi.waitFor(() => expect(result?.response.status).toBe(200), { timeout: 300 });
+      const reader = result.response.body.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe(created);
+      upstream.enqueue(encoder.encode(overload));
+      upstream.close();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe(overload);
+      expect((await reader.read()).done).toBe(true);
+      expect(base).toHaveBeenCalledTimes(1);
+    } finally {
+      try { upstream.close(); } catch { /* already closed */ }
+      await pending;
+      base.mockRestore();
+    }
+  });
+
+  it("returns a startup overload after one attempt so the router can fail over", async () => {
+    const base = vi.spyOn(BaseExecutor.prototype, "execute")
+      .mockResolvedValueOnce({ response: new Response(streamFromText(overload), sseInit) })
+      .mockResolvedValueOnce({ response: new Response(streamFromText(created), sseInit) });
+    const executor = new CodexExecutor();
+    executor.config = { ...executor.config, retry: { 503: { attempts: 1, delayMs: 0 } } };
+    try {
+      const { response } = await executor.execute(nativeArgs);
+      expect(response.status).toBe(503);
+      expect((await response.json()).error.message).toBe("Try again");
+      expect(base).toHaveBeenCalledTimes(1);
+    } finally {
+      base.mockRestore();
+    }
+  });
+
+  it("keeps the creation event ahead of an error in the same transport chunk", async () => {
+    const executor = new CodexExecutor();
+    const peek = await executor._peekSseTransientError(new Response(streamFromText(created + overload), sseInit), true);
+    expect(peek.matched).toBeNull();
+    await expect(new Response(peek.replacementBody).text()).resolves.toBe(created + overload);
+  });
+
+  it("ignores a keepalive and recognizes a split CRLF startup error", async () => {
+    const encoder = new TextEncoder();
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(': keepalive\r\n\r\nevent: response.failed\r\ndata: {"response":{"error":{"code":"service_unavailable'));
+        controller.enqueue(encoder.encode('_error","message":"Unavailable"}}}\r\n\r\n'));
+        controller.close();
+      },
+    }), sseInit);
+    const peek = await new CodexExecutor()._peekSseTransientError(response, true);
+    expect(peek.matched).toBe("service_unavailable_error");
+    expect(peek.message).toBe("Unavailable");
+  });
+
   it("maps Codex fast tier to priority and max reasoning to xhigh", () => {
     const executor = new CodexExecutor();
     const body = executor.transformRequest("gpt-reserve", {
