@@ -5,6 +5,7 @@ import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { normalizeQuotaAccess } from "@/shared/utils/quotaAccess.js";
 import { purgeRetainedPrompts, recordRetentionChange } from "@/lib/promptRetention.js";
+import { normalizeDisplayName } from "@/lib/displayName";
 
 // Settings
 export {
@@ -45,7 +46,8 @@ export {
 // Aliases (model + custom + mitm)
 export {
   getModelAliases, setModelAlias, deleteModelAlias,
-  getCustomModels, addCustomModel, deleteCustomModel,
+  getCustomModels, addCustomModel, updateCustomModelDisplayName, deleteCustomModel,
+  getModelDisplayNames, setModelDisplayName,
   getMitmAlias, setMitmAliasAll,
 } from "./repos/aliasRepo.js";
 
@@ -82,14 +84,21 @@ export async function exportDb() {
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, promptRetentionEnabled: r.promptRetentionEnabled === 1 || r.promptRetentionEnabled === true, announce1mVariants: r.announce1mVariants === 1 || r.announce1mVariants === true, tokenSaverOverride: r.tokenSaverOverride === "off" ? "off" : "inherit", customPromptOverride: parseJson(r.customPromptOverride, null), createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), quotaAccess: normalizeQuotaAccess(r.quotaAccess) })),
-    combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, displayName: r.displayName || null, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
+    modelDisplayNames: [],
     customModels: [],
     mitmAlias: {},
     pricing: {},
   };
 
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'modelAliases'`)) out.modelAliases[r.key] = parseJson(r.value);
+  for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'modelDisplayNames'`)) {
+    try {
+      const [providerAlias, id] = JSON.parse(r.key);
+      if (providerAlias && id) out.modelDisplayNames.push({ providerAlias, id, displayName: parseJson(r.value) });
+    } catch { /* ignore malformed legacy/manual KV entries */ }
+  }
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'customModels'`)) out.customModels.push(parseJson(r.value));
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'mitmAlias'`)) out.mitmAlias[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'pricing'`)) out.pricing[r.key] = parseJson(r.value);
@@ -111,7 +120,7 @@ export async function importDb(payload) {
     db.run(`DELETE FROM proxyPools`);
     db.run(`DELETE FROM apiKeys`);
     db.run(`DELETE FROM combos`);
-    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`);
+    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'modelDisplayNames', 'customModels', 'mitmAlias', 'pricing')`);
 
     // Settings
     if (payload.settings) {
@@ -170,17 +179,32 @@ export async function importDb(payload) {
       );
     }
     for (const c of payload.combos || []) {
+      const normalized = normalizeDisplayName(c.displayName ?? null);
+      if (!normalized.ok) throw new Error(`combos ${c.id}: ${normalized.error}`);
       db.run(
-        `INSERT OR REPLACE INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [c.id, c.name, c.kind || null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
+        `INSERT OR REPLACE INTO combos(id, name, displayName, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+        [c.id, c.name, normalized.value, c.kind || null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
       );
     }
     for (const [a, m] of Object.entries(payload.modelAliases || {})) {
       db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('modelAliases', ?, ?)`, [a, stringifyJson(m)]);
     }
+    for (const entry of payload.modelDisplayNames || []) {
+      if (!entry?.providerAlias || !entry?.id) throw new Error("modelDisplayNames entries require providerAlias and id");
+      const normalized = normalizeDisplayName(entry.displayName);
+      if (!normalized.ok || normalized.value === null) throw new Error(`modelDisplayNames ${entry.providerAlias}/${entry.id}: invalid display name`);
+      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('modelDisplayNames', ?, ?)`, [JSON.stringify([entry.providerAlias, entry.id]), stringifyJson(normalized.value)]);
+    }
     for (const m of payload.customModels || []) {
       const k = `${m.providerAlias}|${m.id}|${m.type || "llm"}`;
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, stringifyJson(m)]);
+      const model = { ...m };
+      if (Object.hasOwn(model, "displayName")) {
+        const normalized = normalizeDisplayName(model.displayName);
+        if (!normalized.ok) throw new Error(`customModels ${k}: ${normalized.error}`);
+        if (normalized.value) model.displayName = normalized.value;
+        else delete model.displayName;
+      }
+      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, stringifyJson(model)]);
     }
     for (const [tool, mappings] of Object.entries(payload.mitmAlias || {})) {
       db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('mitmAlias', ?, ?)`, [tool, stringifyJson(mappings || {})]);

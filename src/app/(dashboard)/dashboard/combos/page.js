@@ -102,6 +102,7 @@ export default function CombosPage() {
   const filteredCombos = normalizedQuery
     ? combos.filter((c) => {
         if (String(c.name || "").toLowerCase().includes(normalizedQuery)) return true;
+        if (String(c.displayName || "").toLowerCase().includes(normalizedQuery)) return true;
         return (c.models || []).some((m) => String(m).toLowerCase().includes(normalizedQuery));
       })
     : combos;
@@ -689,7 +690,8 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
             <span className="material-symbols-outlined text-primary text-[18px]">layers</span>
           </div>
           <div className="min-w-0 flex-1">
-            <code className="block truncate font-mono text-sm font-medium">{combo.name}</code>
+            {combo.displayName && <span className="block truncate text-sm font-medium">{combo.displayName}</span>}
+            <code className={`block truncate font-mono text-sm ${combo.displayName ? "text-xs text-text-muted" : "font-medium"}`} title="Immutable routing name">{combo.name}</code>
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
               {combo.models.length === 0 ? (
                 <span className="text-xs text-text-muted italic">No models</span>
@@ -1182,6 +1184,7 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
 function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null }) {
   // Initialize state with combo values - key prop on parent handles reset on remount
   const [name, setName] = useState(combo?.name || "");
+  const [displayName, setDisplayName] = useState(combo?.displayName || "");
   const [models, setModels] = useState(combo?.models || []);
   const [showModelSelect, setShowModelSelect] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1271,9 +1274,9 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
   };
 
   const handleSave = async () => {
-    if (!validateName(name)) return;
+    if (!isEdit && !validateName(name)) return;
     setSaving(true);
-    await onSave({ name: name.trim(), models });
+    await onSave({ ...(isEdit ? {} : { name: name.trim() }), displayName: displayName.trim() || null, models });
     setSaving(false);
   };
 
@@ -1290,16 +1293,27 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
           {/* Name */}
           <div>
             <Input
-              label="Combo Name"
+              label="Combo Name (routing ID)"
               value={name}
               onChange={handleNameChange}
               placeholder="my-combo"
               error={nameError}
+              readOnly={isEdit}
+              disabled={isEdit}
             />
             <p className="text-[10px] text-text-muted mt-0.5">
-              Only letters, numbers, -, _ and . allowed
+              {isEdit ? "The routing ID is immutable and is copied into API requests unchanged." : "Only letters, numbers, -, _ and . allowed"}
             </p>
           </div>
+
+          <Input
+            label="Display Name (optional)"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={isEdit ? combo.name : "Friendly combo label"}
+            maxLength={128}
+          />
+          <p className="-mt-2 text-[10px] text-text-muted">Display-only label, up to 128 characters. Leave empty to use the routing ID.</p>
 
           {/* Models */}
           <div>

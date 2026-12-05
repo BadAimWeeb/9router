@@ -15,8 +15,6 @@ function parseModelEntry(entry) {
   return { providerId: entry.slice(0, idx), model: entry.slice(idx + 1) };
 }
 
-const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
-
 const KIND_LABELS = {
   webSearch: "Web Search",
   webFetch: "Web Fetch",
@@ -49,8 +47,7 @@ export default function ComboDetailPage() {
   const router = useRouter();
   const [combo, setCombo] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [providers, setProviders] = useState([]);
   const [roundRobin, setRoundRobin] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
@@ -81,7 +78,7 @@ export default function ComboDetailPage() {
       if (!comboRes.ok) { setCombo(null); setLoading(false); return; }
       const c = await comboRes.json();
       setCombo(c);
-      setName(c.name);
+      setDisplayName(c.displayName || "");
       setProviders(c.models || []);
       const s = settingsRes.ok ? await settingsRes.json() : {};
       setRoundRobin(s.comboStrategies?.[c.name]?.fallbackStrategy === "round-robin");
@@ -94,13 +91,6 @@ export default function ComboDetailPage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { fetchAll(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const validateName = (v) => {
-    if (!v.trim()) { setNameError("Name is required"); return false; }
-    if (!VALID_NAME_REGEX.test(v)) { setNameError("Only letters, numbers, -, _ and ."); return false; }
-    setNameError("");
-    return true;
-  };
-
   const saveCombo = async (patch) => {
     const res = await fetch(`/api/combos/${id}`, {
       method: "PUT",
@@ -111,10 +101,10 @@ export default function ComboDetailPage() {
     return true;
   };
 
-  const handleSaveName = async () => {
-    if (!validateName(name)) return;
-    if (name === combo.name) return;
-    const ok = await saveCombo({ name });
+  const handleSaveDisplayName = async () => {
+    const next = displayName.trim() || null;
+    if (next === (combo.displayName || null)) return;
+    const ok = await saveCombo({ displayName: next });
     if (ok) await fetchAll();
   };
 
@@ -252,7 +242,8 @@ export default function ComboDetailPage() {
           </div>
           <div className="min-w-0">
             <p className="text-xs text-text-muted">{kindLabel} Combo</p>
-            <code className="text-lg font-semibold font-mono">{combo.name}</code>
+            {combo.displayName && <p className="text-lg font-semibold">{combo.displayName}</p>}
+            <code className={`font-mono ${combo.displayName ? "text-xs text-text-muted" : "text-lg font-semibold"}`}>{combo.name}</code>
           </div>
         </div>
         <Button variant="outline" icon="delete" onClick={handleDelete} className="text-red-500 border-red-200 hover:bg-red-50">
@@ -265,8 +256,12 @@ export default function ComboDetailPage() {
         <h2 className="text-lg font-semibold mb-3">Settings</h2>
         <div className="flex flex-col gap-4">
           <div>
-            <Input label="Combo Name" value={name} onChange={(e) => { setName(e.target.value); validateName(e.target.value); }} onBlur={handleSaveName} error={nameError} />
-            <p className="text-[10px] text-text-muted mt-0.5">Only letters, numbers, -, _ and .</p>
+            <Input label="Combo Name (immutable routing ID)" value={combo.name} readOnly disabled />
+            <p className="text-[10px] text-text-muted mt-0.5">Use this exact name in requests. Renaming the display label does not change it.</p>
+          </div>
+          <div>
+            <Input label="Display Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} onBlur={handleSaveDisplayName} placeholder={combo.name} maxLength={128} />
+            <p className="text-[10px] text-text-muted mt-0.5">Optional label, up to 128 characters. Leave empty to reset.</p>
           </div>
           <div className="flex items-center justify-between">
             <div>

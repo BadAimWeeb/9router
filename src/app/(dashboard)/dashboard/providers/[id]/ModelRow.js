@@ -1,7 +1,31 @@
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { CapacityBadges } from "@/shared/components";
 
-export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onDisable, caps, thinkingSuffix, onConfigure, upstreamProvider }) {
+export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onDisable, onRename, caps, thinkingSuffix, onConfigure, upstreamProvider }) {
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [nameError, setNameError] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const currentName = model.displayName || model.name || model.id;
+
+  const saveDisplayName = async (value) => {
+    const displayName = value?.trim() || null;
+    if (displayName && displayName.length > 128) {
+      setNameError("Display name must be 128 characters or fewer");
+      return;
+    }
+    setSavingName(true);
+    setNameError("");
+    try {
+      await onRename(displayName);
+      setEditingName(false);
+    } catch (error) {
+      setNameError(error?.message || "Failed to update display name");
+    } finally {
+      setSavingName(false);
+    }
+  };
   const displayModel = thinkingSuffix ? `${fullModel}(${thinkingSuffix})` : fullModel;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -27,12 +51,44 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <code className="w-fit max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px] sm:truncate">{displayModel}</code>
           <span className="flex min-w-0 items-center text-[9px] gap-1 pl-1">
-            {model.name && <span className="break-all sm:truncate text-[9px] italic text-text-muted/70">{model.name}</span>}
+            {editingName ? (
+              <span className="flex min-w-0 flex-1 items-center gap-1">
+                <input
+                  value={draftName}
+                  onChange={(event) => setDraftName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") saveDisplayName(draftName);
+                    if (event.key === "Escape") setEditingName(false);
+                  }}
+                  placeholder={model.name || model.id}
+                  aria-label={`Display name for ${model.id}`}
+                  disabled={savingName}
+                  className="min-w-0 flex-1 rounded border border-border bg-surface px-1 py-0.5 text-xs not-italic outline-none focus:border-primary"
+                  autoFocus
+                />
+                <button type="button" onClick={() => saveDisplayName(draftName)} disabled={savingName} className="text-[10px] text-primary" title="Save display name">Save</button>
+                <button type="button" onClick={() => saveDisplayName(null)} disabled={savingName} className="text-[10px] text-text-muted" title="Reset to default name">Reset</button>
+              </span>
+            ) : (
+              <span className="break-all text-xs italic text-text-muted/80 sm:truncate">{currentName}</span>
+            )}
+            {nameError && <span className="text-[10px] text-red-500">{nameError}</span>}
             {upstreamProvider && <span className="break-all text-primary" title="Upstream provider override">({upstreamProvider})</span>}
             <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          {onRename && !editingName && (
+            <button
+              type="button"
+              onClick={() => { setDraftName(model.displayName || ""); setNameError(""); setEditingName(true); }}
+              aria-label={`Edit display name for ${model.id}`}
+              title="Edit display name"
+              className="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary"
+            >
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">edit</span>
+            </button>
+          )}
           {onConfigure && (
             <button type="button" onClick={onConfigure} aria-label={`Configure upstream provider for ${model.id}`} title="Configure upstream provider" className="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary">
               <span className="material-symbols-outlined text-sm" aria-hidden="true">settings</span>
@@ -93,6 +149,8 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
 ModelRow.propTypes = {
   model: PropTypes.shape({
     id: PropTypes.string.isRequired,
+    name: PropTypes.string,
+    displayName: PropTypes.string,
   }).isRequired,
   fullModel: PropTypes.string.isRequired,
   alias: PropTypes.string,
@@ -107,6 +165,7 @@ ModelRow.propTypes = {
   onTest: PropTypes.func,
   isTesting: PropTypes.bool,
   onDisable: PropTypes.func,
+  onRename: PropTypes.func,
   caps: PropTypes.object,
   thinkingSuffix: PropTypes.string,
 };
