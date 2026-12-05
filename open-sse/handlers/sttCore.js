@@ -356,10 +356,12 @@ export async function handleSttCore({ provider, model, formData, credentials, st
 
   // Format-switch extension: an explicit caller marker wins over the registry
   // marker; with neither, the provider-default sttConfig.format applies.
-  const marker = provider === "openrouter" ? null : (typeof transport === "string" && transport.trim()) ? transport.trim() : resolveModelTransport(provider, model);
+  const marker = (typeof transport === "string" && transport.trim()) ? transport.trim() : resolveModelTransport(provider, model);
 
   try {
     switch (marker || cfg.format) {
+      case "openrouter-transcription":
+        return await transcribeOpenAICompatible({ ...cfg, baseUrl: cfg.transcriptionUrl }, file, model, token, formData, onUsage, signal, proxyOptions);
       case "openrouter-audio": {
         const fmt = String(formData.get("response_format") || "json").toLowerCase();
         if (!["json", "text"].includes(fmt)) return createErrorResult(400, "OpenRouter STT supports only json and text response formats");

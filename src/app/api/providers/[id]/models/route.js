@@ -23,7 +23,8 @@ import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
-import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
+import { resolveOpenRouterCatalog, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
+import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -48,12 +49,17 @@ export function withModelCapabilities(provider, models) {
       ? readOpenRouterContextWindow(model)
       : readReportedContextWindow(model);
 
+    const catalogCapabilities = provider === "openrouter" ? readOpenRouterCapabilities(model) : {};
+    const name = model.display_name || model.displayName || model.name || id;
+
     return {
       ...model,
+      name,
       detectedContextLength,
       contextLength: detectedContextLength ?? model.contextLength ?? caps.contextWindow,
-      isVL: model.isVL ?? caps.vision,
-      isReasoning: model.isReasoning ?? caps.reasoning,
+      isVL: model.isVL ?? catalogCapabilities.vision ?? caps.vision,
+      isReasoning: model.isReasoning ?? catalogCapabilities.reasoning ?? caps.reasoning,
+      ...(model.kind || catalogCapabilities.kind ? { kind: model.kind || catalogCapabilities.kind } : {}),
       ...(Array.isArray(levels) && levels.length > 0 ? { thinking_levels: levels } : {}),
     };
   });
@@ -67,8 +73,8 @@ export function clearProviderModelListCache() {
   modelListCache.clear();
 }
 
-async function cachedModelList(connection, load) {
-  const key = connection.id;
+async function cachedModelList(connection, load, kind = null) {
+  const key = `${connection.id}:${kind || "all"}`;
   const version = connection.updatedAt || "";
   const cached = modelListCache.get(key);
   if (cached && cached.version === version && cached.expiresAt > Date.now()) {
@@ -350,7 +356,9 @@ const PROVIDER_MODELS_CONFIG = {
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
   openrouter: {
-    customResolver: async () => ({ models: await resolveOpenRouterCatalog() }),
+    customResolver: async (_connection, kind) => ({
+      models: kind === "stt" ? await resolveOpenRouterTranscriptionModels() : await resolveOpenRouterCatalog(),
+    }),
   },
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
@@ -703,7 +711,7 @@ const PROVIDER_MODELS_CONFIG = {
   }
 };
 
-async function fetchProviderModels(connection) {
+async function fetchProviderModels(connection, kind = null) {
     if (isOpenAICompatibleProvider(connection.provider)) {
       const baseUrl = connection.providerSpecificData?.baseUrl;
       if (!baseUrl) {
@@ -788,7 +796,7 @@ async function fetchProviderModels(connection) {
 
     // Config-driven custom resolver path (OAuth refresh, non-OpenAI shape, etc.)
     if (typeof config.customResolver === "function") {
-      const result = await config.customResolver(connection);
+      const result = await config.customResolver(connection, kind);
       if (result.error) {
         return NextResponse.json({ error: result.error }, { status: result.status || 500 });
       }
@@ -866,7 +874,8 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    return await cachedModelList(connection, () => fetchProviderModels(connection));
+    const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    return await cachedModelList(connection, () => fetchProviderModels(connection, kind), kind);
   } catch (error) {
     console.log("Error fetching provider models:", error);
     return NextResponse.json({ error: error.message || "Failed to fetch models" }, { status: error.status || 500 });

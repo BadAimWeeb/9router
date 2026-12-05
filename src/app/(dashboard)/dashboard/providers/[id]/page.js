@@ -1415,7 +1415,16 @@ export default function ProviderDetailPage() {
                   <button
                     key={m.id}
                     onClick={async () => {
-                      await handleAddCustomModel(m.id, "llm", providerStorageAlias);
+                      const contextLength = Number(m.contextLength);
+                      const caps = Number.isFinite(contextLength) && contextLength > 0
+                        ? { contextWindow: Math.floor(contextLength), contextSource: "detected" }
+                        : undefined;
+                      const reportedCaps = {
+                        ...(typeof m.isVL === "boolean" ? { vision: m.isVL } : {}),
+                        ...(typeof m.isReasoning === "boolean" ? { reasoning: m.isReasoning } : {}),
+                        ...caps,
+                      };
+                      await handleAddCustomModel(m.id, "llm", providerStorageAlias, Object.keys(reportedCaps).length ? reportedCaps : undefined, undefined, m.name);
                     }}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
                     title={`${m.name} · ${(m.contextLength / 1000).toFixed(0)}k ctx`}
@@ -2073,7 +2082,7 @@ export default function ProviderDetailPage() {
           providerDisplayAlias={providerDisplayAlias}
           providerId={providerId}
           connectionId={connections.find((connection) => connection.isActive !== false)?.id}
-          existingModelIds={customModels.filter((model) => model.providerAlias === providerStorageAlias).map((model) => model.id)}
+          existingModels={customModels.filter((model) => model.providerAlias === providerStorageAlias)}
           onSave={async (modelId, type, caps, transport, metadata) => {
             await handleAddCustomModel(modelId, type, providerStorageAlias, caps, transport, metadata?.name);
             setShowAddCustomModel(false);
