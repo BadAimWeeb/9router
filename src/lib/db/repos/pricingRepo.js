@@ -57,6 +57,23 @@ export async function getPricingForModel(provider, model) {
   // comes the list price synced daily from models.dev, so a price change upstream
   // needs no code change; the static tables remain the fallback.
   if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
+  if (provider === "openrouter" && model.includes("/")) {
+    try {
+      const { resolveOpenRouterCatalog } = await import("open-sse/services/openrouterCatalog.js");
+      const { readOpenRouterPricing } = await import("@/shared/utils/openrouterPricing.js");
+      const catalogModel = (await resolveOpenRouterCatalog()).find((entry) => entry?.id === model);
+      const live = readOpenRouterPricing(catalogModel?.pricing);
+      if (live.input !== null && live.output !== null) {
+        return {
+          input: live.input,
+          output: live.output,
+          ...(live.cached !== null ? { cached: live.cached } : {}),
+          ...(live.cacheCreation !== null ? { cache_creation: live.cacheCreation } : {}),
+          ...(live.reasoning !== null ? { reasoning: live.reasoning } : {}),
+        };
+      }
+    } catch { /* retain static pricing when the cached catalog is unavailable */ }
+  }
   if (!isFreeModel(model)) {
     const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
     const synced = getCatalogPricing(provider, model);
