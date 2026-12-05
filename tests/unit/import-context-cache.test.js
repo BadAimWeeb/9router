@@ -107,5 +107,7 @@ describe("import caches node-reported context windows", () => {
     expect((await db.getCustomModels()).find((model) => model.id === "limited-model").caps).toMatchObject({ visionWithTools: false, tools: true });
     const { resolveRouteCapabilities } = await import("@/sse/services/routeCapabilities.js");
     await expect(resolveRouteCapabilities("custom-route", "limited-model")).resolves.toMatchObject({ visionWithTools: false, tools: true });
+    await db.addCustomModel({ providerAlias: "ocg", id: "limited-model", type: "llm", caps: { visionWithTools: false } });
+    await expect(resolveRouteCapabilities("opencode-go", "limited-model")).resolves.toMatchObject({ visionWithTools: false });
   });
 });
