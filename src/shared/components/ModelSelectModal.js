@@ -87,6 +87,7 @@ export default function ModelSelectModal({
   const [combos, setCombos] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
   const [customModels, setCustomModels] = useState([]);
+  const [modelDisplayNames, setModelDisplayNames] = useState({});
   const [disabledModels, setDisabledModels] = useState({});
   const fetchCombos = async () => {
     try {
@@ -132,8 +133,23 @@ export default function ModelSelectModal({
     }
   };
 
+  const fetchModelDisplayNames = async () => {
+    try {
+      const res = await fetch("/api/models/display-name", { cache: "no-store" });
+      if (!res.ok) throw new Error(`Failed to fetch model display names: ${res.status}`);
+      const data = await res.json();
+      setModelDisplayNames(data.names || {});
+    } catch (error) {
+      console.error("Error fetching model display names:", error);
+      setModelDisplayNames({});
+    }
+  };
+
   useEffect(() => {
-    if (isOpen) fetchCustomModels();
+    if (isOpen) {
+      fetchCustomModels();
+      fetchModelDisplayNames();
+    }
   }, [isOpen]);
 
   const fetchDisabledModels = async () => {
@@ -231,7 +247,7 @@ export default function ModelSelectModal({
           .filter((m) => m.providerAlias === alias)
           .map((m) => ({
             id: m.id,
-            name: m.name || m.id,
+            name: m.displayName || m.name || m.id,
             value: `${alias}/${m.id}`,
             kind: getModelKind(m),
             isCustom: true,
@@ -245,7 +261,7 @@ export default function ModelSelectModal({
             ...registeredTyped,
             ...catalog
             .filter((m) => getModelKind(m) === kindFilter)
-            .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
+            .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
             .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
           ];
           // Fallback: provider-as-model when no hardcoded models match (tts/image/webFetch only)
@@ -259,7 +275,7 @@ export default function ModelSelectModal({
           const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
           const hardcoded = catalog
             .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
-            .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
+            .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
             .filter((m) => !seen.has(m.value));
           combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
         }
@@ -301,7 +317,7 @@ export default function ModelSelectModal({
           .filter((m) => m.providerAlias === providerId)
           .map((m) => ({
             id: m.id,
-            name: m.name || m.id,
+            name: m.displayName || m.name || m.id,
             value: `${nodePrefix}/${m.id}`,
             isCustom: true,
           }));
@@ -394,7 +410,7 @@ export default function ModelSelectModal({
   const filteredCombos = useMemo(() => {
     if (kindFilter || capFilter) return [];
     if (parsedQuery.isEmpty) return combos;
-    return combos.filter(c => matchesSearch(c.name, parsedQuery));
+    return combos.filter(c => matchesSearch([c.name, c.displayName].filter(Boolean), parsedQuery));
   }, [combos, parsedQuery, kindFilter, capFilter]);
 
   const filteredModelGroups = useMemo(() => modelGroups
@@ -642,7 +658,8 @@ export default function ModelSelectModal({
                 return (
                   <button
                     key={combo.id}
-                    onClick={() => handleSelect({ id: combo.name, name: combo.name, value: combo.name })}
+                    onClick={() => handleSelect({ id: combo.name, name: combo.displayName || combo.name, value: combo.name })}
+                    title={`Routing ID: ${combo.name}`}
                     className={`
                       px-2 py-1 rounded-xl text-xs font-medium transition-all border hover:cursor-pointer flex items-center gap-1
                       ${isSelected
@@ -656,7 +673,8 @@ export default function ModelSelectModal({
                     {addedModelValues.includes(combo.name) && (
                       <span className="material-symbols-outlined leading-none" style={{ fontSize: "10px" }}>check</span>
                     )}
-                    {combo.name}
+                    <span>{combo.displayName || combo.name}</span>
+                    {combo.displayName && <code className="text-[9px] font-normal opacity-70">{combo.name}</code>}
                   </button>
                 );
               })}
@@ -717,7 +735,7 @@ export default function ModelSelectModal({
                   <button
                     key={model.value}
                     onClick={() => handleSelect(model)}
-                    title={isPlaceholder ? "Select to pre-fill, then edit model ID in the input" : undefined}
+                    title={isPlaceholder ? "Select to pre-fill, then edit model ID in the input" : `Routing ID: ${model.value}`}
                     className={`
                       px-2 py-1 rounded-xl text-xs font-medium transition-all border hover:cursor-pointer
                       ${isPlaceholder
@@ -750,6 +768,9 @@ export default function ModelSelectModal({
                           {model.name}
                           <CapacityBadges caps={getCaps(model.value)} />
                         </>
+                      )}
+                      {!isPlaceholder && model.name !== model.value && (
+                        <code className="max-w-52 truncate text-[9px] font-normal opacity-60">{model.value}</code>
                       )}
                     </span>
                   </button>
