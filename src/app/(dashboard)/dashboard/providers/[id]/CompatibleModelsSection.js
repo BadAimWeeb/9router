@@ -4,7 +4,7 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext }) {
+function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -26,7 +26,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
         {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
       </span>
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium truncate">{modelId}</p>
+        <p className="text-sm font-medium truncate">{displayName || modelId}</p>
         <div className="flex items-center gap-1 mt-1">
           <code className="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{fullModel}</code>
           {contextWindow != null && (
@@ -203,16 +203,24 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       }
       let importedCount = 0;
       for (const model of models) {
-        const modelId = model.id || model.name || model.model;
+        const modelId = model.id || model.model || model.name;
         if (!modelId) continue;
-        if (allModels.some((entry) => entry.id === modelId)) continue;
+        const modelName = model.display_name || model.displayName || model.name || modelId;
+        const existing = allModels.find((entry) => entry.id === modelId);
+        if (existing) {
+          const record = customRecordById.get(modelId);
+          if (!record?.name || record.name === modelId) {
+            await onAddCustomModel(modelId, "llm", undefined, undefined, undefined, modelName);
+          }
+          continue;
+        }
         // Cache the node-reported context window so /v1/models announces it
         // without re-asking the node; editable per model afterwards.
         const contextLength = Number(model.detectedContextLength);
         const caps = Number.isFinite(contextLength) && contextLength > 0
           ? { contextWindow: Math.floor(contextLength), contextSource: "detected" }
           : undefined;
-        await onAddCustomModel(modelId, "llm", undefined, caps);
+        await onAddCustomModel(modelId, "llm", undefined, caps, undefined, modelName);
         importedCount += 1;
       }
       if (importedCount === 0) {
@@ -269,6 +277,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               <div key={`${source}-${providerStorageAlias}/${id}`} className="flex flex-col gap-1">
                 <CompatibleModelRow
                   modelId={id}
+                  displayName={record?.name}
                   fullModel={`${providerDisplayAlias}/${id}`}
                   copied={copied}
                   onCopy={onCopy}
