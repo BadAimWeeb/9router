@@ -1,6 +1,6 @@
 // Verify refactored PROVIDERS is byte-for-byte equal to baseline JSON.
 // Exit 1 + print precise per-provider/per-field diff on mismatch.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { PROVIDERS } from "../../open-sse/config/providers.js";
@@ -18,6 +18,12 @@ const current = JSON.parse(JSON.stringify(PROVIDERS));
 for (const f of ADDED_FIELDS) {
   for (const id of Object.keys(current)) delete current[id][f];
   for (const id of Object.keys(baseline)) delete baseline[id][f];
+}
+
+if (process.argv[2] === "--snapshot") {
+  writeFileSync(join(here, "providers-baseline.json"), JSON.stringify(current, null, 2));
+  console.log(`Snapshot providers → ${join(here, "providers-baseline.json")}`);
+  process.exit(0);
 }
 
 const diffs = [];
