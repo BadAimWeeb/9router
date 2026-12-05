@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getModelAliases, setModelAlias, getCustomModels } from "@/models";
+import { getModelAliases, setModelAlias, getCustomModels, getModelDisplayNames } from "@/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { AI_MODELS } from "@/shared/constants/config";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
@@ -11,6 +11,7 @@ export async function GET() {
   try {
     const modelAliases = await getModelAliases();
     const disabled = await getDisabledModels();
+    const displayNames = await getModelDisplayNames();
 
     const models = AI_MODELS
       .filter((m) => {
@@ -24,8 +25,11 @@ export async function GET() {
         const routedModel = `${providerAlias}/${m.model}`;
         const c = getCapabilitiesForModel(m.provider, m.model);
         const thinkingLevels = getThinkingLevels(m.provider, m.model);
+        const displayName = displayNames[fullModel] || null;
         return {
           ...m,
+          name: displayName || m.name,
+          displayName,
           fullModel,
           routedModel,
           alias: modelAliases[fullModel] || m.model,
@@ -66,7 +70,8 @@ export async function GET() {
       models.push({
         provider: m.providerAlias,
         model: m.id,
-        name: m.name || m.id,
+        name: m.displayName || m.name || m.id,
+        displayName: m.displayName || null,
         fullModel,
         routedModel: fullModel,
         alias: modelAliases[fullModel] || m.id,
