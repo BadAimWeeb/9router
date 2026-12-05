@@ -246,9 +246,13 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         // Cache the node-reported context window so /v1/models announces it
         // without re-asking the node; editable per model afterwards.
         const contextLength = Number(model.detectedContextLength);
-        const caps = Number.isFinite(contextLength) && contextLength > 0
-          ? { contextWindow: Math.floor(contextLength), contextSource: "detected" }
-          : undefined;
+        const caps = {
+          vision: model.isVL === true,
+          reasoning: model.isReasoning === true,
+          ...(Number.isFinite(contextLength) && contextLength > 0
+            ? { contextWindow: Math.floor(contextLength), contextSource: "detected" }
+            : {}),
+        };
         await onAddCustomModel(modelId, "llm", undefined, caps, undefined, modelName);
         importedCount += 1;
       }

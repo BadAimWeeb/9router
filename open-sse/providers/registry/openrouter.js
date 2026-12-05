@@ -49,6 +49,7 @@ export default {
   serviceKinds: ["llm","embedding","tts","stt","imageToText","video","systemone"],
   sttConfig: {
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    transcriptionUrl: "https://openrouter.ai/api/v1/audio/transcriptions",
     authHeader: "bearer",
     format: "openrouter-audio",
   },
