@@ -585,12 +585,12 @@ export default function ProviderDetailPage() {
 
   // `transport` pins a realtime STT dispatch marker (shared whitelist
   // STT_TRANSPORT_META); the API only honours it on type "stt" records.
-  const handleAddCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias, caps, transport) => {
+  const handleAddCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias, caps, transport, name) => {
     try {
       const res = await fetch("/api/models/custom", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }),
+        body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(name ? { name } : {}), ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }),
       });
       if (res.ok) {
         await fetchCustomModels();
@@ -1246,7 +1246,7 @@ export default function ProviderDetailPage() {
           onCopy={copy}
           onSetAlias={handleSetAlias}
           onDeleteAlias={handleDeleteAlias}
-          onAddCustomModel={(modelId, type, providerAliasOverride, caps) => handleAddCustomModel(modelId, type || "llm", providerAliasOverride || providerStorageAlias, caps)}
+          onAddCustomModel={(modelId, type, providerAliasOverride, caps, transport, name) => handleAddCustomModel(modelId, type || "llm", providerAliasOverride || providerStorageAlias, caps, transport, name)}
           onEditCustomModel={(modelId, caps) => handleEditCustomModel(modelId, caps)}
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           connections={connections}
@@ -2049,8 +2049,10 @@ export default function ProviderDetailPage() {
           isOpen={showAddCustomModel}
           providerAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
-          onSave={async (modelId, type, caps, transport) => {
-            await handleAddCustomModel(modelId, type, providerStorageAlias, caps, transport);
+          providerId={providerId}
+          connectionId={connections.find((connection) => connection.isActive !== false)?.id}
+          onSave={async (modelId, type, caps, transport, metadata) => {
+            await handleAddCustomModel(modelId, type, providerStorageAlias, caps, transport, metadata?.name);
             setShowAddCustomModel(false);
           }}
           onClose={() => setShowAddCustomModel(false)}

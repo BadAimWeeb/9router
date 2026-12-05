@@ -4,22 +4,30 @@ import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { Button, Modal, Select, Toggle } from "@/shared/components";
 import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/constants/models";
+import { filterModelsByQuery } from "@/shared/utils/modelSearchFilter.js";
+import { formatPerMillionPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
-export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, onSave, onClose }) {
+export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, onSave, onClose }) {
   const [modelId, setModelId] = useState("");
   const [caps, setCaps] = useState(defaultCaps);
   const [modelType, setModelType] = useState("llm");
   const [testStatus, setTestStatus] = useState(null); // null | "testing" | "ok" | "error"
   const [testError, setTestError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [catalog, setCatalog] = useState([]);
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogState, setCatalogState] = useState("idle");
+  const [catalogError, setCatalogError] = useState("");
+  const [selectedCatalogModel, setSelectedCatalogModel] = useState(null);
+  const isOpenRouter = providerId === "openrouter";
   // Realtime dispatch marker for the transport select; "" = provider default REST.
   const [transport, setTransport] = useState("");
 
   // Reset state when modal opens
   useEffect(() => {
-    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); }
+    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); setCatalog([]); setCatalogQuery(""); setCatalogState("idle"); setCatalogError(""); setSelectedCatalogModel(null); }
   }, [isOpen]);
 
   // Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider)
@@ -27,6 +35,49 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     const prefix = `${providerAlias}/`;
     return id.startsWith(prefix) ? id.slice(prefix.length) : id;
   };
+
+  const loadCatalog = async () => {
+    if (!connectionId || catalogState === "loading") return;
+    setCatalogState("loading");
+    setCatalogError("");
+    try {
+      const response = await fetch(`/api/providers/${connectionId}/models`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Failed to fetch OpenRouter models");
+      setCatalog(Array.isArray(data.models) ? data.models : []);
+      setCatalogState("ready");
+    } catch (error) {
+      setCatalogError(error.message);
+      setCatalogState("error");
+    }
+  };
+
+  const selectCatalogModel = (model) => {
+    setSelectedCatalogModel(model);
+    setModelId(model.id);
+    setCaps((previous) => ({
+      ...previous,
+      ...(model.detectedContextLength ? { contextWindow: model.detectedContextLength, contextSource: "detected" } : {}),
+    }));
+    setTestStatus(null);
+    setTestError("");
+  };
+
+  const changeModelId = (value) => {
+    setModelId(value);
+    setSelectedCatalogModel(null);
+    setCaps((previous) => {
+      if (previous.contextSource !== "detected") return previous;
+      const next = { ...previous };
+      delete next.contextWindow;
+      delete next.contextSource;
+      return next;
+    });
+    setTestStatus(null);
+    setTestError("");
+  };
+
+  const visibleCatalogModels = filterModelsByQuery(catalog, catalogQuery).slice(0, 50);
 
   const handleTest = async () => {
     const cleanId = stripAlias(modelId.trim());
@@ -53,7 +104,9 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     if (!cleanId || saving) return;
     setSaving(true);
     try {
-      await onSave(cleanId, modelType, modelType === "llm" ? caps : undefined, modelType === "stt" ? transport : null);
+      await onSave(cleanId, modelType, modelType === "llm" ? caps : undefined, modelType === "stt" ? transport : null, {
+        name: selectedCatalogModel?.id === cleanId ? selectedCatalogModel.name : undefined,
+      });
     } finally {
       setSaving(false);
     }
@@ -91,7 +144,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             <input
               type="text"
               value={modelId}
-              onChange={(e) => { setModelId(e.target.value); setTestStatus(null); setTestError(""); }}
+              onChange={(e) => changeModelId(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="e.g. claude-opus-4-5"
               className="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -111,6 +164,58 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{stripAlias(modelId.trim()) || "model-id"}</code>
           </p>
         </div>
+
+        {isOpenRouter && modelType === "llm" && (
+          <div className="rounded-lg border border-border p-3 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium">OpenRouter model catalog</p>
+                <p className="text-xs text-text-muted">Search by name or ID; prices are USD per million tokens.</p>
+              </div>
+              <Button size="sm" variant="secondary" icon="search" onClick={loadCatalog} disabled={!connectionId || catalogState === "loading"}>
+                {catalogState === "loading" ? "Loading…" : catalogState === "ready" ? "Refresh" : "Browse models"}
+              </Button>
+            </div>
+            {!connectionId && <p className="text-xs text-text-muted">Add an active connection to browse models.</p>}
+            {catalogError && <p className="text-xs text-red-500">{catalogError}</p>}
+            {catalogState === "ready" && (
+              <>
+                <input
+                  type="search"
+                  value={catalogQuery}
+                  onChange={(event) => setCatalogQuery(event.target.value)}
+                  placeholder="Search models (e.g. claude coding !free)"
+                  aria-label="Search OpenRouter models"
+                  className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                />
+                <div className="max-h-80 overflow-y-auto flex flex-col gap-2">
+                  {visibleCatalogModels.map((model) => {
+                    const price = readOpenRouterPricing(model.pricing);
+                    return (
+                      <button
+                        type="button"
+                        key={model.id}
+                        onClick={() => selectCatalogModel(model)}
+                        className="w-full text-left rounded-lg border border-border px-3 py-2 hover:border-primary hover:bg-primary/5"
+                      >
+                        <p className="text-sm font-medium truncate">{model.name || model.id}</p>
+                        <p className="text-xs text-text-muted font-mono truncate">{model.id}</p>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-[11px] text-text-muted">
+                          <span>{model.detectedContextLength ? `${Math.round(model.detectedContextLength / 1000)}k ctx` : "Context unknown"}</span>
+                          <span>Input {formatPerMillionPrice(price.input)}</span>
+                          <span>Output {formatPerMillionPrice(price.output)}</span>
+                          <span title="Arithmetic mean of input and output prices">Avg listed (1:1) {formatPerMillionPrice(price.average)}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {visibleCatalogModels.length === 0 && <p className="text-xs text-text-muted">No models match this search.</p>}
+                </div>
+                {catalogQuery && <p className="text-[11px] text-text-muted">Showing up to 50 matches.</p>}
+              </>
+            )}
+          </div>
+        )}
 
         {modelType === "llm" && (
           <div>
@@ -175,6 +280,8 @@ AddCustomModelModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   providerAlias: PropTypes.string.isRequired,
   providerDisplayAlias: PropTypes.string.isRequired,
+  providerId: PropTypes.string,
+  connectionId: PropTypes.string,
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };

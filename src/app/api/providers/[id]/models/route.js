@@ -22,7 +22,8 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
-import { readReportedContextWindow } from "open-sse/services/modelContext.js";
+import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
+import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -43,7 +44,9 @@ export function withModelCapabilities(provider, models) {
     const caps = getCapabilitiesForModel(provider, id);
     const levels = getThinkingLevels(provider, id);
 
-    const detectedContextLength = readReportedContextWindow(model);
+    const detectedContextLength = provider === "openrouter"
+      ? readOpenRouterContextWindow(model)
+      : readReportedContextWindow(model);
 
     return {
       ...model,
@@ -346,7 +349,9 @@ const PROVIDER_MODELS_CONFIG = {
     }
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
-  openrouter: createOpenAIModelsConfig("https://openrouter.ai/api/v1/models"),
+  openrouter: {
+    customResolver: async () => ({ models: await resolveOpenRouterCatalog() }),
+  },
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
     parseResponse: normalizeRoutedNousModels,
