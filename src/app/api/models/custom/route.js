@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getCustomModels, addCustomModel, deleteCustomModel } from "@/models";
+import { getCustomModels, addCustomModel, updateCustomModelDisplayName, deleteCustomModel } from "@/models";
 import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
+import { normalizeDisplayName } from "@/lib/displayName";
 import { TTS_UPSTREAM_FORMATS } from "open-sse/config/ttsCodecs.js";
 
 export const dynamic = "force-dynamic";
@@ -51,9 +52,22 @@ export async function GET() {
 // POST /api/models/custom - Add custom model
 export async function POST(request) {
   try {
-    const { providerAlias, id, type, name, caps, transport, upstreamModelId, upstreamFormat } = await request.json();
+    const body = await request.json();
+    const { providerAlias, id, type, name, caps, transport, upstreamModelId, upstreamFormat } = body;
     if (!providerAlias || !id) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
+    }
+    let displayName;
+    if (Object.hasOwn(body, "displayName")) {
+      const normalized = normalizeDisplayName(body.displayName);
+      if (!normalized.ok) return NextResponse.json({ error: normalized.error }, { status: 400 });
+      displayName = normalized.value;
+    }
+    let cleanName = name;
+    if (name !== undefined) {
+      const normalized = normalizeDisplayName(name);
+      if (!normalized.ok) return NextResponse.json({ error: normalized.error }, { status: 400 });
+      cleanName = normalized.value || undefined;
     }
     const cleanCaps = sanitizeCaps(caps);
     const cleanTransport = sanitizeTransport(transport, type || "llm");
@@ -68,7 +82,8 @@ export async function POST(request) {
       providerAlias,
       id,
       type: type || "llm",
-      name,
+      name: cleanName,
+      ...(displayName !== undefined ? { displayName } : {}),
       ...(cleanCaps ? { caps: cleanCaps } : {}),
       ...(cleanTransport ? { transport: cleanTransport } : {}),
       ...(cleanUpstreamModelId ? { upstreamModelId: cleanUpstreamModelId } : {}),
@@ -78,6 +93,31 @@ export async function POST(request) {
   } catch (error) {
     console.log("Error adding custom model:", error);
     return NextResponse.json({ error: "Failed to add custom model" }, { status: 500 });
+  }
+}
+
+// PUT /api/models/custom - Change only the custom model's display label.
+// Send null (or an empty string) to restore its provider-supplied/default name.
+export async function PUT(request) {
+  try {
+    const body = await request.json();
+    const { providerAlias, id, type = "llm" } = body;
+    if (!providerAlias || !id) {
+      return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
+    }
+    if (!Object.hasOwn(body, "displayName")) {
+      return NextResponse.json({ error: "displayName is required; use null to reset" }, { status: 400 });
+    }
+    const normalized = normalizeDisplayName(body.displayName);
+    if (!normalized.ok) {
+      return NextResponse.json({ error: normalized.error }, { status: 400 });
+    }
+    const model = await updateCustomModelDisplayName({ providerAlias, id, type, displayName: normalized.value });
+    if (!model) return NextResponse.json({ error: "Custom model not found" }, { status: 404 });
+    return NextResponse.json({ success: true, model });
+  } catch (error) {
+    console.log("Error updating custom model display name:", error);
+    return NextResponse.json({ error: "Failed to update custom model display name" }, { status: 500 });
   }
 }
 

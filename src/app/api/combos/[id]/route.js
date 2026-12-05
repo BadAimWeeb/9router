@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { getComboById, updateCombo, deleteCombo, getComboByName } from "@/lib/localDb";
+import { getComboById, updateCombo, deleteCombo } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
-
-// Validate combo name: only a-z, A-Z, 0-9, -, _
-const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
+import { normalizeDisplayName } from "@/lib/displayName";
 
 // GET /api/combos/[id] - Get combo by ID
 export async function GET(request, { params }) {
@@ -28,30 +26,27 @@ export async function PUT(request, { params }) {
     const { id } = await params;
     const body = await request.json();
     
-    // Validate name format if provided
-    if (body.name) {
-      if (!VALID_NAME_REGEX.test(body.name)) {
-        return NextResponse.json({ error: "Name can only contain letters, numbers, -, _ and ." }, { status: 400 });
-      }
-      
-      // Check if name already exists (exclude current combo)
-      const existing = await getComboByName(body.name);
-      if (existing && existing.id !== id) {
-        return NextResponse.json({ error: "Combo name already exists" }, { status: 400 });
-      }
-    }
-    
-    // Capture previous name to invalidate rotation state on rename
     const prev = await getComboById(id);
+    if (!prev) {
+      return NextResponse.json({ error: "Combo not found" }, { status: 404 });
+    }
+    // Existing clients may echo the routing name, but can never change it.
+    if (Object.hasOwn(body, "name") && body.name !== prev.name) {
+      return NextResponse.json({ error: "Combo routing name cannot be changed" }, { status: 400 });
+    }
+    if (Object.hasOwn(body, "displayName")) {
+      const normalized = normalizeDisplayName(body.displayName);
+      if (!normalized.ok) return NextResponse.json({ error: normalized.error }, { status: 400 });
+      body.displayName = normalized.value;
+    }
     const combo = await updateCombo(id, body);
     
     if (!combo) {
       return NextResponse.json({ error: "Combo not found" }, { status: 404 });
     }
 
-    // Invalidate rotation state (models/strategy/name may have changed)
-    if (prev?.name) resetComboRotation(prev.name);
-    if (combo.name && combo.name !== prev?.name) resetComboRotation(combo.name);
+    // Display labels do not affect routing, but model/strategy updates do.
+    resetComboRotation(prev.name);
 
     return NextResponse.json(combo);
   } catch (error) {

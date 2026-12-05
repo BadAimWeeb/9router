@@ -40,6 +40,22 @@ describe("DB SQLite layer — public API parity", () => {
     expect(re.customField).toBe("x");
   });
 
+  it("preserves active preset examples through a legacy prompt update inside a transaction", async () => {
+    const pairs = [{ user: "Question", assistant: "Answer" }];
+    const original = await sqliteDb.getSettings();
+    try {
+      await sqliteDb.updateSettings({ customPromptConfig: {
+        active: "Chat", presets: [{ name: "Chat", system: "First", pairs }],
+      } });
+      await sqliteDb.updateSettings(() => ({ customPrompt: "Second" }));
+      const saved = await sqliteDb.getSettings();
+      expect(saved.customPrompt).toBe("Second");
+      expect(saved.customPromptConfig.presets).toEqual([{ name: "Chat", system: "Second", pairs }]);
+    } finally {
+      await sqliteDb.updateSettings({ customPromptConfig: original.customPromptConfig });
+    }
+  });
+
   it("isCloudEnabled reflects settings", async () => {
     await sqliteDb.updateSettings({ cloudEnabled: true });
     expect(await sqliteDb.isCloudEnabled()).toBe(true);
@@ -317,6 +333,21 @@ describe("DB SQLite layer — public API parity", () => {
     expect(global._pendingRequests.byModel["gpt-4 (openai)"]).toBe(1);
     sqliteDb.trackPendingRequest("gpt-4", "openai", "c1", false);
     expect(global._pendingRequests.byModel["gpt-4 (openai)"]).toBeUndefined();
+  });
+
+  it("keeps a provider active until the last concurrent request finishes", () => {
+    const first = sqliteDb.trackPendingRequest("gpt-4", "openai", "c1", true);
+    const second = sqliteDb.trackPendingRequest("gpt-4", "openai", "c1", true);
+    try {
+      first.finish();
+      first.finish();
+      expect(sqliteDb.getActiveProviders()).toContain("openai");
+      second.finish();
+      expect(sqliteDb.getActiveProviders()).not.toContain("openai");
+    } finally {
+      first.finish();
+      second.finish();
+    }
   });
 
   it("requestDetails: save → query with paging", async () => {

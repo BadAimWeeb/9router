@@ -1,5 +1,6 @@
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 const OPENROUTER_CATALOG_TTL_MS = 5 * 60 * 1000;
+const OPENROUTER_CATALOG_FAILURE_BACKOFF_MS = 30 * 1000;
 const catalogCache = globalThis._openrouterCatalogCache ||= {
   models: null,
   expiresAt: 0,
@@ -29,7 +30,10 @@ export async function resolveOpenRouterCatalog() {
       catalogCache.expiresAt = Date.now() + OPENROUTER_CATALOG_TTL_MS;
       return catalogCache.models;
     } catch (error) {
-      if (catalogCache.models) return catalogCache.models;
+      if (catalogCache.models) {
+        catalogCache.expiresAt = Date.now() + OPENROUTER_CATALOG_FAILURE_BACKOFF_MS;
+        return catalogCache.models;
+      }
       throw error;
     } finally {
       catalogCache.pending = null;

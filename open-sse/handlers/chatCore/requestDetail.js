@@ -1,10 +1,27 @@
 import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { COLORS } from "../../utils/stream.js";
-import { canonicalizeUsage } from "../../utils/usageTracking.js";
+import { applyUsageCost, canonicalizeUsage, extractUsageCost, getValidUsageCost } from "../../utils/usageTracking.js";
 
 
 export function extractRequestConfig(body, stream) {
   return { ...body, stream };
+}
+
+export async function resolveUsageCost(provider, model, tokens) {
+  if (!tokens || typeof tokens !== "object") return tokens;
+  const reportedCost = getValidUsageCost(tokens);
+  if (reportedCost !== null) {
+    return applyUsageCost(tokens, {
+      cost: reportedCost,
+      costSource: tokens.cost_source === "estimate" || tokens.costSource === "estimate" ? "estimate" : "upstream",
+    });
+  }
+  const usageDb = await import("@/lib/usageDb.js");
+  // Standalone consumers may provide only the legacy usageDb surface.
+  const resolveRequestCost = "resolveRequestCost" in usageDb ? usageDb.resolveRequestCost : null;
+  if (typeof resolveRequestCost !== "function") return tokens;
+  const costBasis = canonicalizeUsage(tokens) || tokens;
+  return applyUsageCost(tokens, await resolveRequestCost(provider, model, costBasis));
 }
 
 export function extractUsageFromResponse(responseBody) {
@@ -23,7 +40,8 @@ export function extractUsageFromResponse(responseBody) {
       cached_tokens: responseBody.usage.cached_tokens ?? responseBody.usage.input_tokens_details?.cached_tokens ?? (responseBody.usage.input_tokens_details ? 0 : undefined),
       cache_read_input_tokens: responseBody.usage.cache_read_input_tokens,
       cache_creation_input_tokens: responseBody.usage.cache_creation_input_tokens ?? responseBody.usage.input_tokens_details?.cache_creation_tokens,
-      cache_creation_1h_input_tokens: responseBody.usage.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: responseBody.usage.cache_creation?.ephemeral_1h_input_tokens,
+      ...extractUsageCost(responseBody.usage)
     };
   }
 
@@ -34,7 +52,8 @@ export function extractUsageFromResponse(responseBody) {
       completion_tokens: responseBody.usage.completion_tokens || 0,
       cached_tokens: responseBody.usage.cached_tokens ?? responseBody.usage.prompt_tokens_details?.cached_tokens ?? responseBody.usage.prompt_cache_hit_tokens ?? 0,
       cache_creation_input_tokens: responseBody.usage.prompt_tokens_details?.cache_creation_tokens,
-      reasoning_tokens: responseBody.usage.completion_tokens_details?.reasoning_tokens
+      reasoning_tokens: responseBody.usage.completion_tokens_details?.reasoning_tokens,
+      ...extractUsageCost(responseBody.usage)
     };
   }
 
@@ -45,7 +64,8 @@ export function extractUsageFromResponse(responseBody) {
       prompt_tokens: usageMetadata.promptTokenCount || 0,
       completion_tokens: usageMetadata.candidatesTokenCount || 0,
       cached_tokens: usageMetadata.cachedContentTokenCount || 0,
-      reasoning_tokens: usageMetadata.thoughtsTokenCount || 0
+      reasoning_tokens: usageMetadata.thoughtsTokenCount || 0,
+      ...extractUsageCost(usageMetadata)
     };
   }
 

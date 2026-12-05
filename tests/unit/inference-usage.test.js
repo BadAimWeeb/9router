@@ -26,7 +26,8 @@ it("counts independent zero-token attempts at the same instant and deduplicates 
   }
   const history = await db.getUsageHistory({ provider: "test" });
   expect(history.map((entry) => entry.endpoint)).toEqual(endpoints);
-  expect(history.every((entry) => Object.keys(entry.tokens).length === 0)).toBe(true);
+  expect(history.every((entry) => Object.keys(entry.tokens).every((key) => ["cost", "cost_source"].includes(key)))).toBe(true);
+  expect(history.every((entry) => entry.tokens.cost === 0 && entry.tokens.cost_source === "estimate")).toBe(true);
   const stats = await db.getUsageStats("24h");
   expect(stats.totalRequests).toBe(6);
   expect(Object.values(stats.byEndpoint).map((entry) => entry.requests)).toEqual([1, 1, 1, 1, 1, 1]);

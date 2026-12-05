@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getModelAliases, setModelAlias, getCustomModels } from "@/models";
+import { getModelAliases, setModelAlias, getCustomModels, getModelDisplayNames } from "@/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { createDisabledModelCheck } from "@/shared/utils/disabledModels";
 import { fetchOpencodeLiveModels, openCodeFreeLimits } from "@/app/api/providers/suggested-models/filters.js";
@@ -14,6 +14,7 @@ export async function GET() {
   try {
     const modelAliases = await getModelAliases();
     const isDisabled = createDisabledModelCheck(await getDisabledModels());
+    const displayNames = await getModelDisplayNames();
 
     const freeAlias = getProviderAlias(openCode.id);
     const catalog = isDisabled(openCode.id, freeAlias, "*") ? null : await fetchOpencodeLiveModels();
@@ -33,8 +34,11 @@ export async function GET() {
         const isFree = m.provider === openCode.alias;
         const c = (isFree && live.get(m.model)?.capabilities) || getCapabilitiesForModel(isFree ? openCode.id : m.provider, m.model);
         const thinkingLevels = getThinkingLevels(m.provider, m.model);
+        const displayName = displayNames[fullModel] || null;
         return {
           ...m,
+          name: displayName || m.name,
+          displayName,
           fullModel,
           routedModel,
           alias: modelAliases[fullModel] || m.model,
@@ -78,7 +82,8 @@ export async function GET() {
       models.push({
         provider: m.providerAlias,
         model: m.id,
-        name: m.name || m.id,
+        name: m.displayName || m.name || m.id,
+        displayName: m.displayName || null,
         fullModel,
         routedModel: fullModel,
         alias: modelAliases[fullModel] || m.id,
