@@ -6,12 +6,14 @@ import { Button, Modal, Select, Toggle } from "@/shared/components";
 import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/constants/models";
 import { filterModelsByQuery } from "@/shared/utils/modelSearchFilter.js";
 import { formatPerMillionPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
+import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
-export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, existingModelIds = [], onSave, onClose }) {
+export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, existingModels = [], onSave, onClose }) {
   const [modelId, setModelId] = useState("");
   const [caps, setCaps] = useState(defaultCaps);
+  const [manualCaps, setManualCaps] = useState(() => new Set());
   const [modelType, setModelType] = useState("llm");
   const [testStatus, setTestStatus] = useState(null); // null | "testing" | "ok" | "error"
   const [testError, setTestError] = useState("");
@@ -27,7 +29,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
   // Reset state when modal opens
   useEffect(() => {
-    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); setCatalog([]); setCatalogQuery(""); setCatalogState("idle"); setCatalogError(""); setSelectedCatalogModel(null); }
+    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setManualCaps(new Set()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); setCatalog([]); setCatalogQuery(""); setCatalogState("idle"); setCatalogError(""); setSelectedCatalogModel(null); }
   }, [isOpen]);
 
   // Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider)
@@ -41,7 +43,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     setCatalogState("loading");
     setCatalogError("");
     try {
-      const response = await fetch(`/api/providers/${connectionId}/models`);
+      const response = await fetch(`/api/providers/${connectionId}/models${modelType === "stt" ? "?kind=stt" : ""}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Failed to fetch OpenRouter models");
       setCatalog(Array.isArray(data.models) ? data.models : []);
@@ -54,6 +56,8 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
   const selectCatalogModel = (model) => {
     setSelectedCatalogModel(model);
+    setManualCaps(new Set());
+    if (modelType === "stt") setTransport("openrouter-transcription");
     setModelId(model.id);
     setCaps((previous) => {
       const next = { ...previous };
@@ -65,6 +69,8 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
         next.contextWindow = model.detectedContextLength;
         next.contextSource = "detected";
       }
+      next.vision = model.isVL === true;
+      next.reasoning = model.isReasoning === true;
       return next;
     });
     setTestStatus(null);
@@ -75,18 +81,27 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     setModelId(value);
     setSelectedCatalogModel(null);
     setCaps((previous) => {
-      if (previous.contextSource !== "detected") return previous;
       const next = { ...previous };
-      delete next.contextWindow;
-      delete next.contextSource;
+      if (previous.contextSource === "detected") {
+        delete next.contextWindow;
+        delete next.contextSource;
+      }
+      if (selectedCatalogModel) {
+        if (!manualCaps.has("vision")) next.vision = false;
+        if (!manualCaps.has("reasoning")) next.reasoning = false;
+      }
       return next;
     });
     setTestStatus(null);
     setTestError("");
   };
 
-  const registeredModelIds = new Set(existingModelIds);
+  const registeredModelIds = new Set(existingModels.filter((model) => (model.type || "llm") === modelType).map((model) => model.id));
   const visibleCatalogModels = filterModelsByQuery(catalog, catalogQuery)
+    .filter((model) => {
+      const kind = model.kind || readOpenRouterCapabilities(model).kind;
+      return modelType === "stt" ? kind === "stt" : kind === "llm" || !model.architecture;
+    })
     .filter((model) => !registeredModelIds.has(model.id))
     .slice(0, 50);
 
@@ -139,6 +154,13 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
           ]}
           onChange={(e) => {
             setModelType(e.target.value);
+            if (selectedCatalogModel) setModelId("");
+            setSelectedCatalogModel(null);
+            setManualCaps(new Set());
+            setCatalog([]);
+            setCatalogQuery("");
+            setCatalogState("idle");
+            setCatalogError("");
             setCaps(defaultCaps());
             setTransport("");
             setTestStatus(null);
@@ -174,14 +196,19 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
           <p className="text-xs text-text-muted mt-1">
             Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{stripAlias(modelId.trim()) || "model-id"}</code>
           </p>
+          {selectedCatalogModel && (
+            <p className="text-xs text-text-muted mt-1">
+              Catalog name: <span className="text-text-main">{selectedCatalogModel.name}</span> · Vision {selectedCatalogModel.isVL ? "yes" : "no"} · Reasoning {selectedCatalogModel.isReasoning ? "yes" : "no"}
+            </p>
+          )}
         </div>
 
-        {isOpenRouter && modelType === "llm" && (
+        {isOpenRouter && (
           <div className="rounded-lg border border-border p-3 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">OpenRouter model catalog</p>
-                <p className="text-xs text-text-muted">Search by name or ID; prices are USD per million tokens.</p>
+                <p className="text-xs text-text-muted">Search by name or ID for {modelType === "stt" ? "speech-to-text" : "chat"} models. Prices are USD per million tokens.</p>
               </div>
               <Button size="sm" variant="secondary" icon="search" onClick={loadCatalog} disabled={!connectionId || catalogState === "loading"}>
                 {catalogState === "loading" ? "Loading…" : catalogState === "ready" ? "Refresh" : "Browse models"}
@@ -236,7 +263,10 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
                 <Toggle
                   key={key}
                   checked={!!caps[key]}
-                  onChange={(v) => setCaps((prev) => ({ ...prev, [key]: v }))}
+                  onChange={(v) => {
+                    setManualCaps((previous) => new Set(previous).add(key));
+                    setCaps((prev) => ({ ...prev, [key]: v }));
+                  }}
                   label={meta.label}
                   description={meta.desc}
                   size="sm"
@@ -293,7 +323,7 @@ AddCustomModelModal.propTypes = {
   providerDisplayAlias: PropTypes.string.isRequired,
   providerId: PropTypes.string,
   connectionId: PropTypes.string,
-  existingModelIds: PropTypes.arrayOf(PropTypes.string),
+  existingModels: PropTypes.arrayOf(PropTypes.object),
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };
