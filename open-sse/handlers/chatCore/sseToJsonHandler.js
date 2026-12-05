@@ -5,9 +5,10 @@ import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
 import { PROVIDERS } from "../../config/providers.js";
-import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
+import { buildRequestDetail, extractRequestConfig, resolveUsageCost, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
+import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
@@ -211,7 +212,10 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       const jsonResponse = await convertResponsesStreamToJson(providerResponse.body);
       if (onRequestSuccess) await onRequestSuccess();
 
-      const usage = jsonResponse.usage || {};
+      const usage = Object.keys(jsonResponse.usage || {}).length > 0
+        ? await resolveUsageCost(provider, model, jsonResponse.usage)
+        : (jsonResponse.usage || {});
+      if (jsonResponse.usage) jsonResponse.usage = usage;
       appendLog({ tokens: usage, status: "200 OK" });
       saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
@@ -227,7 +231,10 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       saveRequestDetail(buildRequestDetail({
         ...ctx,
         latency: { ttft: totalLatency, total: totalLatency },
-        tokens: { prompt_tokens: inTokensForLog, completion_tokens: usage.output_tokens || 0 },
+        tokens: applyUsageCost(
+          { prompt_tokens: inTokensForLog, completion_tokens: usage.output_tokens || 0 },
+          { cost: usage.cost, costSource: usage.cost_source }
+        ),
         providerResponse: jsonResponse,
         response: { content: textContent, thinking: null, finish_reason: jsonResponse.status || "unknown" },
         status: "success"
@@ -294,6 +301,12 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       if (sourceFormat === FORMATS.CLAUDE) {
         finalResp = openAICompletionToClaudeMessage(finalResp);
       }
+      if (finalResp.usage) {
+        finalResp.usage = filterUsageForFormat(
+          applyUsageCost(finalResp.usage, { cost: usage.cost, costSource: usage.cost_source }),
+          sourceFormat
+        );
+      }
 
       return { success: true, response: new Response(JSON.stringify(restoreToolNames(finalResp, toolNameMap)), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
     } catch (err) {
@@ -324,7 +337,9 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
 
     if (onRequestSuccess) await onRequestSuccess();
 
-    const usage = parsed.usage || {};
+    const usage = Object.keys(parsed.usage || {}).length > 0
+      ? await resolveUsageCost(provider, model, parsed.usage)
+      : (parsed.usage || {});
     appendLog({ tokens: usage, status: "200 OK" });
     saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
@@ -375,6 +390,12 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       : sourceFormat === FORMATS.CLAUDE
         ? openAICompletionToClaudeMessage(parsed)
         : parsed;
+    if (finalBody.usage) {
+      finalBody.usage = filterUsageForFormat(
+        applyUsageCost(finalBody.usage, { cost: usage.cost, costSource: usage.cost_source }),
+        sourceFormat
+      );
+    }
 
     return { success: true, response: new Response(JSON.stringify(restoreToolNames(finalBody, toolNameMap)), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
   } catch (err) {

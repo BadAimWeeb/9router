@@ -20,6 +20,32 @@ export const COLORS = {
 // Buffer tokens to prevent context errors
 const BUFFER_TOKENS = 2000;
 
+/** Only genuine upstream numbers are authoritative; numeric strings are not. */
+export function getValidUsageCost(usage) {
+  const cost = usage?.cost;
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
+}
+
+export function extractUsageCost(usage) {
+  const cost = getValidUsageCost(usage);
+  if (cost === null) return {};
+  const costSource = usage.cost_source === "estimate" || usage.costSource === "estimate"
+    ? "estimate"
+    : "upstream";
+  return { cost, cost_source: costSource };
+}
+
+export function applyUsageCost(usage, selection) {
+  if (!usage || typeof usage !== "object") return usage;
+  const cost = getValidUsageCost(selection);
+  if (cost === null) return usage;
+  return {
+    ...usage,
+    cost,
+    cost_source: selection.costSource === "upstream" ? "upstream" : "estimate",
+  };
+}
+
 // Get HH:MM:SS timestamp
 function getTimeString() {
   return new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -85,14 +111,14 @@ export function filterUsageForFormat(usage, targetFormat) {
     [FORMATS.OPENAI_RESPONSES]: [
       'input_tokens', 'output_tokens', 'total_tokens',
       'input_tokens_details', 'output_tokens_details',
-      'estimated'
+      'cost', 'cost_source', 'estimated'
     ],
     // OpenAI format (default for OPENAI, CODEX, KIRO, etc.)
     default: [
       'prompt_tokens', 'completion_tokens', 'total_tokens',
       'cached_tokens', 'reasoning_tokens',
       'prompt_tokens_details', 'completion_tokens_details',
-      'estimated'
+      'cost', 'cost_source', 'estimated'
     ]
   };
 
@@ -140,6 +166,7 @@ export function normalizeUsage(usage) {
   if (usage?.completion_tokens_details && typeof usage.completion_tokens_details === "object") {
     normalized.completion_tokens_details = usage.completion_tokens_details;
   }
+  Object.assign(normalized, extractUsageCost(usage));
 
   if (Object.keys(normalized).length === 0) return null;
   return normalized;
@@ -210,6 +237,7 @@ export function canonicalizeUsage(usage) {
   const cacheCreation1h = Math.min(cacheCreation, num(usage.cache_creation_1h_input_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens));
   if (cacheCreation1h > 0) result.cache_creation_1h_input_tokens = cacheCreation1h;
   if (reasoning > 0) result.reasoning_tokens = reasoning;
+  Object.assign(result, extractUsageCost(usage));
   return result;
 }
 
@@ -253,7 +281,8 @@ export function extractUsage(chunk) {
       completion_tokens: u.output_tokens || 0,
       cache_read_input_tokens: u.cache_read_input_tokens,
       cache_creation_input_tokens: u.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens,
+      ...extractUsageCost(u)
     });
   }
 
@@ -264,7 +293,8 @@ export function extractUsage(chunk) {
       completion_tokens: chunk.usage.output_tokens || 0,
       cache_read_input_tokens: chunk.usage.cache_read_input_tokens,
       cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens,
+      ...extractUsageCost(chunk.usage)
     });
   }
 
@@ -278,7 +308,8 @@ export function extractUsage(chunk) {
       cached_tokens: cachedTokens ?? 0,
       cache_creation_input_tokens: usage.input_tokens_details?.cache_creation_tokens,
       reasoning_tokens: usage.output_tokens_details?.reasoning_tokens,
-      prompt_tokens_details: cachedTokens ? { cached_tokens: cachedTokens } : undefined
+      prompt_tokens_details: cachedTokens ? { cached_tokens: cachedTokens } : undefined,
+      ...extractUsageCost(usage)
     });
   }
 
@@ -290,7 +321,8 @@ export function extractUsage(chunk) {
       cached_tokens: chunk.usage.prompt_tokens_details?.cached_tokens ?? chunk.usage.prompt_cache_hit_tokens,
       reasoning_tokens: chunk.usage.completion_tokens_details?.reasoning_tokens,
       prompt_tokens_details: chunk.usage.prompt_tokens_details,
-      completion_tokens_details: chunk.usage.completion_tokens_details
+      completion_tokens_details: chunk.usage.completion_tokens_details,
+      ...extractUsageCost(chunk.usage)
     });
   }
 
@@ -303,7 +335,8 @@ export function extractUsage(chunk) {
       completion_tokens: usageMeta.candidatesTokenCount || 0,
       total_tokens: usageMeta.totalTokenCount,
       cached_tokens: usageMeta.cachedContentTokenCount,
-      reasoning_tokens: usageMeta.thoughtsTokenCount
+      reasoning_tokens: usageMeta.thoughtsTokenCount,
+      ...extractUsageCost(usageMeta)
     });
   }
 
@@ -341,9 +374,18 @@ export function mergeUsage(prev, next) {
   const prevHasCache = prev.cache_read_input_tokens != null || prev.cache_creation_input_tokens != null;
   const preferNextInput = nextHasCache && !prevHasCache && next.prompt_tokens != null;
   for (const [k, v] of Object.entries(next)) {
+    // Cost is a final reported value, not a token counter to max-merge.
+    if (k === "cost") {
+      if (getValidUsageCost(next) !== null) merged.cost = v;
+      else {
+        delete merged.cost;
+        delete merged.cost_source;
+      }
+    } else if (k === "cost_source" && getValidUsageCost(merged) !== null && (v === "upstream" || v === "estimate")) {
+      merged.cost_source = v;
     // typeof NaN === "number" — guard with Number.isFinite so one malformed
     // chunk can't poison the whole accumulation (Math.max(x, NaN) is NaN).
-    if (typeof v === "number" && Number.isFinite(v)) {
+    } else if (typeof v === "number" && Number.isFinite(v)) {
       if (k === "prompt_tokens" && preferNextInput) {
         merged[k] = v;
       } else {

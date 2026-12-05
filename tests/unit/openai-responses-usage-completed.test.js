@@ -127,7 +127,7 @@ describe("OpenAI Responses usage on response.completed", () => {
       },
     ]);
 
-    expect(completedResponse(output).usage).toEqual({
+    expect(completedResponse(output).usage).toMatchObject({
       ...EXPECTED_USAGE,
       output_tokens_details: { reasoning_tokens: 12 },
     });
@@ -136,7 +136,7 @@ describe("OpenAI Responses usage on response.completed", () => {
   it("maps usage reported on a trailing usage-only chunk with empty choices", async () => {
     const output = await runTransform([TEXT_CHUNK, FINISH_CHUNK, USAGE_ONLY_CHUNK]);
 
-    expect(completedResponse(output).usage).toEqual(EXPECTED_USAGE);
+    expect(completedResponse(output).usage).toMatchObject(EXPECTED_USAGE);
   });
 
   it("still completes when the upstream reports no usage at all", async () => {
