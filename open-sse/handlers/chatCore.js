@@ -107,6 +107,15 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   }
   const stripList = getModelStrip(alias, model);
 
+  // This is a request-specific 400, before media stripping, upstream dispatch,
+  // or SSE commitment. It must never trigger an account refresh or retry.
+  if (requiresVisionWithTools(body) && routeCapabilities?.visionWithTools === false) {
+    return createErrorResult(
+      HTTP_STATUS.BAD_REQUEST,
+      mixedModalityErrorMessage(provider, model, modelInfo.upstreamProvider)
+    );
+  }
+
   // Inject provider-level thinking config override (only if client hasn't set)
   // on/off → extended type (body.thinking), none/low/medium/high → effort type (body.reasoning_effort)
   if (providerThinking?.mode && providerThinking.mode !== "auto") {
