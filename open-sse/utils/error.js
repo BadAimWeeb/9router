@@ -226,8 +226,8 @@ export function unavailableResponse(statusCode, message, retryAfter, retryAfterH
     {
       status: statusCode,
       headers: {
-        ...(statusCode === 429 ? { "x-should-retry": "false" } : {}),
         ...extraHeaders,
+        ...(statusCode === 429 ? { "x-should-retry": "false" } : {}),
         "Content-Type": "application/json",
         // Intentionally mis-cased to prevent duplicate headers
         "retry-after": String(retryAfterSec)
