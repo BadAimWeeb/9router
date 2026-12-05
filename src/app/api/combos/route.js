@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getComboByName } from "@/lib/localDb";
+import { normalizeDisplayName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -32,13 +33,20 @@ export async function POST(request) {
       return NextResponse.json({ error: "Name can only contain letters, numbers, -, _ and ." }, { status: 400 });
     }
 
+    let displayName = null;
+    if (Object.hasOwn(body, "displayName")) {
+      const normalized = normalizeDisplayName(body.displayName);
+      if (!normalized.ok) return NextResponse.json({ error: normalized.error }, { status: 400 });
+      displayName = normalized.value;
+    }
+
     // Check if name already exists
     const existing = await getComboByName(name);
     if (existing) {
       return NextResponse.json({ error: "Combo name already exists" }, { status: 400 });
     }
 
-    const combo = await createCombo({ name, models: models || [], kind: kind || null });
+    const combo = await createCombo({ name, displayName, models: models || [], kind: kind || null });
 
     return NextResponse.json(combo, { status: 201 });
   } catch (error) {

@@ -72,7 +72,7 @@ export const liveModelCaps = (model) => {
 
 export const TYPED_KINDS = new Set(["image", "tts", "stt", "embedding", "imageToText", "systemone", "realtime"]);
 
-export function buildStandardProviderModels({ alias, hardcodedModels, customModels, modelAliases, kindFilter }) {
+export function buildStandardProviderModels({ alias, hardcodedModels, customModels, modelAliases, kindFilter, modelDisplayNames }) {
   const typed = TYPED_KINDS.has(kindFilter);
   const catalog = typed
     ? hardcodedModels.filter((m) => getModelKind(m) === kindFilter)
@@ -91,11 +91,11 @@ export function buildStandardProviderModels({ alias, hardcodedModels, customMode
   const registeredModels = customModels
     .filter((m) => m.providerAlias === alias && !catalogIds.has(m.id) && !aliasIds.has(m.id))
     .filter((m) => !typed || getModelKind(m) === kindFilter)
-    .map((m) => ({ id: m.id, name: m.name || m.id, value: `${alias}/${m.id}`, kind: getModelKind(m), isCustom: true }));
+    .map((m) => ({ id: m.id, name: m.displayName || m.name || m.id, value: `${alias}/${m.id}`, kind: getModelKind(m), isCustom: true }));
 
   const merged = [
     ...applyQoderModelNames(catalog, customModels, alias).map((m) => ({
-      id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m),
+      id: m.id, name: modelDisplayNames?.[`${alias}/${m.id}`] || m.name, value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m),
     })),
     ...aliasModels,
     ...registeredModels,

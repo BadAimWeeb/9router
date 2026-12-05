@@ -7,6 +7,7 @@ function rowToCombo(row) {
   return {
     id: row.id,
     name: row.name,
+    displayName: row.displayName || null,
     kind: row.kind,
     models: parseJson(row.models, []),
     createdAt: row.createdAt,
@@ -38,14 +39,15 @@ export async function createCombo(data) {
   const combo = {
     id: uuidv4(),
     name: data.name,
+    displayName: data.displayName || null,
     kind: data.kind || null,
     models: data.models || [],
     createdAt: now,
     updatedAt: now,
   };
   db.run(
-    `INSERT INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-    [combo.id, combo.name, combo.kind, stringifyJson(combo.models), combo.createdAt, combo.updatedAt]
+    `INSERT INTO combos(id, name, displayName, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+    [combo.id, combo.name, combo.displayName, combo.kind, stringifyJson(combo.models), combo.createdAt, combo.updatedAt]
   );
   return combo;
 }
@@ -56,10 +58,17 @@ export async function updateCombo(id, data) {
   db.transaction(() => {
     const row = db.get(`SELECT * FROM combos WHERE id = ?`, [id]);
     if (!row) return;
-    const merged = { ...rowToCombo(row), ...data, updatedAt: new Date().toISOString() };
+    const current = rowToCombo(row);
+    const merged = {
+      ...current,
+      ...(Object.hasOwn(data, "displayName") ? { displayName: data.displayName || null } : {}),
+      ...(Object.hasOwn(data, "kind") ? { kind: data.kind } : {}),
+      ...(Object.hasOwn(data, "models") ? { models: data.models || [] } : {}),
+      updatedAt: new Date().toISOString(),
+    };
     db.run(
-      `UPDATE combos SET name = ?, kind = ?, models = ?, updatedAt = ? WHERE id = ?`,
-      [merged.name, merged.kind, stringifyJson(merged.models || []), merged.updatedAt, id]
+      `UPDATE combos SET displayName = ?, kind = ?, models = ?, updatedAt = ? WHERE id = ?`,
+      [merged.displayName, merged.kind, stringifyJson(merged.models), merged.updatedAt, id]
     );
     result = merged;
   });

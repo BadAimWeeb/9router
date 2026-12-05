@@ -9,7 +9,7 @@ import { formatPerMillionPrice, readOpenRouterPricing } from "@/shared/utils/ope
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
-export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, onSave, onClose }) {
+export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, existingModelIds = [], onSave, onClose }) {
   const [modelId, setModelId] = useState("");
   const [caps, setCaps] = useState(defaultCaps);
   const [modelType, setModelType] = useState("llm");
@@ -55,10 +55,18 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
   const selectCatalogModel = (model) => {
     setSelectedCatalogModel(model);
     setModelId(model.id);
-    setCaps((previous) => ({
-      ...previous,
-      ...(model.detectedContextLength ? { contextWindow: model.detectedContextLength, contextSource: "detected" } : {}),
-    }));
+    setCaps((previous) => {
+      const next = { ...previous };
+      if (previous.contextSource === "detected") {
+        delete next.contextWindow;
+        delete next.contextSource;
+      }
+      if (model.detectedContextLength) {
+        next.contextWindow = model.detectedContextLength;
+        next.contextSource = "detected";
+      }
+      return next;
+    });
     setTestStatus(null);
     setTestError("");
   };
@@ -77,7 +85,10 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     setTestError("");
   };
 
-  const visibleCatalogModels = filterModelsByQuery(catalog, catalogQuery).slice(0, 50);
+  const registeredModelIds = new Set(existingModelIds);
+  const visibleCatalogModels = filterModelsByQuery(catalog, catalogQuery)
+    .filter((model) => !registeredModelIds.has(model.id))
+    .slice(0, 50);
 
   const handleTest = async () => {
     const cleanId = stripAlias(modelId.trim());
@@ -282,6 +293,7 @@ AddCustomModelModal.propTypes = {
   providerDisplayAlias: PropTypes.string.isRequired,
   providerId: PropTypes.string,
   connectionId: PropTypes.string,
+  existingModelIds: PropTypes.arrayOf(PropTypes.string),
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };
