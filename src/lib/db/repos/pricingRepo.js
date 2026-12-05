@@ -52,6 +52,23 @@ export async function getPricingForModel(provider, model) {
   if (!model) return null;
   const userPricing = await getUserPricing();
   if (provider && userPricing[provider]?.[model]) return userPricing[provider][model];
+  if (provider === "openrouter" && model.includes("/")) {
+    try {
+      const { resolveOpenRouterCatalog } = await import("open-sse/services/openrouterCatalog.js");
+      const { readOpenRouterPricing } = await import("@/shared/utils/openrouterPricing.js");
+      const catalogModel = (await resolveOpenRouterCatalog()).find((entry) => entry?.id === model);
+      const live = readOpenRouterPricing(catalogModel?.pricing);
+      if (live.input !== null && live.output !== null) {
+        return {
+          input: live.input,
+          output: live.output,
+          ...(live.cached !== null ? { cached: live.cached } : {}),
+          ...(live.cacheCreation !== null ? { cache_creation: live.cacheCreation } : {}),
+          ...(live.reasoning !== null ? { reasoning: live.reasoning } : {}),
+        };
+      }
+    } catch { /* retain static pricing when the cached catalog is unavailable */ }
+  }
   const { getPricingForModel: resolveConst } = await import("open-sse/providers/pricing.js");
   return resolveConst(provider, model);
 }

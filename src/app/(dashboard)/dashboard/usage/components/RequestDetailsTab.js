@@ -9,6 +9,7 @@ import { cn } from "@/shared/utils/cn";
 import { AI_PROVIDERS, getProviderByAlias } from "@/shared/constants/providers";
 import { getInputTokens, getOutputTokens, getCachedTokens, getCacheCreationTokens } from "./tokenDisplay";
 import PromptChatView from "./PromptChatView";
+import { formatEffectiveCost, getCostSource, getCostSourceLabel, getEffectiveCost } from "./costDisplay";
 
 let providerNameCache = null;
 let providerNodesCache = null;
@@ -234,7 +235,7 @@ export default function RequestDetailsTab() {
 
       <Card padding="none">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[880px]">
+          <table className="w-full min-w-[980px]">
             <thead>
               <tr className="border-b border-black/5 dark:border-white/5">
                 <th className="text-left p-4 text-sm font-semibold text-text-main">Timestamp</th>
@@ -244,6 +245,7 @@ export default function RequestDetailsTab() {
                 <th className="text-right p-4 text-sm font-semibold text-text-main">Cached</th>
                 <th className="text-right p-4 text-sm font-semibold text-text-main">Cache Creation</th>
                 <th className="text-right p-4 text-sm font-semibold text-text-main">Output Tokens</th>
+                <th className="text-right p-4 text-sm font-semibold text-text-main">Effective Cost</th>
                 <th className="text-left p-4 text-sm font-semibold text-text-main">Latency</th>
                 <th className="text-center p-4 text-sm font-semibold text-text-main">Action</th>
               </tr>
@@ -251,7 +253,7 @@ export default function RequestDetailsTab() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" className="p-8 text-center text-text-muted">
+                  <td colSpan="10" className="p-8 text-center text-text-muted">
                     <div className="flex items-center justify-center gap-2">
                       <span className="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
                       Loading...
@@ -260,7 +262,7 @@ export default function RequestDetailsTab() {
                 </tr>
               ) : details.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="p-8 text-center text-text-muted">
+                  <td colSpan="10" className="p-8 text-center text-text-muted">
                     No request details found
                   </td>
                 </tr>
@@ -292,6 +294,14 @@ export default function RequestDetailsTab() {
                     </td>
                     <td className="p-4 text-sm text-text-main text-right font-mono">
                       {getOutputTokens(detail.tokens).toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap p-4 text-right">
+                      <div className="font-mono text-sm text-text-main">
+                        {formatEffectiveCost(getEffectiveCost(detail))}
+                      </div>
+                      {getEffectiveCost(detail) !== null && (
+                        <div className="text-xs text-text-muted">{getCostSourceLabel(getCostSource(detail))}</div>
+                      )}
                     </td>
                     <td className="p-4 text-sm text-text-muted">
                       <div className="flex flex-col gap-0.5">
@@ -401,6 +411,17 @@ export default function RequestDetailsTab() {
                   {getOutputTokens(selectedDetail.tokens).toLocaleString()}
                 </span>
               </div>
+              {getEffectiveCost(selectedDetail) !== null && (
+                <div>
+                  <span className="text-text-muted">Effective Cost:</span>{" "}
+                  <span className="text-text-main font-mono">
+                    {formatEffectiveCost(getEffectiveCost(selectedDetail))}
+                  </span>{" "}
+                  <span className="text-xs text-text-muted">
+                    ({getCostSourceLabel(getCostSource(selectedDetail))})
+                  </span>
+                </div>
+              )}
               {selectedDetail.requestedByKey && (
                 <div>
                   <span className="text-text-muted">Requested by key:</span>{" "}
