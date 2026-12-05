@@ -9,6 +9,7 @@ import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
 import { peekStreamForContent, reconstructStream, isNoRetryFinish } from "./emptyFailover.js";
+import { requiresVisionWithTools } from "./mixedModality.js";
 import {
   getStickyComboModel,
   setStickyComboModel,
@@ -253,6 +254,10 @@ export function detectRequiredCapabilities(body) {
   const contents = body.contents || body.request?.contents;                      // gemini / antigravity
   for (const c of trailingUserItems(contents)) scanContent(c.parts);
 
+  // Unlike ordinary modality fallback, mixed image+tool compatibility is a
+  // property of the complete forwarded conversation, including earlier turns.
+  if (requiresVisionWithTools(body)) required.add("visionWithTools");
+
   // search: temporarily disabled in auto-switch (feature not wired yet).
 
   return required;
@@ -445,9 +450,23 @@ export async function handleComboChat({
   sessionSticky = true,
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
+  routeCapabilities = null,
 }) {
   let rotatedModels = models;
   let activeStickyModel = null;
+
+  // A locally declared mixed-modality incompatibility is not an upstream
+  // failure: never let it outrank a retryable failure from an eligible member.
+  if (detectRequiredCapabilities(body).has("visionWithTools") && routeCapabilities) {
+    const eligibleModels = rotatedModels.filter((model) =>
+      routeCapabilities.get(model)?.visionWithTools !== false
+    );
+    if (eligibleModels.length === 0) {
+      return errorResponse(400, `No configured member of combo "${comboName || "requested"}" reliably supports images with enabled tools. Disable tools by removing them or setting tool_choice to "none", or choose a combo with a compatible member.`);
+    }
+    models = eligibleModels;
+    rotatedModels = models;
+  }
 
   if (comboStrategy === "smart") {
     const policy = (typeof smartPolicy === "string" ? smartPolicy : "smart").toLowerCase();
