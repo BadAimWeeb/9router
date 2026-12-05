@@ -56,6 +56,7 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
     ? (forcePrefix && combo.name.startsWith(forcePrefix) ? combo.name.slice(forcePrefix.length) : combo.name)
     : "";
   const [name, setName] = useState(initialName);
+  const [displayName, setDisplayName] = useState(combo?.displayName || "");
   const [models, setModels] = useState(combo?.models || []);
   const [showModelSelect, setShowModelSelect] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -100,9 +101,13 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
   };
 
   const handleSave = async () => {
-    if (!validateName(name)) return;
+    if (!isEdit && !validateName(name)) return;
     setSaving(true);
-    await onSave({ name: forcePrefix + name.trim(), models });
+    await onSave({
+      ...(isEdit ? {} : { name: forcePrefix + name.trim() }),
+      displayName: displayName.trim() || null,
+      models,
+    });
     setSaving(false);
   };
 
@@ -118,18 +123,27 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
                 <label className="text-sm font-medium mb-1 block">Combo Name</label>
                 <div className="flex items-stretch">
                   <span className="inline-flex items-center px-2 rounded-l border border-r-0 border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.04] text-text-muted font-mono text-sm">{forcePrefix}</span>
-                  <input value={name} onChange={handleNameChange} placeholder="my-combo"
-                    className="flex-1 min-w-0 rounded-r border border-black/10 dark:border-white/10 bg-white dark:bg-black/20 px-2 py-1.5 font-mono text-sm outline-none focus:border-primary" />
+                  <input value={name} onChange={handleNameChange} placeholder="my-combo" readOnly={isEdit} disabled={isEdit}
+                    className="flex-1 min-w-0 rounded-r border border-black/10 dark:border-white/10 bg-white dark:bg-black/20 px-2 py-1.5 font-mono text-sm outline-none focus:border-primary disabled:opacity-70" />
                 </div>
                 {nameError && <p className="text-[11px] text-red-500 mt-0.5">{nameError}</p>}
               </>
             ) : (
-              <Input label="Combo Name" value={name} onChange={handleNameChange} placeholder="my-combo" error={nameError} />
+              <Input label="Combo Name (routing ID)" value={name} onChange={handleNameChange} placeholder="my-combo" error={nameError} readOnly={isEdit} disabled={isEdit} />
             )}
             <p className="text-[10px] text-text-muted mt-0.5">
-              {forcePrefix ? `Auto-prefixed with "${forcePrefix}". ` : ""}Only letters, numbers, -, _ and . allowed
+              {isEdit ? "The routing ID is immutable and is copied into API requests unchanged." : `${forcePrefix ? `Auto-prefixed with "${forcePrefix}". ` : ""}Only letters, numbers, -, _ and . allowed`}
             </p>
           </div>
+
+          <Input
+            label="Display Name (optional)"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={isEdit ? combo.name : "Friendly combo label"}
+            maxLength={128}
+          />
+          <p className="-mt-2 text-[10px] text-text-muted">Display-only label, up to 128 characters. Leave empty to use the routing ID.</p>
 
           <div>
             <label className="text-sm font-medium mb-1.5 block">Models</label>

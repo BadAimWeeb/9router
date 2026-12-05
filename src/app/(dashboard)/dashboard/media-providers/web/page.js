@@ -74,7 +74,10 @@ function ComboList({ combos }) {
           <Card padding="xs" className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors cursor-pointer">
             <div className="flex min-w-0 items-center gap-3">
               <span className="material-symbols-outlined text-primary text-[18px]">layers</span>
-              <code className="text-sm font-mono font-medium flex-1 truncate">{combo.name}</code>
+              <div className="min-w-0 flex-1">
+                {combo.displayName && <span className="block truncate text-sm font-medium">{combo.displayName}</span>}
+                <code className={`block truncate font-mono ${combo.displayName ? "text-xs text-text-muted" : "text-sm font-medium"}`}>{combo.name}</code>
+              </div>
               {/* Provider icons preview */}
               <div className="flex flex-wrap items-center gap-1 sm:shrink-0">
                 {combo.models.slice(0, 6).map((entry, i) => {

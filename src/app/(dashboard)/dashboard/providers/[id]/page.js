@@ -68,6 +68,7 @@ export default function ProviderDetailPage() {
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [modelAliases, setModelAliases] = useState({});
   const [customModels, setCustomModels] = useState([]);
+  const [modelDisplayNames, setModelDisplayNames] = useState({});
   const [headerImgError, setHeaderImgError] = useState(false);
   const [modelTestResults, setModelTestResults] = useState({});
   const [modelsTestError, setModelsTestError] = useState("");
@@ -169,9 +170,13 @@ export default function ProviderDetailPage() {
   const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
-  const models = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels !== null
+  const catalogModels = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels !== null
     ? liveModels
     : applyQoderModelNames(staticModels, customModels, getProviderAlias(providerId));
+  const models = catalogModels.map((model) => ({
+    ...model,
+    displayName: modelDisplayNames[`${providerId}/${model.id}`] || null,
+  }));
   const providerAlias = getProviderAlias(providerId);
   
   const isOpenAICompatible = isOpenAICompatibleProvider(providerId);
@@ -303,6 +308,16 @@ export default function ProviderDetailPage() {
       }
     } catch (error) {
       console.log("Error fetching custom models:", error);
+    }
+  }, []);
+
+  const fetchModelDisplayNames = useCallback(async () => {
+    try {
+      const response = await fetch("/api/models/display-name", { cache: "no-store" });
+      const data = await response.json();
+      if (response.ok) setModelDisplayNames(data.names || {});
+    } catch (error) {
+      console.log("Error fetching model display names:", error);
     }
   }, []);
 
@@ -493,7 +508,8 @@ export default function ProviderDetailPage() {
     fetchAliases();
     fetchCustomModels();
     fetchDisabledModels();
-  }, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels]);
+    fetchModelDisplayNames();
+  }, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels, fetchModelDisplayNames]);
 
   // Resolve account catalogs when connected; Pollinations also has a public catalog.
   useEffect(() => {
@@ -625,6 +641,29 @@ export default function ProviderDetailPage() {
     }
     await fetchCustomModels();
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+  };
+
+  const handleRenameCustomModel = async (modelId, displayName) => {
+    const response = await fetch("/api/models/custom", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerAlias: providerStorageAlias, id: modelId, type: "llm", displayName }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Failed to rename model");
+    await fetchCustomModels();
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+  };
+
+  const handleRenameModel = async (modelId, displayName) => {
+    const response = await fetch("/api/models/display-name", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerAlias: providerId, id: modelId, displayName }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Failed to rename model");
+    await fetchModelDisplayNames();
   };
 
   // Fetch Qoder model list and automatically add to available models
@@ -1230,6 +1269,7 @@ export default function ProviderDetailPage() {
           onDeleteAlias={handleDeleteAlias}
           onAddCustomModel={(modelId, type, providerAliasOverride, caps, transport, name) => handleAddCustomModel(modelId, type || "llm", providerAliasOverride || providerStorageAlias, caps, transport, name)}
           onEditCustomModel={(modelId, caps) => handleEditCustomModel(modelId, caps)}
+          onRenameCustomModel={handleRenameCustomModel}
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           connections={connections}
           isAnthropic={isAnthropicCompatible}
@@ -1263,8 +1303,9 @@ export default function ProviderDetailPage() {
         {customModelRows.map((model) => (
           <ModelRow
             key={`${model.source}-${model.fullModel}`}
-            model={{ id: model.id, name: model.name }}
+            model={{ id: model.id, name: model.name, displayName: model.displayName }}
             fullModel={`${providerDisplayAlias}/${model.id}`}
+            onRename={model.source === "custom" ? (displayName) => handleRenameCustomModel(model.id, displayName) : undefined}
             alias={model.alias}
             copied={copied}
             onCopy={copy}
@@ -1299,6 +1340,7 @@ export default function ProviderDetailPage() {
               key={model.id}
               model={model}
               fullModel={`${providerDisplayAlias}/${model.id}`}
+              onRename={staticModels.some((staticModel) => staticModel.id === model.id) ? (displayName) => handleRenameModel(model.id, displayName) : undefined}
               alias={existingAlias}
               copied={copied}
               onCopy={copy}
