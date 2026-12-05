@@ -32,7 +32,11 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { name, prefix, apiType, baseUrl, type } = body;
+    const { name, prefix, apiType, baseUrl, type, customBody } = body;
+
+    if (customBody !== undefined && (customBody === null || typeof customBody !== "object" || Array.isArray(customBody))) {
+      return NextResponse.json({ error: "Custom body must be a JSON object" }, { status: 400 });
+    }
 
     if (!name?.trim()) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
@@ -57,6 +61,7 @@ export async function POST(request) {
         apiType,
         baseUrl: (baseUrl || OPENAI_COMPATIBLE_DEFAULTS.baseUrl).trim(),
         name: name.trim(),
+        customBody: customBody ?? {},
       });
       return NextResponse.json({ node }, { status: 201 });
     }
@@ -92,6 +97,7 @@ export async function POST(request) {
         prefix: prefix.trim(),
         baseUrl: sanitizedBaseUrl,
         name: name.trim(),
+        customBody: customBody ?? {},
       });
       return NextResponse.json({ node }, { status: 201 });
     }
