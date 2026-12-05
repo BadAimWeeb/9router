@@ -3,7 +3,7 @@
  */
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
-import { unavailableResponse, parseRateLimitResetMs, parseRetryAfterHeaderMs } from "../utils/error.js";
+import { errorResponse, unavailableResponse, parseRateLimitResetMs, parseRetryAfterHeaderMs } from "../utils/error.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { parseModel } from "./model.js";
@@ -441,6 +441,19 @@ export async function handleComboChat({
 }) {
   let rotatedModels = models;
   let activeStickyModel = null;
+
+  // A locally declared mixed-modality incompatibility is not an upstream
+  // failure: never let it outrank a retryable failure from an eligible member.
+  if (detectRequiredCapabilities(body).has("visionWithTools") && routeCapabilities) {
+    const eligibleModels = rotatedModels.filter((model) =>
+      routeCapabilities.get(model)?.visionWithTools !== false
+    );
+    if (eligibleModels.length === 0) {
+      return errorResponse(400, `No configured member of combo "${comboName || "requested"}" reliably supports images with enabled tools. Disable tools by removing them or setting tool_choice to "none", or choose a combo with a compatible member.`);
+    }
+    models = eligibleModels;
+    rotatedModels = models;
+  }
 
   if (comboStrategy === "smart") {
     const policy = (typeof smartPolicy === "string" ? smartPolicy : "smart").toLowerCase();
