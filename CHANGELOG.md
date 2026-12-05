@@ -1,3 +1,17 @@
+# v0.5.124-beta.6 (2026-12-05)
+
+## Features
+- Add searchable OpenRouter multimodal catalogs with cached context windows, listed and effective request pricing, and dedicated speech-to-text model selection through `/audio/transcriptions`.
+- Automatically persist discovered model names, vision/reasoning flags, and compatible-provider context windows; support display-only renaming of built-in, custom, compatible, and combo models without changing routing IDs.
+- Return authoritative upstream request costs or listing-derived estimates to downstream clients and the usage dashboard.
+- Add configurable `visionWithTools` route capabilities so compatible combo members receive images and enabled tools intact; pinned incompatible routes return actionable client errors.
+
+## Fixes
+- Honor upstream rate-limit reset headers and earliest combo backoff (#5967), and release Codex Responses startup events before subsequent events arrive (#5926).
+- Correct compatible-node and Alibaba Studio context detection, context editing, and persisted custom-model limits in combo listings.
+- Add dedicated transcription transport for OpenRouter STT models and clear stale metadata when selected model IDs or types change.
+- Refresh provider and alias registry baselines.
+
 # v0.5.124-beta.5 (2026-11-25)
 
 ## Features
