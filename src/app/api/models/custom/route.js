@@ -18,6 +18,9 @@ function sanitizeCaps(caps) {
   const contextWindow = Number(caps.contextWindow);
   if (Number.isFinite(contextWindow) && contextWindow > 0) clean.contextWindow = Math.floor(contextWindow);
   if (caps.contextSource === "detected" || caps.contextSource === "manual") clean.contextSource = caps.contextSource;
+  for (const key of ["tools", "visionWithTools"]) {
+    if (typeof caps[key] === "boolean") clean[key] = caps[key];
+  }
   return clean;
 }
 

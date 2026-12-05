@@ -94,4 +94,18 @@ describe("import caches node-reported context windows", () => {
     // The repo stores as-is; sanitization is the API's job — document the seam.
     expect(models.find((m) => m.id === "m").caps).toEqual({ contextWindow: -5 });
   });
+
+  it("persists generic visionWithTools route capability overrides", async () => {
+    const db = await boot();
+    const route = await import("@/app/api/models/custom/route.js");
+    const response = await route.POST(new Request("http://localhost/api/models/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerAlias: "custom-route", id: "limited-model", type: "llm", caps: { visionWithTools: false, tools: true } }),
+    }));
+    expect(response.status).toBe(200);
+    expect((await db.getCustomModels()).find((model) => model.id === "limited-model").caps).toMatchObject({ visionWithTools: false, tools: true });
+    const { resolveRouteCapabilities } = await import("@/sse/services/routeCapabilities.js");
+    await expect(resolveRouteCapabilities("custom-route", "limited-model")).resolves.toMatchObject({ visionWithTools: false, tools: true });
+  });
 });
