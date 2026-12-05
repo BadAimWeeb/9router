@@ -36,6 +36,7 @@ import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translato
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { resolveCohereModels } from "../services/cohereModels.js";
 import { resolvePollinationsModels } from "../services/pollinationsModels.js";
+import { requiresVisionWithTools, mixedModalityErrorMessage } from "../services/mixedModality.js";
 
 /**
  * Core chat handler - shared between SSE and Worker
@@ -64,7 +65,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, openrouterProviderDefaults }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, openrouterProviderDefaults, routeCapabilities = null }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -117,6 +118,15 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     else delete credentials.runtimeTransport;
   }
   const stripList = getModelStrip(alias, model);
+
+  // This is a request-specific 400, before media stripping, upstream dispatch,
+  // or SSE commitment. It must never trigger an account refresh or retry.
+  if (requiresVisionWithTools(body) && routeCapabilities?.visionWithTools === false) {
+    return createErrorResult(
+      HTTP_STATUS.BAD_REQUEST,
+      mixedModalityErrorMessage(provider, model, modelInfo.upstreamProvider)
+    );
+  }
 
   // Inject provider-level thinking config override (only if client hasn't set)
   // on/off → extended type (body.thinking), none/low/medium/high → effort type (body.reasoning_effort)

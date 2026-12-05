@@ -55,6 +55,7 @@ export const DEFAULT_CAPABILITIES = {
   // features
   search: false,        // built-in web search tool / grounding
   tools: true,          // function / tool calling
+  visionWithTools: true, // images and enabled tools are reliable together on this route
   reasoning: false,     // thinking / reasoning
   // thinking wire format (only meaningful when reasoning:true). null → derive from transport.format.
   // enum: openai|claude-adaptive|claude-budget|gemini-level|gemini-budget|zai|qwen|deepseek|kimi|minimax|hunyuan|step|nous
@@ -792,6 +793,7 @@ export function aggregateComboCapabilities(comboModels, comboLookup = null, reso
     audioOutput: allCaps.some((c) => c.audioOutput),
     search:      allCaps.some((c) => c.search),
     tools:       allCaps.every((c) => c.tools),
+    visionWithTools: allCaps.some((c) => c.visionWithTools),
     reasoning:          first.reasoning,
     thinkingFormat:     first.thinkingFormat,
     thinkingCanDisable: first.thinkingCanDisable,
@@ -900,7 +902,7 @@ function isCommandCodeTextOnly(model) {
   }
   return false;
 }
-export function getCapabilitiesForModel(provider, model) {
+function resolveCapabilitiesForModel(provider, model) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
   // Canonical exact lookup strips vendor prefix: "anthropic/claude-opus-4.7" -> "claude-opus-4.7".
@@ -948,6 +950,13 @@ export function getCapabilitiesForModel(provider, model) {
 
   // 4. Floor
   return refine(null, provider, model);
+}
+
+export function getCapabilitiesForModel(provider, model, route = null) {
+  return {
+    ...resolveCapabilitiesForModel(provider, model),
+    ...(route?.capabilities || {}),
+  };
 }
 
 // Gemini 4 (Hydrogen/Carbon/Argon) drops sampling params and requires functionResponse-last merged user turns.
