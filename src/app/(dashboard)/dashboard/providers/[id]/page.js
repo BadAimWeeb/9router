@@ -2051,6 +2051,7 @@ export default function ProviderDetailPage() {
           providerDisplayAlias={providerDisplayAlias}
           providerId={providerId}
           connectionId={connections.find((connection) => connection.isActive !== false)?.id}
+          existingModelIds={customModels.filter((model) => model.providerAlias === providerStorageAlias).map((model) => model.id)}
           onSave={async (modelId, type, caps, transport, metadata) => {
             await handleAddCustomModel(modelId, type, providerStorageAlias, caps, transport, metadata?.name);
             setShowAddCustomModel(false);
