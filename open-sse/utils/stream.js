@@ -3,7 +3,7 @@ import { FORMATS } from "../translator/formats.js";
 import { PROVIDERS } from "../config/providers.js";
 import { liftReasoningAliases } from "../translator/concerns/reasoning.js";
 import { trackPendingRequest, appendRequestLog } from "@/lib/usageDb.js";
-import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, filterUsageForFormat, COLORS } from "./usageTracking.js";
+import { extractUsage, mergeUsage, hasValidUsage, estimateUsage, logUsage, addBufferToUsage, applyUsageCost, canonicalizeUsage, filterUsageForFormat, getValidUsageCost, COLORS } from "./usageTracking.js";
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
 import { getOpenAIResponsesEventName, isOpenAIResponsesTerminalEvent, formatIncompleteOpenAIResponsesStreamFailure } from "./responsesStreamHelpers.js";
@@ -79,6 +79,45 @@ export function createSSEStream(options = {}) {
         targetFormat }
     : null;
 
+  const resolveCost = async (costBasis) => {
+    if (!costBasis || typeof costBasis !== "object") return null;
+    const reportedCost = getValidUsageCost(costBasis);
+    if (reportedCost !== null) {
+      return {
+        cost: reportedCost,
+        costSource: costBasis.cost_source === "estimate" || costBasis.costSource === "estimate" ? "estimate" : "upstream",
+      };
+    }
+    const usageDb = await import("@/lib/usageDb.js");
+    const resolveRequestCost = "resolveRequestCost" in usageDb ? usageDb.resolveRequestCost : null;
+    if (typeof resolveRequestCost !== "function") return null;
+    return resolveRequestCost(provider, model, canonicalizeUsage(costBasis) || costBasis);
+  };
+
+  const decorateTerminalProviderUsage = async (parsed, previousUsage) => {
+    const isChatUsage = parsed.usage && typeof parsed.usage === "object" && !parsed.type;
+    const isClaudeFinalUsage = parsed.type === "message_delta" && parsed.usage && typeof parsed.usage === "object";
+    const isResponsesFinalUsage = (parsed.type === "response.completed" || parsed.type === "response.done")
+      && parsed.response?.usage && typeof parsed.response.usage === "object";
+    if (!isChatUsage && !isClaudeFinalUsage && !isResponsesFinalUsage) return false;
+
+    const currentUsage = extractUsage(parsed);
+    const selection = await resolveCost(mergeUsage(previousUsage, currentUsage) || currentUsage);
+    if (!selection) return false;
+    if (isResponsesFinalUsage) parsed.response.usage = applyUsageCost(parsed.response.usage, selection);
+    else parsed.usage = applyUsageCost(parsed.usage, selection);
+    return true;
+  };
+
+  const decorateClientUsage = async (item, costBasis) => {
+    const usageOwner = item?.response?.usage && typeof item.response.usage === "object" ? item.response : item;
+    if (!usageOwner?.usage || typeof usageOwner.usage !== "object") return null;
+    const selection = await resolveCost(costBasis || usageOwner.usage);
+    if (!selection) return null;
+    usageOwner.usage = filterUsageForFormat(applyUsageCost(usageOwner.usage, selection), sourceFormat);
+    return selection;
+  };
+
   let totalContentLength = 0;
   let accumulatedContent = "";
   let accumulatedThinking = "";
@@ -132,10 +171,15 @@ export function createSSEStream(options = {}) {
 
   // Emit the deferred response.completed now — at [DONE], or when the watchdog
   // below gives up on a usage trailer that never arrives.
-  const flushPendingCompletion = (controller) => {
+  const flushPendingCompletion = async (controller) => {
     const completed = translateResponse(targetFormat, sourceFormat, null, state);
     for (const item of completed || []) {
       if (item === null || item === undefined) continue;
+      const clientData = item.event && item.data ? item.data : item;
+      if ((clientData.type === "response.completed" || clientData.type === "response.done") && (clientData.usage || clientData.response?.usage)) {
+        const selection = await decorateClientUsage(clientData, state.usage || state.responsesUsage);
+        if (selection && state.usage) state.usage = applyUsageCost(state.usage, selection);
+      }
       const output = formatSSE(item, sourceFormat);
       reqLogger?.appendConvertedChunk?.(output);
       controller.enqueue(sharedEncoder.encode(output));
@@ -151,7 +195,7 @@ export function createSSEStream(options = {}) {
     cancel(reason) {
       finalizeStream();
     },
-    transform(chunk, controller) {
+    async transform(chunk, controller) {
       if (!ttftAt) ttftAt = Date.now();
       const text = decoder.decode(chunk, { stream: true });
       buffer += text;
@@ -187,6 +231,7 @@ export function createSSEStream(options = {}) {
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() !== "[DONE]") {
             try {
               let parsed = JSON.parse(trimmed.slice(5).trim());
+              const providerUsageCosted = await decorateTerminalProviderUsage(parsed, usage);
 
               const idFixed = fixInvalidId(parsed);
 
@@ -209,7 +254,7 @@ export function createSSEStream(options = {}) {
               }
 
               // Ensure OpenAI-required fields are present on streaming chunks (Letta compat)
-              let fieldsInjected = false;
+              let fieldsInjected = providerUsageCosted;
               if (parsed.choices !== undefined) {
                 if (!parsed.object) { parsed.object = "chat.completion.chunk"; fieldsInjected = true; }
                 if (!parsed.created) { parsed.created = Math.floor(Date.now() / 1000); fieldsInjected = true; }
@@ -283,9 +328,10 @@ export function createSSEStream(options = {}) {
               const isFinishChunk = parsed.choices?.[0]?.finish_reason;
               if (isFinishChunk && !hasValidUsage(parsed.usage)) {
                 const estimated = estimateUsage(body, totalContentLength, FORMATS.OPENAI);
-                parsed.usage = filterUsageForFormat(estimated, FORMATS.OPENAI);
+                const costed = applyUsageCost(estimated, await resolveCost(estimated));
+                parsed.usage = filterUsageForFormat(costed, FORMATS.OPENAI);
                 output = `data: ${JSON.stringify(parsed)}\n`;
-                usage = estimated;
+                usage = costed;
                 injectedUsage = true;
               } else if (isFinishChunk && usage) {
                 const buffered = addBufferToUsage(usage);
@@ -344,7 +390,7 @@ export function createSSEStream(options = {}) {
           // if the upstream keeps the HTTP connection open, so finish now.
             if (targetFormat === FORMATS.OPENAI && ((sourceFormat === FORMATS.OPENAI_RESPONSES &&
               state.completionPending && !state.completedSent) || (sourceFormat === FORMATS.CLAUDE && state.claudeCompletionPending))) {
-            flushPendingCompletion(controller);
+            await flushPendingCompletion(controller);
           }
 
           // Synthesize response.failed if the Responses stream never sent a terminal event
@@ -365,6 +411,8 @@ export function createSSEStream(options = {}) {
           if (keepsOpenAIResponsesFormat) openAIResponsesDoneSent = true;
           continue;
         }
+
+        await decorateTerminalProviderUsage(parsed, state.usage);
 
         // Claude format - content
         if (parsed.delta?.text) {
@@ -458,6 +506,13 @@ export function createSSEStream(options = {}) {
               item.usage = filterUsageForFormat(buffered, sourceFormat);
             }
 
+            const clientData = item.event && item.data ? item.data : item;
+            const isTerminalClientUsage = isFinishChunk || clientData.type === "response.completed" || clientData.type === "response.done";
+            if (isTerminalClientUsage && (clientData.usage || clientData.response?.usage)) {
+              const selection = await decorateClientUsage(clientData, state.usage || state.responsesUsage);
+              if (selection && state.usage) state.usage = applyUsageCost(state.usage, selection);
+            }
+
             const output = formatSSE(item, sourceFormat);
             reqLogger?.appendConvertedChunk?.(output);
             controller.enqueue(sharedEncoder.encode(output));
@@ -470,16 +525,16 @@ export function createSSEStream(options = {}) {
         // the connection open. Bound the wait so the client still gets a terminal event.
         if (targetFormat === FORMATS.OPENAI && ((sourceFormat === FORMATS.OPENAI_RESPONSES &&
           state?.completionPending && !state?.completedSent) || (sourceFormat === FORMATS.CLAUDE && state?.claudeCompletionPending)) && !completionFlushTimer) {
-          completionFlushTimer = setTimeout(() => {
+          completionFlushTimer = setTimeout(async () => {
             completionFlushTimer = null;
             if (state?.completedSent) return;
-            try { flushPendingCompletion(controller); } catch { /* controller already closed */ }
+            try { await flushPendingCompletion(controller); } catch { /* controller already closed */ }
           }, PENDING_COMPLETION_FLUSH_MS);
         }
       }
     },
 
-    flush(controller) {
+    async flush(controller) {
       const evtSummary = Object.entries(eventTypeCounts).map(([k, v]) => `${k}=${v}`).join(",") || "none";
       dbg("SSE", `flush | provider=${provider} | model=${model} | recvLines=${sseLineCount} | emitted=${sseEmittedCount} | events=[${evtSummary}]`);
       trackPendingRequest(model, provider, connectionId, false);
@@ -529,6 +584,7 @@ export function createSSEStream(options = {}) {
           // counts — so it has to go through.
           const isDoneSentinel = parsed?.done && targetFormat !== FORMATS.OLLAMA;
           if (parsed && !isDoneSentinel) {
+            await decorateTerminalProviderUsage(parsed, state.usage);
             // Same accumulation the transform loop does, so finalizeStream() can
             // log a tail chunk's tokens instead of falling back to null.
             const extracted = extractUsage(parsed);
@@ -546,6 +602,11 @@ export function createSSEStream(options = {}) {
             if (translated?.length > 0) {
               for (const item of translated) {
                 if (item === null || item === undefined) continue;
+                const clientData = item.event && item.data ? item.data : item;
+                if ((clientData.type === "response.completed" || clientData.type === "response.done" || clientData.choices?.[0]?.finish_reason) && (clientData.usage || clientData.response?.usage)) {
+                  const selection = await decorateClientUsage(clientData, state.usage || state.responsesUsage);
+                  if (selection && state.usage) state.usage = applyUsageCost(state.usage, selection);
+                }
                 const output = formatSSE(item, sourceFormat);
                 reqLogger?.appendConvertedChunk?.(output);
                 controller.enqueue(sharedEncoder.encode(output));
@@ -566,6 +627,11 @@ export function createSSEStream(options = {}) {
         if (flushed?.length > 0) {
           for (const item of flushed) {
             if (item === null || item === undefined) continue;
+            const clientData = item.event && item.data ? item.data : item;
+            if ((clientData.type === "response.completed" || clientData.type === "response.done" || clientData.choices?.[0]?.finish_reason) && (clientData.usage || clientData.response?.usage)) {
+              const selection = await decorateClientUsage(clientData, state.usage || state.responsesUsage);
+              if (selection && state.usage) state.usage = applyUsageCost(state.usage, selection);
+            }
             const output = formatSSE(item, sourceFormat);
             reqLogger?.appendConvertedChunk?.(output);
             controller.enqueue(sharedEncoder.encode(output));
