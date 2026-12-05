@@ -40,6 +40,7 @@ describe("import caches node-reported context windows", () => {
       { id: "alt-shape", context_window: 65536 },
       { id: "nested-limit", limit: { context: 32768 } },
       { id: "lmstudio", loaded_context_length: 16384 },
+      { model: "qwen3-max", model_info: { context_window: 262144 } },
       { id: "no-report" },
     ]);
     const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
@@ -49,6 +50,7 @@ describe("import caches node-reported context windows", () => {
     expect(byId["nested-limit"].contextLength).toBe(32768);
     expect(byId["lmstudio"].contextLength).toBe(16384);
     expect(byId["vllm-model"].detectedContextLength).toBe(131072);
+    expect(rows.find((row) => row.model === "qwen3-max").detectedContextLength).toBe(262144);
     // No live window → expose a static display fallback, but never cache it as detected.
     expect(byId["no-report"].contextLength).toBeGreaterThan(0);
     expect(byId["no-report"].detectedContextLength).toBeNull();
