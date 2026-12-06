@@ -1,16 +1,26 @@
-# Unreleased
+# v0.5.129-beta.2 (2026-12-06)
 
-Next local beta: version set by the next release commit.
+- Built on decolua’s v0.5.128 release.
+- Refresh reported context sizes on compatible-provider reimport, preserving manual limits and keeping the `/v1/models` list in sync with the dashboard.
+- Fix saving per-key system prompts.
+- Prefer published rates in `/v1/models` and fall back to model-name estimates. Usage reporting distinguishes upstream request costs from estimates.
+- Refresh unnamed OpenRouter model labels, default to automatic upstream selection, and show cache-weighted effective input pricing.
+- Add 1M-context variants for Codex GPT 6.1 Sol and Terra.
 
 ## Features
 - **Per-key token savers & system prompt**: the API Endpoint page gains two more per-key controls — a token-saver mode ("Follow global settings" or "Always off for this key": `tokenSaverOverride`, which disables RTK, headroom, caveman and ponytail for that key's requests regardless of global settings or the client `x-9router-token-saver` header) and a custom system prompt override (`customPromptOverride`, `{ enabled, prompt }` replaces the global custom prompt for that key; null follows global). Both persist in the apiKeys table (schema v5), round-trip through database backups, and are validated on `PUT /api/keys/[id]`.
 - **Codex 1M variants**: requests may use either the `-1m` catalog id or the Claude Code `[1m]` marker (`cx/gpt-6.2-sol[1m]` routes as `cx/gpt-6.2-sol-1m`); `/v1/models` keeps listing the `-1m` ids, and a per-key "Announce 1M Codex models as `[1m]`" toggle (API Endpoint page, `announce1mVariants` on `PUT /api/keys/[id]`) swaps those entries to the `[1m]` form instead. Non-Codex `[1m]` markers keep their existing strip-and-beta-header behavior.
 - **Antigravity**: add Gemini 4 Neon with low/medium/high/xhigh thinking and model-specific pricing; keep account availability controlled by live model discovery.
 - **Cloudflare System One**: add Clef, Clef Omni and Clairic extraction, `fields` payloads, and persisted custom upstream model IDs (PR #5749).
+- Add searchable OpenRouter multimodal model catalogs and dedicated speech-to-text model selection.
+- Add editable display names and compatible-provider context limits without changing routing IDs. Apply saved limits to combo listings.
+- Allow compatible routes to explicitly support images and tools together.
 
 ## Fixes
 - **OpenCode Go validation**: include a stable key-derived session header in API-key probes (PR #5747).
 - **Codex**: strip unsupported `uniqueItems` while preserving property names/literals; correct GPT-6.2 Sol's default context to 500K and retain capabilities/pricing for thinking-suffixed 6.2 requests (referencing PR #5751). Preserve Astra's full Responses transport and existing token rates.
+- Honor upstream rate-limit reset headers and release Codex Responses startup events without waiting for the next event.
+- Fix compatible-node and Alibaba Studio context detection, and update the OpenCode Free client to its current inference paths.
 
 ## Fixes
 - **Codex GPT-6.2**: use the Responses Lite request shape and supported thinking levels for Sol; add Sol/Astra `-1m` catalog variants using the existing context convention and Codex-specific capability limits (adapted from PR #5741).
