@@ -3,6 +3,7 @@ import { CodexExecutor } from "open-sse/executors/codex.js";
 import { getModelUpstreamId, isValidModel } from "open-sse/config/providerModels.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
+import { getPricingForModel } from "open-sse/providers/pricing.js";
 
 const credentials = { accessToken: "x", accountId: "a" };
 
@@ -13,6 +14,12 @@ describe("codex 1m variants route to the same upstream", () => {
     expect(isValidModel("cx", model)).toBe(true);
     expect(getCapabilitiesForModel("codex", model)).toMatchObject({ contextWindow: 872000, maxOutput: 128000 });
     expect(new CodexExecutor().transformRequest(model, { model, input: "hello" }, true, credentials).model).toBe(base);
+  });
+  it.each(["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol"])("inherits %s prices in both extended-context spellings", (base) => {
+    const price = getPricingForModel("codex", base) ?? getPricingForModel("openai", base);
+    expect(price?.input).toBeGreaterThan(0);
+    expect(getPricingForModel("codex", `${base}-1m`)).toEqual(price);
+    expect(getPricingForModel("cx", `${base}[1m]`)).toEqual(price);
   });
   it.each(["gpt-6.2-sol-1m", "gpt-6.2-sol[1m]"])("resolves %s through the catalog", (model) => {
     const probe = model.endsWith("[1m]") ? model.slice(0, -4) : model;
