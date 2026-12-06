@@ -6,6 +6,12 @@
 //   3. MODEL_PRICING[model]               — canonical model price (provider-agnostic)
 //   4. PATTERN_PRICING                    — glob pattern match (e.g. "codex-*")
 
+import codexProvider from "./registry/codex.js";
+
+const codexExtendedPricingModels = new Map(codexProvider.models
+  .filter(({ id, upstreamModelId }) => id.endsWith("-1m") && upstreamModelId)
+  .map(({ id, upstreamModelId }) => [id, upstreamModelId]));
+
 /**
  * Namespaces upstream meters at $0. A free model must never inherit a paid
  * rate: the vendor-prefix strip in getPricingForModel() would turn
@@ -458,6 +464,11 @@ export function getPricingForModel(provider, model) {
   if (MODEL_PRICING[baseModel]) return MODEL_PRICING[baseModel];
   if (MODEL_PRICING[model]) return MODEL_PRICING[model];
   if (provider === "codex" || provider === "cx") {
+    const variant = baseModel.replace(/\[1m\]$/i, "-1m");
+    const upstreamModelId = codexExtendedPricingModels.get(variant);
+    if (upstreamModelId) {
+      return getPricingForModel("codex", upstreamModelId) ?? getPricingForModel("openai", upstreamModelId);
+    }
     const normalized = baseModel.replace(/^(gpt-6\.2-(?:sol|astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
     if (normalized !== baseModel && MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
   }

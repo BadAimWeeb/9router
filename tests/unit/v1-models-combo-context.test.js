@@ -57,6 +57,14 @@ describe("/v1/models combo limits", () => {
     expect(byId.cycle).not.toHaveProperty("pricing");
   });
 
+  it("publishes the base Codex rate for an extended-context model", async () => {
+    const models = await modelsWithCombo("codex", "gpt-6.1-terra-1m", []);
+    expect(models.find(({ id }) => id.endsWith("/gpt-6.1-terra-1m"))?.pricing).toMatchObject({
+      prompt: "0.000001", completion: "0.000005",
+    });
+    expect(Number(models.find(({ id }) => id.endsWith("/gpt-6.1-terra-1m"))?.pricing.input_cache_read)).toBeCloseTo(5e-8, 14);
+  });
+
   it("uses the catalog gateway prefix for custom connection models", async () => {
     const modelId = "glm-5-3-flash";
     db.getProviderConnections.mockResolvedValue([{
