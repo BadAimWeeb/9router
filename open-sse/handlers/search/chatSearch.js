@@ -32,7 +32,6 @@ function toResult(c, index, provider, retrievedAt) {
     score: null,
     published_at: null,
     favicon_url: null,
-    content: c.content || null,
     metadata: {},
     citation: { provider, retrieved_at: retrievedAt, rank: index + 1 },
     provider_raw: null
@@ -42,22 +41,7 @@ function toResult(c, index, provider, retrievedAt) {
 // Antigravity search request envelope (mirrors the IDE client)
 const AG_CLIENT_NAME = "antigravity";
 const AG_SEARCH_GENERATION_CONFIG = { temperature: 1.0, maxOutputTokens: 8192 };
-const AG_SEARCH_INSTRUCTION = "Always use Google Search, whether the input is keywords, a search query, a question, or a mix. Run complementary searches to cover each distinct aspect of the input. Ground as many relevant findings as possible in distinct, reliable external sources. Cite each factual claim where it appears using Google Search grounding, and cite multiple independent sources when they materially corroborate or add context. Prefer relevant sources over duplicates or filler; never invent a reference. Summarize the findings for a keyword lookup and answer any question directly.";
-const AG_CONTEXT_BEFORE = 150;
-const AG_CONTEXT_AFTER = 250;
-
-/** Widen a grounded segment to its surrounding sentence(s) in the answer text. */
-function expandSegment(text, segment) {
-  const { startIndex, endIndex } = segment || {};
-  if (!text || !Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return "";
-  const start = Math.max(0, startIndex - AG_CONTEXT_BEFORE);
-  const end = Math.min(text.length, endIndex + AG_CONTEXT_AFTER);
-  let out = text.slice(start, end).trim();
-  // Drop the partial words the window cut off at either edge
-  if (start > 0) out = `...${out.replace(/^\S+/, "")}`;
-  if (end < text.length) out = `${out.replace(/\S+$/, "")}...`;
-  return out.trim();
-}
+const AG_SEARCH_INSTRUCTION = "Act like a search engine. Always use Google Search, whether the input is keywords, a search query, a question, or a mix. Return a ranked list of the most relevant, reliable external sources. For each source you include, write one short, standalone snippet that summarizes what that specific source says about the input. Attach exactly one Google Search grounding reference to that snippet, and use each source only once. Put each snippet on its own list item: citation spans must not overlap, share text, or cite multiple sources. If you include five sources, return five separate snippets, each grounded in its own source. Do not add a separate synthesized answer, pad the list, or invent references.";
 
 /** Join deduped grounding pieces, skipping empties. */
 function joinPieces(set, sep) {
@@ -109,13 +93,13 @@ const CHAT_SEARCH_CONFIG = {
     // Upstream 403s on a missing or fabricated project — surface the real cause
     requireCredentials: (credentials) =>
       credentials?.projectId ? null : "Antigravity account has no projectId — reconnect the account",
-    buildBody: (query, model, credentials) => ({
+    buildBody: (query, model, credentials, limit) => ({
       project: credentials.projectId,
       model: stripThinkingSuffix(getModelUpstreamId("ag", model)),
       userAgent: AG_CLIENT_NAME,
       requestType: "search",
       request: {
-        systemInstruction: { parts: [{ text: AG_SEARCH_INSTRUCTION }] },
+        systemInstruction: { parts: [{ text: `${AG_SEARCH_INSTRUCTION} Return at most ${limit} results. Stop once you have enough relevant sources; fewer results are fine.` }] },
         contents: [{ role: "user", parts: [{ text: query }] }],
         tools: [{ googleSearch: {} }],
         generationConfig: AG_SEARCH_GENERATION_CONFIG
@@ -131,7 +115,7 @@ const CHAT_SEARCH_CONFIG = {
       const response = data?.response || data;
       const candidate = response?.candidates?.[0];
       const parts = candidate?.content?.parts || [];
-      const text = parts.map((p) => p?.text || "").filter(Boolean).join("");
+      const text = parts.map((p) => p?.thought ? "" : p?.text || "").join("");
       const grounding = candidate?.groundingMetadata || {};
       const chunks = grounding.groundingChunks || [];
       const supports = grounding.groundingSupports || [];
@@ -143,26 +127,24 @@ const CHAT_SEARCH_CONFIG = {
         const web = ch?.web;
         const url = web?.uri || web?.url || "";
         if (!url) return null;
-        if (!sources.has(url)) sources.set(url, { title: web.title || "", snippets: new Set(), contexts: new Set() });
+        if (!sources.has(url)) sources.set(url, { title: web.title || "", snippets: new Set() });
         return sources.get(url);
       });
 
       // Each support ties a sentence of the answer back to the chunks that grounded it
       for (const s of supports) {
-        const segment = s?.segment;
-        const grounded = segment?.text || "";
-        const expanded = expandSegment(text, segment) || grounded;
+        const grounded = s?.segment?.text;
+        if (!grounded) continue;
         for (const idx of s?.groundingChunkIndices || []) {
           const source = Number.isInteger(idx) ? byIndex[idx] : null;
           if (!source) continue;
-          if (grounded) source.snippets.add(grounded);
-          if (expanded) source.contexts.add(expanded);
+          source.snippets.add(grounded);
         }
       }
 
       const citations = [...sources].map(([url, src]) => {
         const snippet = joinPieces(src.snippets, " | ") || src.title;
-        return { url, title: src.title, snippet, content: joinPieces(src.contexts, "\n\n") || snippet };
+        return { url, title: src.title, snippet };
       });
 
       const tokens = response?.usageMetadata?.totalTokenCount || 0;
@@ -474,7 +456,7 @@ export async function handleChatSearch({
       : DEFAULT_MAX_RESULTS;
   const useModel = model || searchModel(provider);
   const url = cfg.endpoint(useModel);
-  const body = cfg.buildBody(query, useModel, credentials);
+  const body = cfg.buildBody(query, useModel, credentials, limit);
   const headers = cfg.buildHeaders(token);
 
   const controller = new AbortController();
