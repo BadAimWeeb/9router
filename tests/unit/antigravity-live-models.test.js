@@ -51,16 +51,16 @@ it("uses each account's authenticated catalog and removes unavailable/internal m
     results.push(body.models);
   }
   expect(results).toEqual([
-    [{ id: "gemini-live", name: "Gemini Live", contextLength: 1000000, maxOutputTokens: 64000, isVL: true, isReasoning: true }],
-    [{ id: "account-b-only", name: "account-b-only", isVL: false, isReasoning: false }],
+    [{ id: "gemini-live", name: "Gemini Live", contextLength: 1000000, detectedContextLength: null, maxOutputTokens: 64000, isVL: true, isReasoning: true }],
+    [{ id: "account-b-only", name: "account-b-only", contextLength: 200000, detectedContextLength: null, isVL: false, isReasoning: false }],
   ]);
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock).toHaveBeenCalledWith(
     "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
     expect.objectContaining({ method: "POST", body: "{}", headers: expect.objectContaining({
-      "User-Agent": "antigravity/hub/2.24.0 darwin/arm64",
+      "User-Agent": "antigravity/hub/2.33.0 darwin/arm64",
       "X-Client-Name": "antigravity",
-      "X-Client-Version": "2.24.0",
+      "X-Client-Version": "2.33.0",
     }) }),
   );
 });
