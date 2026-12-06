@@ -34,6 +34,8 @@ import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getModelDisplayNames } from "@/lib/db/repos/aliasRepo.js";
 import { getPricingForModel as getStaticPricingForModel, PROVIDER_PRICING } from "open-sse/providers/pricing.js";
 import { getCatalogPricing } from "open-sse/providers/catalogOverride.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -83,6 +85,7 @@ function comboSeatCapabilities(seat, customCapabilities = null) {
 // Adding a provider here makes /v1/models prefer the live catalog for it.
 const LIVE_MODEL_RESOLVERS = {
   minimax: (conn) => resolveMiniMaxModels(conn),
+  ...Object.fromEntries(ALIBABA_CATALOG_PROVIDERS.map((id) => [id, resolveAlibabaModels])),
   openrouter: async () => ({
     models: (await resolveOpenRouterCatalog()).map((model) => {
       const contextWindow = readOpenRouterContextWindow(model);
@@ -729,7 +732,8 @@ export async function buildModelsList(kindFilter, options = {}) {
       // -thinking/-agentic variants per account). On failure, fall back to
       // whatever rawModelIds already holds.
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly))) {
+      if (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
+        && !(skipDynamicFetch && ALIBABA_CATALOG_PROVIDERS.includes(providerId))))) {
         try {
           const live = await liveResolver(conn);
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
@@ -862,7 +866,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         const liveCaps = liveCapabilitiesById.get(modelId);
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
         const staticCaps = kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null;
-        const caps = providerId === "openrouter" && liveCaps
+        const caps = (providerId === "openrouter" || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && liveCaps
           ? { ...staticCaps, ...liveCaps }
           : liveCaps || serviceCaps || staticCaps;
         if (caps) model.capabilities = caps;

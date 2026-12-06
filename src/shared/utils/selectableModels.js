@@ -1,3 +1,4 @@
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { applyQoderModelNames } from "@/shared/utils/providerCustomModels";
 // Model-set resolution for dashboard callers that need "the models a user can
 // currently route to". The rules mirror ModelSelectModal's picker memo (kept in
@@ -40,7 +41,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 // Providers with per-account live catalogs via /api/providers/[id]/models.
 // Single source of truth: ModelSelectModal and the CLI-tool cards import this, so a
 // provider supported by that route cannot be missing from just one picker.
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations"];
+export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", ...ALIBABA_CATALOG_PROVIDERS];
 
 /**
  * Capabilities carried by a live catalog row, when the provider reports any.
