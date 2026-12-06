@@ -22,21 +22,19 @@ export default function KeyPromptOverrideControls({ apiKey, onChange }) {
 
   const patch = (partial) => setForm((prev) => ({ ...prev, ...partial }));
 
-  const save = (next) => onChange(next);
-
-  const toggleEnabled = (checked) => {
-    patch({ enabled: checked });
-    save({ enabled: checked, prompt });
-  };
-
-  const commitPrompt = () => {
-    patch({ editing: false });
-    save({ enabled, prompt });
-  };
-
-  const clearOverride = () => {
-    patch({ enabled: false, prompt: "", editing: false });
-    save(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async (next) => {
+    setSaving(true);
+    setError("");
+    try {
+      await onChange(next);
+      patch({ editing: false });
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const modeLabel = override
@@ -50,7 +48,8 @@ export default function KeyPromptOverrideControls({ apiKey, onChange }) {
         <span className={override ? "text-primary font-medium" : "text-text-muted"}>{modeLabel}</span>
         <button
           type="button"
-          onClick={() => setEditing((v) => !v)}
+          disabled={saving}
+          onClick={() => patch({ editing: !editing })}
           className="px-2 py-0.5 rounded-lg border border-border text-xs hover:border-primary/50 cursor-pointer"
           aria-expanded={editing}
         >
@@ -59,37 +58,40 @@ export default function KeyPromptOverrideControls({ apiKey, onChange }) {
         {override && (
           <button
             type="button"
-            onClick={clearOverride}
+            disabled={saving}
+            onClick={() => save(null)}
             className="px-2 py-0.5 rounded-lg border border-border text-xs text-text-muted hover:border-primary/50 cursor-pointer"
           >
             Reset to global
           </button>
         )}
       </div>
+      {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
       {editing && (
         <div className="mt-2 pl-4 border-l-2 border-border">
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
               checked={enabled}
-              onChange={(e) => toggleEnabled(e.target.checked)}
+              disabled={saving}
+              onChange={(e) => patch({ enabled: e.target.checked })}
               className="accent-primary"
             />
             Inject this prompt instead of the global custom prompt
           </label>
           <textarea
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onBlur={commitPrompt}
+            onChange={(e) => patch({ prompt: e.target.value })}
+            disabled={saving}
             rows={4}
             maxLength={20000}
             placeholder="System prompt injected into every request made with this key…"
             className="w-full mt-2 px-2 py-1.5 text-xs border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
           />
-          <p className="text-[11px] text-text-muted mt-1">
-            Saved on blur. Applies to chat requests made with this key; overrides the global
-            custom prompt when enabled.
-          </p>
+          <button type="button" disabled={saving} onClick={() => save({ enabled, prompt })}
+            className="mt-1 px-2 py-0.5 rounded-lg border border-border text-xs hover:border-primary/50">
+            Save prompt
+          </button>
         </div>
       )}
     </div>
