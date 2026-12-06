@@ -165,7 +165,7 @@ describe("connect tool writers", () => {
     expect(await tool("pi").apply(CTX)).toEqual([legacy]);
   });
 
-  it("omp writes a proxy-discovery provider to models.yml, keeps other YAML", async () => {
+  it("omp writes a pricing-aware discovery provider to models.yml, keeps other YAML", async () => {
     const f = path.join(home, ".omp", "agent", "models.yml");
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, "providers:\n  mine:\n    baseUrl: http://x\ntheme: dark\n");
@@ -173,7 +173,7 @@ describe("connect tool writers", () => {
     const text = fs.readFileSync(f, "utf8");
     expect(text).toContain("theme: dark");
     expect(text).toMatch(/9router:\n\s+baseUrl: http:\/\/gw\.test:20128\/v1/);
-    expect(text).toMatch(/discovery:\n\s+type: proxy/);
+    expect(text).toMatch(/discovery:\n\s+type: openai-models-list/);
     await tool("omp").reset();
     const after = fs.readFileSync(f, "utf8");
     expect(after).not.toContain("9router");

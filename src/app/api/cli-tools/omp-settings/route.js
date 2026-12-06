@@ -60,7 +60,7 @@ const buildOmpProviderYaml = (baseUrl, apiKey) => {
     authHeader: true
     disableStrictTools: true
     discovery:
-      type: proxy`;
+      type: openai-models-list`;
 };
 
 export async function GET() {
