@@ -29,8 +29,9 @@ import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 import { openRouterPricingForListing } from "@/shared/utils/openrouterPricing.js";
-import { getPricing } from "@/lib/db/index.js";
-import { getPricingForModel as getStaticPricingForModel } from "open-sse/providers/pricing.js";
+import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
+import { getPricingForModel as getStaticPricingForModel, PROVIDER_PRICING } from "open-sse/providers/pricing.js";
+import { getCatalogPricing } from "open-sse/providers/catalogOverride.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -380,7 +381,7 @@ async function fetchCompatibleModels(connection) {
     for (const model of parseOpenAIStyleModels(data)) {
       const id = model?.id || model?.name || model?.model;
       if (typeof id !== "string" || id.trim() === "" || byId.has(id)) continue;
-      byId.set(id, { id, contextLength: readReportedContextWindow(model) });
+      byId.set(id, { id, contextLength: readReportedContextWindow(model), pricing: model.pricing });
     }
     const models = Array.from(byId.values());
     if (isOpenAICompatible && models.length > 0 && models.every((m) => m.contextLength === null)) {
@@ -532,7 +533,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
   let configuredPricing = {};
   try {
-    configuredPricing = await getPricing();
+    configuredPricing = await getUserPricing();
   } catch (error) {
     console.log("Could not fetch pricing, using static catalog", error?.message || error);
   }
@@ -577,7 +578,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
-        const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || getStaticPricingForModel(providerId, model.id));
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || PROVIDER_PRICING[providerId]?.[model.id] || getCatalogPricing(providerId, model.id) || getStaticPricingForModel(providerId, model.id));
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
@@ -599,7 +600,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
 
-      const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getStaticPricingForModel(providerAlias, modelId));
+      const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getCatalogPricing(providerAlias, modelId) || getStaticPricingForModel(providerAlias, modelId));
       models.push({
         id: `${providerAlias}/${modelId}`,
         object: "model",
@@ -673,6 +674,7 @@ export async function buildModelsList(kindFilter, options = {}) {
             .filter((m) => Number.isFinite(m.contextLength))
             .map((m) => [m.id, m.contextLength])
         );
+        livePricingById = new Map(compatibleModels.filter((m) => m.pricing).map((m) => [m.id, m.pricing]));
       }
 
       // Config-driven live catalog override (e.g. Kiro returns dynamic
@@ -696,9 +698,7 @@ export async function buildModelsList(kindFilter, options = {}) {
                 .filter((m) => m?.id && m.capabilities)
                 .map((m) => [m.id, m.capabilities])
             );
-            if (providerId === "openrouter") {
-              livePricingById = new Map(live.models.filter((m) => m?.id && m.pricing).map((m) => [m.id, m.pricing]));
-            }
+            livePricingById = new Map(live.models.filter((m) => m?.id && m.pricing).map((m) => [m.id, m.pricing]));
           }
         } catch (err) {
           console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
@@ -780,8 +780,10 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
-        const pricing = staticPricingForListing(configuredPricing[providerId]?.[modelId])
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[modelId] ?? configuredPricing[outputAlias]?.[modelId])
           || openRouterPricingForListing(livePricingById.get(modelId))
+          || staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
+          || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
           || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
           || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId));
         const model = {

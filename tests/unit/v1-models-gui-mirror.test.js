@@ -129,6 +129,7 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     }]);
     await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/model", type: "llm" });
     await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/manual", type: "llm", caps: { contextWindow: 99000, contextSource: "manual" } });
+    await db.addCustomModel({ providerAlias: "openrouter", id: "openai/gpt-4o-mini", type: "llm" });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [
       { id: "vendor/model", context_length: 200000, top_provider: { context_length: 128000 }, pricing: { prompt: "0.000015", completion: "0.00006" } },
       { id: "vendor/manual", context_length: 200000, pricing: { prompt: "0", completion: "0" } },
@@ -146,5 +147,6 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     });
     expect(listed.find((model) => model.id === "openrouter/vendor/model").capabilities).toMatchObject({ ...getCapabilitiesForModel("openrouter", "vendor/model"), contextWindow: 128000 });
     expect(listed.find((model) => model.id === "openrouter/vendor/manual").context_length).toBe(99000);
+    expect(body.data.find((model) => model.id === "openrouter/openai/gpt-4o-mini")?.pricing).toMatchObject({ prompt: "1.5e-7", completion: "6e-7" });
   });
 });
