@@ -419,7 +419,7 @@ export default function GenericCliToolCard({
         return [
           {
             filename: "~/.omp/agent/models.yml",
-            content: `providers:\n  9router:\n    baseUrl: ${effectiveUrl}\n    apiKey: ${key}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: proxy`,
+            content: `providers:\n  9router:\n    baseUrl: ${effectiveUrl}\n    apiKey: ${key}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: openai-models-list`,
           },
         ];
       case "crush":

@@ -1,5 +1,5 @@
 import { getSettings, updateSettings } from "@/lib/localDb";
-import { getModelMeta, getModelUpstreamId } from "open-sse/config/providerModels.js";
+import { getModelUpstreamId } from "open-sse/config/providerModels.js";
 import { stripThinkingSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 
@@ -20,7 +20,7 @@ export async function GET(request) {
   if (!model) return invalidModel();
 
   const defaults = (await getSettings()).openrouterProviderDefaults || {};
-  const slug = Object.hasOwn(defaults, model) ? defaults[model] : getModelMeta("openrouter", model)?.defaultUpstreamProvider ?? null;
+  const slug = Object.hasOwn(defaults, model) ? defaults[model] : null;
   const upstreamId = stripThinkingSuffix(getModelUpstreamId("openrouter", model));
   const path = upstreamId.split("/").map(encodeURIComponent).join("/");
   try {
@@ -54,8 +54,7 @@ export async function PUT(request) {
 
   await updateSettings((settings) => {
     const defaults = { ...settings.openrouterProviderDefaults };
-    // A null entry masks a source-configured default on this model.
-    if (slug === null && !getModelMeta("openrouter", model)?.defaultUpstreamProvider) delete defaults[model];
+    if (slug === null) delete defaults[model];
     else defaults[model] = slug;
     return { openrouterProviderDefaults: defaults };
   });

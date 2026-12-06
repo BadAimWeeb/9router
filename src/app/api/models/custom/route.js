@@ -3,6 +3,7 @@ import { getCustomModels, addCustomModel, updateCustomModelDisplayName, deleteCu
 import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
 import { normalizeDisplayName } from "@/lib/displayName";
 import { TTS_UPSTREAM_FORMATS } from "open-sse/config/ttsCodecs.js";
+import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 
 export const dynamic = "force-dynamic";
 
@@ -42,9 +43,20 @@ function sanitizeUpstreamModelId(upstreamModelId) {
 }
 
 // GET /api/models/custom - List all custom models
-export async function GET() {
+export async function GET(request) {
   try {
     const models = await getCustomModels();
+    if (request && new URL(request.url).searchParams.get("provider") === "openrouter") {
+      const unnamed = models.filter((model) => model.providerAlias === "openrouter" && !model.displayName && (!model.name || model.name === model.id));
+      if (unnamed.length) {
+        const catalog = await resolveOpenRouterCatalog().catch(() => []);
+        const names = new Map(catalog.filter((model) => model?.id && model.name).map(({ id, name }) => [id, name]));
+        for (const model of unnamed) {
+          const name = names.get(model.upstreamModelId || model.id);
+          if (name) model.name = name;
+        }
+      }
+    }
     return NextResponse.json({ models });
   } catch (error) {
     console.log("Error fetching custom models:", error);
