@@ -7,6 +7,7 @@ import {
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
 import { validateCodexQuota } from "@/shared/utils/codexQuota";
+import { cancelAlibabaQuotaLogin } from "@/lib/alibabaQuotaLogin.js";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -183,6 +184,7 @@ export async function DELETE(request, { params }) {
     if (!deleted) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
+    cancelAlibabaQuotaLogin(id);
 
     return NextResponse.json({ message: "Connection deleted successfully" });
   } catch (error) {

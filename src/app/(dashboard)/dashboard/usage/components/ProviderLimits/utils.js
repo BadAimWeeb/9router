@@ -875,6 +875,10 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
+      case "alicode":
+      case "alicode-intl":
+      case "alims-intl":
+      case "alitp-intl":
       case "opendesign-go":
       case "deeprelay":
       case "synthetic":

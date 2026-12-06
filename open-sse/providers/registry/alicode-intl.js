@@ -26,4 +26,5 @@ export default {
     { id: "qwen3.6-plus", name: "Qwen3.6 Plus" },
     { id: "qwen3.7-plus", name: "Qwen3.7 Plus" },
   ],
+  features: { usage: true, usageApikey: true },
 };

@@ -1,0 +1,132 @@
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+vi.mock("../../src/lib/alibabaModels.js", () => ({ resolveAlibabaModels: async () => ({ models: [{ id: "qwen4-max" }] }) }));
+
+const localFetch = globalThis.fetch;
+const connections = [];
+let directory, db, repo, adapter, login, quota;
+beforeAll(async () => {
+  directory = await mkdtemp(path.join(os.tmpdir(), "9router-alibaba-quota-"));
+  vi.stubEnv("DATA_DIR", directory);
+  vi.resetModules();
+  login = await import("../../src/lib/alibabaQuotaLogin.js");
+  quota = await import("../../src/lib/alibabaQuota.js");
+  db = await import("../../src/lib/db/index.js");
+  repo = await import("../../src/lib/db/repos/alibabaQuotaSessionsRepo.js");
+  adapter = await (await import("../../src/lib/db/driver.js")).getAdapter();
+});
+afterAll(async () => {
+  adapter?.close();
+  vi.unstubAllEnvs();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+afterEach(async () => {
+  for (const { id } of connections.splice(0)) {
+    login.cancelAlibabaQuotaLogin(id);
+    await quota.disconnectAlibabaQuota(id);
+    await db.deleteProviderConnection(id);
+  }
+  vi.unstubAllGlobals();
+});
+
+function gateway(data) {
+  return Response.json({ data: { DataV2: { data: { data } } } });
+}
+
+async function start(provider) {
+  const connection = await db.createProviderConnection({ name: `quota-test-${provider}`, provider, authType: "apikey", apiKey: "inference-test-key" });
+  connections.push(connection);
+  const signIn = new URL(await login.beginAlibabaQuotaLogin(connection));
+  expect(signIn.pathname).toBe("/console-login");
+  expect(signIn.searchParams.has("needapikey")).toBe(false);
+  const callback = new URL(`http://${signIn.searchParams.get("notice")}`);
+  expect(callback.hostname).toBe("127.0.0.1");
+  return { connection, signIn, callback };
+}
+
+it.each([
+  ["alitp-intl", "ap-southeast-1", { per1MonthPercentage: 0.25, per1MonthResetTime: 1798761600000 }, "1-month quota", 25, 100, "%"],
+  ["alicode", "cn-beijing", { codingPlanInstanceInfos: [{ status: "VALID", codingPlanQuotaInfo: { per5HourUsedQuota: 3, per5HourTotalQuota: 10, per5HourQuotaNextRefreshTime: 1798761600 } }] }, "5-hour quota", 3, 10, "requests"],
+  ["alicode-intl", "ap-southeast-1", { codingPlanInstanceInfos: [{ status: "VALID", codingPlanQuotaInfo: { perWeekUsedQuota: 0, perWeekTotalQuota: 25, perWeekQuotaNextRefreshTime: 1798761600000 } }] }, "Weekly quota", 0, 25, "requests"],
+  ["alims-intl", "ap-southeast-1", { freeTierQuotas: [{ model: "qwen4-max", quotaStatus: "VALID", quotaInitTotal: 100, quotaTotal: 0, quotaValidityPeriod: 1798761600000 }] }, "qwen4-max", 100, 100, "tokens"],
+])("connects %s on loopback and reads only reported quotas", async (provider, region, payload, label, used, total, unit) => {
+  const { connection, signIn, callback } = await start(provider);
+  const upstream = vi.fn().mockResolvedValueOnce(gateway(payload)).mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", upstream);
+  const invalid = new URL(callback);
+  invalid.searchParams.set("state", "different-state");
+  expect((await localFetch(invalid)).status).toBe(400);
+  expect((await localFetch(callback, { headers: { Origin: "https://unrelated.test" } })).status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+  const response = await localFetch(callback, {
+    method: "POST", headers: { Origin: signIn.origin }, body: new URLSearchParams({ access_token: "console-test-token" }),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("access-control-allow-origin")).toBe(signIn.origin);
+  expect(login.getAlibabaQuotaLoginStatus(connection.id)).toBe("connected");
+  expect(await quota.getAlibabaQuota(connection)).toMatchObject({ quotas: { [label]: { used, total, unit, resetAt: "2027-01-01T00:00:00.000Z" } } });
+  expect(upstream).toHaveBeenCalledTimes(1);
+  const [url, options] = upstream.mock.calls[0];
+  expect(new URL(url).hostname).toBe(region === "cn-beijing" ? "bailian-cs.console.aliyun.com" : "bailian-singapore-cs.alibabacloud.com");
+  expect(options.headers.Authorization).toBe("Bearer console-test-token");
+  expect(options.redirect).toBe("error");
+  expect(options.body.get("region")).toBe(region);
+  if (provider === "alims-intl") expect(JSON.parse(options.body.get("params")).Data.queryFreeTierQuotaRequest.models).toEqual(["qwen4-max"]);
+  expect(await quota.getAlibabaQuota(connection, { force: true })).toEqual({ message: expect.stringContaining("expired") });
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+});
+
+it("does not save a session if the operator cancels while quota authorization is pending", async () => {
+  const { connection, callback } = await start("alitp-intl");
+  let complete;
+  const upstream = vi.fn(() => new Promise((resolve) => { complete = resolve; }));
+  vi.stubGlobal("fetch", upstream);
+  const request = localFetch(callback, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accessToken: "console-test-token" }),
+  });
+  await vi.waitFor(() => expect(upstream).toHaveBeenCalledOnce());
+  login.cancelAlibabaQuotaLogin(connection.id);
+  complete(gateway({ per1MonthPercentage: 0 }));
+  expect((await request).status).toBe(400);
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+});
+
+it("reopens the encrypted session without the process cache and removes it on disconnect", async () => {
+  const { connection, callback } = await start("alitp-intl");
+  const token = "restart-only-console-token";
+  const upstream = vi.fn(async () => gateway({ per1MonthPercentage: 0.25 }));
+  vi.stubGlobal("fetch", upstream);
+  expect((await localFetch(callback, { method: "POST", body: new URLSearchParams({ access_token: token }) })).status).toBe(200);
+  const sealed = await repo.getAlibabaQuotaSession(connection);
+  expect(Buffer.from(sealed, "base64").includes(token)).toBe(false);
+  expect(await readFile(path.join(directory, "alibaba-quota.key"))).toHaveLength(32);
+  if (process.platform !== "win32") expect((await stat(path.join(directory, "alibaba-quota.key"))).mode & 0o777).toBe(0o600);
+  expect(JSON.stringify(await db.exportDb())).not.toContain(sealed);
+  await expect(repo.decryptAlibabaQuotaToken({ ...connection, id: "another-connection" }, sealed)).rejects.toThrow();
+  adapter.close();
+  delete globalThis._dbAdapter;
+  delete globalThis._alibabaQuotaSessions;
+  vi.resetModules();
+  adapter = await (await import("../../src/lib/db/driver.js")).getAdapter();
+  db = await import("../../src/lib/db/index.js");
+  repo = await import("../../src/lib/db/repos/alibabaQuotaSessionsRepo.js");
+  quota = await import("../../src/lib/alibabaQuota.js");
+  login = await import("../../src/lib/alibabaQuotaLogin.js");
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(true);
+  expect(await quota.getAlibabaQuota(connection)).toMatchObject({ quotas: { "1-month quota": { used: 25 } } });
+  expect(upstream.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${token}`);
+  await quota.disconnectAlibabaQuota(connection.id);
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+  expect(await quota.getAlibabaQuota(connection)).not.toHaveProperty("quotas");
+});
+
+it("drops saved console sessions when the provider connection is removed", async () => {
+  const { connection, callback } = await start("alitp-intl");
+  vi.stubGlobal("fetch", async () => gateway({ per1MonthPercentage: 0 }));
+  expect((await localFetch(callback, { method: "POST", body: new URLSearchParams({ access_token: "delete-console-token" }) })).status).toBe(200);
+  await db.deleteProviderConnection(connection.id);
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+});

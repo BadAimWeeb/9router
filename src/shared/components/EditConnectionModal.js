@@ -11,6 +11,8 @@ import Select from "@/shared/components/Select";
 import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFields";
 import { getAzureDeploymentPool, parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
 import { DEFAULT_CODEX_QUOTA, validateCodexQuota } from "@/shared/utils/codexQuota";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import AlibabaQuotaLogin from "./AlibabaQuotaLogin";
 
 export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose, onReconnect }) {
   const [formData, setFormData] = useState({
@@ -308,6 +310,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           </fieldset>
         )}
         {quotaError && <p role="alert" className="text-sm text-red-500">{quotaError}</p>}
+        {isOpen && ALIBABA_CATALOG_PROVIDERS.includes(connection.provider) && (
+          <AlibabaQuotaLogin key={connection.id} connectionId={connection.id} />
+        )}
 
         {!isOAuth && (
           <>
