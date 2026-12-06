@@ -13,10 +13,18 @@ export default function SmartPolicyModal({
   comboName,
   currentPolicy = "smart",
   currentThreshold = 80,
+  models,
+  routingInstructions = "",
+  modelHints = {},
   onSave,
 }) {
   const [selectedPolicy, setSelectedPolicy] = useState("smart");
   const [threshold, setThreshold] = useState(80);
+  const [instructions, setInstructions] = useState(routingInstructions);
+  const [hints, setHints] = useState(modelHints);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const members = [...new Set(models)];
 
   useEffect(() => {
     if (isOpen) {
@@ -30,19 +38,30 @@ export default function SmartPolicyModal({
     }
   }, [isOpen, currentPolicy, currentThreshold]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const finalThreshold = selectedPolicy === "custom"
       ? threshold / 100
       : selectedPolicy === "smart"
         ? 0.8
         : 0;
 
-    onSave({
-      smartPolicy: selectedPolicy,
-      sessionSticky: selectedPolicy !== "per-turn",
-      confidenceThreshold: finalThreshold,
-    });
-    onClose();
+    setSaving(true);
+    setSaveError(false);
+    try {
+      const saved = await onSave({
+        smartPolicy: selectedPolicy,
+        sessionSticky: selectedPolicy !== "per-turn",
+        confidenceThreshold: finalThreshold,
+        routingInstructions: instructions.trim(),
+        modelHints: Object.fromEntries(members
+          .map((model) => [model, Object.hasOwn(hints, model) ? hints[model].trim() : ""])
+          .filter(([, hint]) => hint)),
+      });
+      if (saved === false) setSaveError(true);
+      else onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const policies = [
@@ -84,7 +103,7 @@ export default function SmartPolicyModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       title={`Router Policy — ${comboName || "Combo"}`}
       size="lg"
     >
@@ -185,6 +204,28 @@ export default function SmartPolicyModal({
           })}
         </div>
 
+        <fieldset disabled={saving} className="flex flex-col gap-3 border-t border-border pt-3">
+          <legend className="text-sm font-medium">Routing preferences</legend>
+          <p className="text-xs text-text-muted">
+            Only System One sees these preferences. Smart Switch and Custom Threshold still require enough confidence to switch. Strict Lock uses them only when it needs a new model.
+          </p>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            Routing instructions
+            <textarea rows={3} maxLength={2000} value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="Prefer the fast model for routine work; use the stronger model for complex debugging."
+              className="w-full rounded-lg border border-border bg-bg p-2 font-normal" />
+          </label>
+          {members.map((model) => (
+            <label key={model} className="flex flex-col gap-1 text-xs font-medium">
+              <span className="break-all">Use {model} for…</span>
+              <textarea rows={2} maxLength={500} value={Object.hasOwn(hints, model) ? hints[model] : ""}
+                onChange={(e) => setHints((previous) => ({ ...previous, [model]: e.target.value }))}
+                className="w-full rounded-lg border border-border bg-bg p-2 font-normal" />
+            </label>
+          ))}
+        </fieldset>
+
         {/* Prompt Cache Benefit Callout */}
         <div className="rounded-xl border border-primary/20 bg-primary/[0.03] p-3 text-xs flex items-start gap-2.5">
           <span className="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">
@@ -197,12 +238,13 @@ export default function SmartPolicyModal({
             cutting latency in half (Claude Prompt Cache, DeepSeek KV-cache, Gemini Implicit Cache).
           </div>
         </div>
+        {saveError && <p role="alert" className="text-xs text-red-500">Could not save routing policy. Try again.</p>}
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/40">
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button variant="primary" size="sm" onClick={handleSave}>
+          <Button variant="primary" size="sm" onClick={handleSave} loading={saving}>
             Save Policy
           </Button>
         </div>

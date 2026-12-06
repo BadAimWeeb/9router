@@ -271,11 +271,12 @@ export default function CombosPage() {
   };
 
   const persistComboStrategies = async (updated) => {
-    await fetch("/api/settings", {
+    const response = await fetch("/api/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ comboStrategies: updated }),
     });
+    if (!response.ok) throw new Error(`Settings update failed (${response.status})`);
     setComboStrategies(updated);
   };
 
@@ -352,8 +353,10 @@ export default function CombosPage() {
       }
 
       await persistComboStrategies(updated);
+      return true;
     } catch (error) {
       console.log("Error updating combo strategy:", error);
+      return false;
     }
   };
 
@@ -871,6 +874,9 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
           comboName={combo.name}
           currentPolicy={strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart")}
           currentThreshold={strategy.confidenceThreshold ?? 80}
+          models={combo.models}
+          routingInstructions={strategy.routingInstructions}
+          modelHints={strategy.modelHints}
           onSave={onSetStrategy}
         />
       )}
