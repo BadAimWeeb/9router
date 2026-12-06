@@ -539,7 +539,7 @@ gemini extensions install https://github.com/manalkaff/opendesign
     notes: [
       {
         type: "info",
-        text: "Oh My Pi uses ~/.omp/agent/models.yml and agent.db. 9Router is configured with proxy discovery so all models appear automatically under /model.",
+        text: "Oh My Pi uses ~/.omp/agent/models.yml and agent.db. 9Router uses openai-models-list discovery to import models and their listed prices. After changing your config, run omp models refresh.",
       },
     ],
   },
