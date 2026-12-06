@@ -38,6 +38,25 @@ async function modelsWithCombo(providerId, modelId, combos) {
 }
 
 describe("/v1/models combo limits", () => {
+  it("lists conservative rates for nested combos and omits unknown or cyclic rates", async () => {
+    db.getProviderConnections.mockResolvedValue([{
+      id: 1, provider: "openai", isActive: true,
+      providerSpecificData: { enabledModels: ["gpt-4o", "gpt-4o-mini", "unpriced-test-model"] },
+    }]);
+    db.getCombos.mockResolvedValue([
+      { name: "inner", models: ["openai/gpt-4o-mini"] },
+      { name: "outer", models: ["inner", "openai/gpt-4o(high)"] },
+      { name: "unknown", models: ["inner", "openai/unpriced-test-model"] },
+      { name: "cycle", models: ["inner", "cycle"] },
+    ]);
+    const models = await buildModelsList(["llm"]);
+    const byId = Object.fromEntries(models.map((model) => [model.id, model]));
+    expect(byId.inner.pricing).toMatchObject({ prompt: "1.5e-7", completion: "6e-7" });
+    expect(byId.outer.pricing).toMatchObject({ prompt: "0.0000025", completion: "0.00001" });
+    expect(byId.unknown).not.toHaveProperty("pricing");
+    expect(byId.cycle).not.toHaveProperty("pricing");
+  });
+
   it("uses the catalog gateway prefix for custom connection models", async () => {
     const modelId = "glm-5-3-flash";
     db.getProviderConnections.mockResolvedValue([{
