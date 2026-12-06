@@ -503,6 +503,9 @@ A request tag wins over an explicitly saved dashboard default. Otherwise, 9Route
 
 In [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v19.4.5/docs/models.md), configure the gateway with `discovery.type: openai-models-list` and refresh the catalog with `omp models refresh`. OMP’s `proxy` discovery mode does not import listing prices.
 
+#### Alibaba model catalogs
+
+The China and International Coding Plan, Model Studio, and Token Plan providers load chat models from their own `/models` endpoints when connected. In **Providers → Available Models**, use **Refresh models** to bypass the five-minute cache. If Alibaba is unavailable, 9Router keeps the last successful catalog or uses its bundled list. Refreshing does not alter custom models or explicit model selections.
 
 ### 🏠 Self-hosted Providers
 

@@ -26,6 +26,8 @@ import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse
 import { resolveOpenRouterCatalog, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
 import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
 import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
 import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 /**
@@ -394,30 +396,6 @@ const PROVIDER_MODELS_CONFIG = {
     parseResponse: (data) => data.data || []
   },
 
-  alicode: {
-    url: "https://coding.dashscope.aliyuncs.com/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
-  },
-  "alicode-intl": {
-    url: "https://coding-intl.dashscope.aliyuncs.com/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
-  },
-  "alims-intl": {
-    url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || data.output?.models || []
-  },
   "volcengine-ark": createOpenAIModelsConfig("https://ark.cn-beijing.volces.com/api/coding/v3/models"),
   byteplus: createOpenAIModelsConfig("https://ark.ap-southeast.bytepluses.com/api/coding/v3/models"),
 
@@ -882,6 +860,13 @@ export async function GET(request, { params }) {
     }
 
     const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    if (ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) {
+      const { models, warning } = await resolveAlibabaModels(connection, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+      });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        models: withModelCapabilities(connection.provider, models), ...(warning ? { warning } : {}) });
+    }
     return await cachedModelList(connection, () => fetchProviderModels(connection, kind), kind);
   } catch (error) {
     console.log("Error fetching provider models:", error);

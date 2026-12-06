@@ -14,6 +14,7 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import ModelRow from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -34,7 +35,7 @@ const ONE_BY_ONE_DELAY_MS = 1000;
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
-const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations"]);
+const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...ALIBABA_CATALOG_PROVIDERS]);
 
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
@@ -90,6 +91,9 @@ export default function ProviderDetailPage() {
   const [suggestedModels, setSuggestedModels] = useState([]);
   const [liveModels, setLiveModels] = useState(null);
   const [liveModelsError, setLiveModelsError] = useState(null);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const forceCatalogRefresh = useRef(false);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
@@ -533,9 +537,12 @@ export default function ProviderDetailPage() {
     }
 
     let cancelled = false;
-    setLiveModels(null);
+    const forceRefresh = forceCatalogRefresh.current;
+    forceCatalogRefresh.current = false;
+    const showCatalogError = ["zed", "cohere", "pollinations"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
+    if (!forceRefresh) setLiveModels(null);
     setLiveModelsError(null);
-    fetch(`/api/providers/${connection?.id || providerId}/models`, { cache: "no-store" })
+    fetch(`/api/providers/${connection?.id || providerId}/models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store" })
       .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => null) }))
       .then(({ ok, data }) => {
         if (cancelled) return;
@@ -545,20 +552,21 @@ export default function ProviderDetailPage() {
           if (data?.warning) setLiveModelsError(data.warning);
           return;
         }
-        if (["zed", "cohere", "pollinations"].includes(providerId)) {
-          setLiveModels(null);
+        if (showCatalogError) {
+          if (!forceRefresh) setLiveModels(null);
           setLiveModelsError(data?.warning || data?.error || "Failed to load the model catalog.");
         }
       })
       .catch(() => {
-        if (!cancelled && ["zed", "cohere", "pollinations"].includes(providerId)) {
-          setLiveModels(null);
+        if (!cancelled && showCatalogError) {
+          if (!forceRefresh) setLiveModels(null);
           setLiveModelsError("Failed to reach the model catalog.");
         }
-      });
+      })
+      .finally(() => { if (!cancelled) setRefreshingCatalog(false); });
 
     return () => { cancelled = true; };
-  }, [providerId, connections]);
+  }, [providerId, connections, catalogRefresh]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
@@ -1944,6 +1952,15 @@ export default function ProviderDetailPage() {
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
             return (
               <div className="flex gap-2">
+                {ALIBABA_CATALOG_PROVIDERS.includes(providerId) && connections.some((item) => item.isActive !== false) && (
+                  <Button size="sm" variant="secondary" icon="refresh" loading={refreshingCatalog} onClick={() => {
+                    forceCatalogRefresh.current = true;
+                    setRefreshingCatalog(true);
+                    setCatalogRefresh((value) => value + 1);
+                  }}>
+                    Refresh models
+                  </Button>
+                )}
                 {disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>
                     Active All
