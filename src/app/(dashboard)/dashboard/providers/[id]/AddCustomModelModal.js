@@ -240,9 +240,9 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
                         <p className="text-xs text-text-muted font-mono truncate">{model.id}</p>
                         <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-[11px] text-text-muted">
                           <span>{model.detectedContextLength ? `${Math.round(model.detectedContextLength / 1000)}k ctx` : "Context unknown"}</span>
-                          <span>Input {formatPerMillionPrice(price.input)}</span>
-                          <span>Output {formatPerMillionPrice(price.output)}</span>
-                          <span title="Arithmetic mean of input and output prices">Avg listed (1:1) {formatPerMillionPrice(price.average)}</span>
+                          <span>In {formatPerMillionPrice(price.input)}</span>
+                          <span>Out {formatPerMillionPrice(price.output)}</span>
+                          <span title="Estimated input price per million raw input tokens, weighted by observed uncached, cache-read and cache-write tokens">Eff.Input {formatPerMillionPrice(model.effectiveInputPrice)}</span>
                         </div>
                       </button>
                     );

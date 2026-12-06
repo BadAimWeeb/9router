@@ -25,6 +25,8 @@ import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
 import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
+import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
+import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -356,9 +358,14 @@ const PROVIDER_MODELS_CONFIG = {
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
   openrouter: {
-    customResolver: async (_connection, kind) => ({
-      models: kind === "stt" ? await resolveOpenRouterTranscriptionModels() : await resolveOpenRouterCatalog(),
-    }),
+    customResolver: async (_connection, kind) => {
+      if (kind === "stt") return { models: await resolveOpenRouterTranscriptionModels() };
+      const [catalog, inputMix] = await Promise.all([resolveOpenRouterCatalog(), getOpenRouterInputMix()]);
+      return { models: catalog.map((model) => ({
+        ...model,
+        effectiveInputPrice: effectiveOpenRouterInputPrice(readOpenRouterPricing(model.pricing), inputMix.get(model.id)),
+      })) };
+    },
   },
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
