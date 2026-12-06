@@ -35,9 +35,9 @@ function sanitizeTransport(transport, type) {
 }
 
 function sanitizeUpstreamModelId(upstreamModelId) {
-  if (typeof upstreamModelId !== "string") return null;
+  if (typeof upstreamModelId !== "string" || /[\r\n\0]/.test(upstreamModelId)) return null;
   const trimmed = upstreamModelId.trim();
-  if (!trimmed || trimmed.length > 256 || /[\r\n\0]/.test(trimmed)) return null;
+  if (!trimmed || trimmed.length > 256) return null;
   return trimmed;
 }
 

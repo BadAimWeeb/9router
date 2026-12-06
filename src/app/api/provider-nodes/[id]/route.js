@@ -6,11 +6,15 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
-    const { name, prefix, apiType, baseUrl } = body;
+    const { name, prefix, apiType, baseUrl, customBody } = body;
     const node = await getProviderNodeById(id);
 
     if (!node) {
       return NextResponse.json({ error: "Provider node not found" }, { status: 404 });
+    }
+
+    if (customBody !== undefined && (customBody === null || typeof customBody !== "object" || Array.isArray(customBody))) {
+      return NextResponse.json({ error: "Custom body must be a JSON object" }, { status: 400 });
     }
 
     if (!name?.trim()) {
@@ -58,6 +62,10 @@ export async function PUT(request, { params }) {
       updates.apiType = apiType;
     }
 
+    if (customBody !== undefined && (node.type === "openai-compatible" || node.type === "anthropic-compatible")) {
+      updates.customBody = customBody;
+    }
+
     const updated = await updateProviderNode(id, updates);
 
     const connections = await getProviderConnections({ provider: id });
@@ -69,6 +77,7 @@ export async function PUT(request, { params }) {
           apiType: node.type === "openai-compatible" ? apiType : undefined,
           baseUrl: sanitizedBaseUrl,
           nodeName: updated.name,
+          ...(updates.customBody !== undefined ? { customBody: updates.customBody } : {}),
         }
       })
     )));

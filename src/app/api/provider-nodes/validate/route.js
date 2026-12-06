@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
+import { mergeCustomBody } from "open-sse/utils/customBody.js";
 
 // Fetch with timeout wrapper
 const fetchWithTimeout = (url, options, timeout = 10000) => {
@@ -55,7 +56,11 @@ const getChatErrorMessage = (status) => {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { baseUrl, apiKey, type, modelId } = body;
+    const { baseUrl, apiKey, type, modelId, customBody } = body;
+
+    if (customBody !== undefined && (customBody === null || typeof customBody !== "object" || Array.isArray(customBody))) {
+      return NextResponse.json({ error: "Custom body must be a JSON object" }, { status: 400 });
+    }
 
     if (!baseUrl || !apiKey) {
       return NextResponse.json({ error: "Base URL and API key required" }, { status: 400 });
@@ -139,11 +144,11 @@ export async function POST(request) {
             "x-api-key": apiKey,
             "anthropic-version": "2023-06-01"
           },
-          body: JSON.stringify({
+          body: JSON.stringify(mergeCustomBody({
             model: modelId,
             messages: [{ role: "user", content: "ping" }],
-            max_tokens: 1
-          })
+            max_tokens: 1,
+          }, customBody))
         });
         if (chatRes.ok) {
           return NextResponse.json({ valid: true, method: "chat" });
@@ -179,11 +184,11 @@ export async function POST(request) {
           "Authorization": `Bearer ${apiKey}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
+        body: JSON.stringify(mergeCustomBody({
           model: modelId,
           messages: [{ role: "user", content: "ping" }],
-          max_tokens: 1
-        })
+          max_tokens: 1,
+        }, customBody))
       });
       if (chatRes.ok) {
         return NextResponse.json({ valid: true, method: "chat" });
