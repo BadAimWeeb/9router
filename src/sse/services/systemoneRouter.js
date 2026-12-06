@@ -24,6 +24,8 @@ import {
  * @param {object} opts.body - Client request body
  * @param {string[]} opts.models - Combo model candidate array
  * @param {string} [opts.routerModel] - System One router model (defaults to oc/jev-1.13-free)
+ * @param {string} [opts.routingInstructions] - Combo-wide routing preferences
+ * @param {Record<string, string>} [opts.modelHints] - Preferred tasks by candidate ID
  * @param {object} [opts.log] - Logger
  * @param {number} [opts.timeoutMs=DEFAULT_SYSTEMONE_TIMEOUT_MS] - Hard ceiling for router evaluation
  * @returns {Promise<{ choice: string, confidence: number|null, probabilities: Record<string, number>|null } | null>}
@@ -32,6 +34,8 @@ export async function resolveSmartChoice({
   body,
   models,
   routerModel = DEFAULT_SYSTEMONE_ROUTER_MODEL,
+  routingInstructions,
+  modelHints,
   log,
   timeoutMs = DEFAULT_SYSTEMONE_TIMEOUT_MS,
   apiKey,
@@ -49,8 +53,10 @@ export async function resolveSmartChoice({
     return null;
   }
 
-  const criteria = buildChoiceCriteria(models);
+  const criteria = buildChoiceCriteria(models, modelHints);
   if (Object.keys(criteria).length === 0) return null;
+  const instructions = "Which of these configured models is the most appropriate for this request?";
+  const preferences = typeof routingInstructions === "string" ? routingInstructions.trim().slice(0, 2000) : "";
 
   try {
     const modelInfo = await getModelInfo(targetModel);
@@ -73,7 +79,7 @@ export async function resolveSmartChoice({
       questions: {
         route: {
           type: "choice",
-          instructions: "Which of these configured models is the most appropriate for this request?",
+          instructions: preferences ? `${instructions}\n\nRouting preferences:\n${preferences}` : instructions,
           criteria,
         },
       },

@@ -77,21 +77,23 @@ function extractTextFromContent(content) {
 
 /**
  * Build choice criteria dictionary for System One from an array of models.
- * Criteria keys are the model names; values are null so System One uses its
- * native knowledge of models without manual descriptions.
+ * Criteria keys are eligible model IDs; blank hints leave the decision to System One.
  *
  * @param {string[]} models - Array of model IDs in the combo
- * @returns {Record<string, null>} Criteria map
+ * @param {Record<string, string>} [modelHints] - Preferred tasks by model ID
+ * @returns {Record<string, string|null>} Criteria map
  */
-export function buildChoiceCriteria(models) {
-  const criteria = {};
-  if (!Array.isArray(models)) return criteria;
-  for (const m of models) {
-    if (typeof m === "string" && m.trim().length > 0) {
-      criteria[m.trim()] = null;
+export function buildChoiceCriteria(models, modelHints) {
+  const entries = [];
+  if (Array.isArray(models)) {
+    for (const model of models) {
+      if (typeof model !== "string" || !model.trim()) continue;
+      const id = model.trim();
+      const hint = modelHints && Object.hasOwn(modelHints, id) ? modelHints[id] : null;
+      entries.push([id, typeof hint === "string" ? hint.trim().slice(0, 500) || null : null]);
     }
   }
-  return criteria;
+  return Object.fromEntries(entries);
 }
 
 /**

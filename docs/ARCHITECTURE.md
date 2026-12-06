@@ -243,6 +243,9 @@ flowchart TD
 
 Fallback decisions are driven by `open-sse/services/accountFallback.js` using status codes and error-message heuristics.
 
+For a **Smart Router — System One** combo, open its policy settings to add **Routing instructions** for the whole combo and **Use … for** hints for individual models. Blank fields use the default behavior. Only the System One judge receives these preferences; the selected model receives the original chat request. Smart Switch and Custom Threshold still require sufficient confidence to switch. Strict Lock consults the judge only when the session has no pinned model.
+
+
 ## OAuth Onboarding and Token Refresh Lifecycle
 
 ```mermaid
