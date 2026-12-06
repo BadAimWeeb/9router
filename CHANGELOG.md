@@ -1,3 +1,7 @@
+# v0.5.129-beta.1 (2026-12-05)
+
+- Sync the dashboard and CLI with upstream v0.5.128 while retaining the fork’s changes.
+
 # v0.5.124-beta.6 (2026-12-05)
 
 ## Features
