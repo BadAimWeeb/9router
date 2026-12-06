@@ -454,6 +454,36 @@ function comboSeatLimits(combo, combosByName, customCapabilities, visiting = new
   };
 }
 
+// Combos have no fixed rate. Use the highest listed rate for each token class
+// only when every seat is priced; request usage still reports actual cost.
+function comboListingPricing(name, combosByName, pricingById, visiting = new Set()) {
+  if (visiting.has(name)) return null;
+  visiting.add(name);
+  let rates = null;
+  try {
+    for (const seat of combosByName.get(name)?.models || []) {
+      if (typeof seat !== "string") return null;
+      const id = seat.replace(/\([^()]+\)\s*$/, "").trim();
+      const slash = id.indexOf("/");
+      const provider = slash > 0 ? ALIAS_TO_PROVIDER_ID[id.slice(0, slash)] : null;
+      const pricing = combosByName.has(id)
+        ? comboListingPricing(id, combosByName, pricingById, visiting)
+        : pricingById.get(id) ?? (provider && pricingById.get(`${provider}/${id.slice(slash + 1)}`));
+      if (pricing?.prompt === undefined || pricing.completion === undefined) return null;
+      if (!rates) rates = { ...pricing };
+      else {
+        for (const key of Object.keys(rates)) {
+          if (pricing[key] === undefined) delete rates[key];
+          else if (Number(pricing[key]) > Number(rates[key])) rates[key] = pricing[key];
+        }
+      }
+    }
+    return rates;
+  } finally {
+    visiting.delete(name);
+  }
+}
+
 /**
  * Build OpenAI-format models list filtered by service kinds.
  * @param {string[]} kindFilter - List of service kinds to include (e.g. ["llm"], ["webSearch","webFetch"]).
@@ -539,6 +569,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   }
 
   const models = [];
+  const pricingById = new Map();
   const combosByName = new Map(
     combos.filter((c) => typeof c?.name === "string").map((c) => [c.name, c]),
   );
@@ -579,6 +610,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (!kindFilter.includes(modelKind(model))) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
         const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || PROVIDER_PRICING[providerId]?.[model.id] || getCatalogPricing(providerId, model.id) || getStaticPricingForModel(providerId, model.id));
+        if (pricing) pricingById.set(`${providerId}/${model.id}`, pricing);
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
@@ -601,6 +633,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (!modelId) continue;
 
       const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getCatalogPricing(providerAlias, modelId) || getStaticPricingForModel(providerAlias, modelId));
+      if (pricing) pricingById.set(`${providerAlias}/${modelId}`, pricing);
       models.push({
         id: `${providerAlias}/${modelId}`,
         object: "model",
@@ -786,6 +819,10 @@ export async function buildModelsList(kindFilter, options = {}) {
           || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
           || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
           || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId));
+        if (pricing) {
+          pricingById.set(`${outputAlias}/${modelId}`, pricing);
+          pricingById.set(`${providerId}/${modelId}`, pricing);
+        }
         const model = {
           id: `${outputAlias}/${modelId}`,
           object: "model",
@@ -865,6 +902,10 @@ export async function buildModelsList(kindFilter, options = {}) {
   for (const model of models) {
     if (!model?.id || seenModelIds.has(model.id)) continue;
     seenModelIds.add(model.id);
+    if (kindFilter.includes(LLM_KIND) && model.owned_by === "combo" && !model.kind) {
+      const pricing = comboListingPricing(model.id, combosByName, pricingById);
+      if (pricing) model.pricing = pricing;
+    }
     dedupedModels.push(model);
   }
 
