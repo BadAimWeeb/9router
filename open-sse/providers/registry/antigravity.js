@@ -117,7 +117,7 @@ export default {
     refreshLeadMs: 300000,
   },
   searchViaChat: {
-    defaultModel: "gemini-3.8-flash",
+    defaultModel: "gemini-4-hydrogen-low",
     endpoint: `${ANTIGRAVITY_IDE_BASE_URL}/v1internal:generateContent`,
     freeTier: "Free — Google Search grounding through an Antigravity OAuth account.",
   },
