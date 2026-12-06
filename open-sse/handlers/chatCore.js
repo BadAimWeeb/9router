@@ -7,7 +7,7 @@ import { normalizeClaudePassthrough, anchorClaudeCache } from "../translator/for
 import { createStreamController } from "../utils/streamHandler.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { createPromptRetentionContext, snapshotOriginalBody } from "@/lib/promptRetention.js";
-import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, getModelMeta, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
+import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
@@ -265,7 +265,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     const modelId = stripThinkingSuffix(model);
     const defaultProvider = openrouterProviderDefaults && Object.hasOwn(openrouterProviderDefaults, modelId)
       ? openrouterProviderDefaults[modelId]
-      : getModelMeta(alias, model)?.defaultUpstreamProvider;
+      : undefined;
     const upstreamProvider = modelInfo.upstreamProvider || defaultProvider;
     if (upstreamProvider) translatedBody.provider = { only: [upstreamProvider] };
     else delete translatedBody.provider;
