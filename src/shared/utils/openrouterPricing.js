@@ -15,8 +15,16 @@ export function readOpenRouterPricing(pricing) {
   const cached = perMillionValue(pricing?.input_cache_read);
   const cacheCreation = perMillionValue(pricing?.input_cache_write);
   const reasoning = perMillionValue(pricing?.internal_reasoning);
-  const average = input === null || output === null ? null : (input + output) / 2;
-  return { input, output, cached, cacheCreation, reasoning, average };
+  return { input, output, cached, cacheCreation, reasoning };
+}
+
+export function effectiveOpenRouterInputPrice(price, usage) {
+  if (price.input === null || !usage?.promptTokens) return null;
+  const writes = Math.min(usage.promptTokens, usage.cacheCreationTokens || 0);
+  const reads = Math.min(usage.promptTokens - writes, usage.cachedTokens || 0);
+  return ((usage.promptTokens - reads - writes) * price.input
+    + reads * (price.cached ?? price.input)
+    + writes * (price.cacheCreation ?? price.input)) / usage.promptTokens;
 }
 
 export function openRouterPricingForListing(pricing) {

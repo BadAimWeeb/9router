@@ -510,7 +510,7 @@ const omp = {
       api: "openai-completions",
       authHeader: true,
       disableStrictTools: true,
-      discovery: { type: "proxy" },
+      discovery: { type: "openai-models-list" },
     };
     writeFile(file, stringifyYAML(cfg));
     return [file];

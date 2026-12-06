@@ -146,7 +146,7 @@ export async function POST(request) {
       api: "openai-completions",
       authHeader: true,
       disableStrictTools: true,
-      discovery: { type: "proxy" },
+      discovery: { type: "openai-models-list" },
     };
     await fs.mkdir(getOmpDir(), { recursive: true });
     await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), "utf-8");

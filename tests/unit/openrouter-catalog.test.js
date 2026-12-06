@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearOpenRouterCatalog, resolveOpenRouterCatalog } from "../../open-sse/services/openrouterCatalog.js";
-import { readOpenRouterPricing, openRouterPricingForListing } from "../../src/shared/utils/openrouterPricing.js";
+import { readOpenRouterPricing, openRouterPricingForListing, effectiveOpenRouterInputPrice } from "../../src/shared/utils/openrouterPricing.js";
 import { readOpenRouterContextWindow } from "../../open-sse/services/modelContext.js";
 
 beforeEach(() => clearOpenRouterCatalog());
@@ -60,11 +60,17 @@ describe("OpenRouter model metadata", () => {
       cached: null,
       cacheCreation: null,
       reasoning: null,
-      average: 1.25,
     });
     expect(openRouterPricingForListing({ prompt: "0", completion: "0.0000025", input_cache_read: -1 })).toEqual({
       prompt: "0",
       completion: "0.0000025",
     });
+  });
+
+  it("weights only input rates by the observed raw input token mix", () => {
+    const price = readOpenRouterPricing({ prompt: "0.000002", completion: "0.000099", input_cache_read: "0", input_cache_write: "0.000004" });
+    expect(effectiveOpenRouterInputPrice(price, { promptTokens: 100, cachedTokens: 60, cacheCreationTokens: 10 })).toBe(1);
+    expect(effectiveOpenRouterInputPrice(price, { promptTokens: 100 })).toBe(2);
+    expect(effectiveOpenRouterInputPrice(price)).toBeNull();
   });
 });

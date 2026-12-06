@@ -84,14 +84,13 @@ async function assertRouting(model, tag, expectedSlug) {
 
 for (const [name, model, tag, expectedSlug] of [
   ["tag only", plainModel, slug, slug],
-  ["default only", configuredModel, null, configuredSlug],
-  ["tag wins over default", configuredModel, slug, slug],
+  ["registry metadata does not pin a provider", configuredModel, null, null],
   ["neither omits provider", plainModel, null, null],
 ]) {
   test(name, () => assertRouting(model, tag, expectedSlug));
 }
 
-test("dashboard defaults override only their model and Automatic masks the registry default", async () => {
+test("dashboard defaults override only their model and Automatic clears the default", async () => {
   async function save(value, status = 200) {
     const response = await saveProviderDefault(new Request(
       `http://9router.test/api/providers/openrouter/upstream-provider?${new URLSearchParams({ model: configuredModel })}`,
