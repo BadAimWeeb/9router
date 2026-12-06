@@ -15,6 +15,9 @@ import {
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { validatePollinationsKey } from "open-sse/services/pollinationsModels.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
+import { testAlibabaKey } from "@/lib/alibabaKeyTest.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -111,6 +114,9 @@ export async function POST(request) {
 
     // Validate with each provider
     try {
+      if (ALIBABA_CATALOG_PROVIDERS.includes(provider)) {
+        return NextResponse.json(await testAlibabaKey(provider, apiKey, proxyAwareFetch));
+      }
       if (isOpenAICompatibleProvider(provider)) {
         const node = await getProviderNodeById(provider);
         if (!node) {
@@ -348,13 +354,10 @@ export async function POST(request) {
         case "kimi":
         case "minimax":
         case "minimax-cn":
-        case "alicode-intl":
-        case "alims-intl":
-        case "alicode":
         case "agentrouter": {
           // Use baseUrl from PROVIDERS (DRY); separate openai-format vs claude-format flow
           const cfg = PROVIDERS[provider];
-          const isOpenAiFormat = provider === "glm-cn" || provider === "alicode" || provider === "alicode-intl" || provider === "alims-intl";
+          const isOpenAiFormat = provider === "glm-cn";
 
           if (isOpenAiFormat) {
             const testModel = getDefaultModel(provider);
