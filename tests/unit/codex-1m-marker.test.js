@@ -1,10 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { CodexExecutor } from "open-sse/executors/codex.js";
-import { getModelUpstreamId, isValidModel, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
+import { getModelUpstreamId, isValidModel } from "open-sse/config/providerModels.js";
+import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
 
 const credentials = { accessToken: "x", accountId: "a" };
 
 describe("codex 1m variants route to the same upstream", () => {
+  it.each(["gpt-6.1-sol", "gpt-6.1-terra"])("advertises and dispatches %s in extended context mode", (base) => {
+    const model = `${base}-1m`;
+    expect(hasOneMCatalogVariant(base)).toBe(true);
+    expect(isValidModel("cx", model)).toBe(true);
+    expect(getCapabilitiesForModel("codex", model)).toMatchObject({ contextWindow: 872000, maxOutput: 128000 });
+    expect(new CodexExecutor().transformRequest(model, { model, input: "hello" }, true, credentials).model).toBe(base);
+  });
   it.each(["gpt-6.2-sol-1m", "gpt-6.2-sol[1m]"])("resolves %s through the catalog", (model) => {
     const probe = model.endsWith("[1m]") ? model.slice(0, -4) : model;
     expect(isValidModel("cx", probe)).toBe(true);
