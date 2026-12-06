@@ -343,6 +343,15 @@ export async function saveRequestUsage(entry) {
   }
 }
 
+export async function getOpenRouterInputMix() {
+  const db = await getAdapter();
+  const rows = db.all(`SELECT model, SUM(promptTokens) AS promptTokens,
+      SUM(COALESCE(json_extract(tokens, '$.cached_tokens'), json_extract(tokens, '$.cache_read_input_tokens'), 0)) AS cachedTokens,
+      SUM(COALESCE(json_extract(tokens, '$.cache_creation_input_tokens'), 0)) AS cacheCreationTokens
+    FROM usageHistory WHERE provider = 'openrouter' AND promptTokens > 0 GROUP BY model`);
+  return new Map(rows.map(({ model, ...mix }) => [model, mix]));
+}
+
 export async function getUsageHistory(filter = {}) {
   const db = await getAdapter();
   const conds = [];
