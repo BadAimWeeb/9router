@@ -41,6 +41,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
     prefix: "",
     ...(config.hasApiType ? { apiType: "chat" } : {}),
     baseUrl: config.defaultBaseUrl,
+    customBody: "",
   });
 
   const [formData, setFormData] = useState(initialFormData);
@@ -49,6 +50,17 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   const [checkModelId, setCheckModelId] = useState("");
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
+
+  let customBody = {};
+  let customBodyError = "";
+  try {
+    customBody = JSON.parse(formData.customBody.trim() || "{}");
+    if (!customBody || typeof customBody !== "object" || Array.isArray(customBody)) {
+      customBodyError = "Custom body must be a JSON object.";
+    }
+  } catch {
+    customBodyError = "Enter a valid JSON object.";
+  }
 
   // openai: reset baseUrl when apiType changes; anthropic: reset checks when opened
   useEffect(() => {
@@ -63,6 +75,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
 
   const handleSubmit = async () => {
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
+    if (customBodyError) return;
     setSubmitting(true);
     try {
       const res = await fetch("/api/provider-nodes", {
@@ -74,6 +87,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           ...(config.hasApiType ? { apiType: formData.apiType } : {}),
           baseUrl: formData.baseUrl,
           type: config.type,
+          customBody,
         }),
       });
       const data = await res.json();
@@ -91,6 +105,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   };
 
   const handleValidate = async () => {
+    if (customBodyError) return;
     setValidating(true);
     try {
       const res = await fetch("/api/provider-nodes/validate", {
@@ -101,6 +116,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           apiKey: checkKey,
           type: config.type,
           modelId: checkModelId.trim() || undefined,
+          customBody,
         }),
       });
       const data = await res.json();
@@ -136,6 +152,25 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   return (
     <Modal isOpen={isOpen} title={config.title} onClose={onClose}>
       <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="add-compatible-custom-body" className="text-sm font-medium text-text-main">
+            Custom Body (JSON)
+          </label>
+          <textarea
+            id="add-compatible-custom-body"
+            value={formData.customBody}
+            onChange={(e) => setFormData({ ...formData, customBody: e.target.value })}
+            placeholder="{}"
+            rows={5}
+            aria-invalid={!!customBodyError}
+            aria-describedby="add-compatible-custom-body-hint"
+            className="w-full py-2.5 px-3 text-[16px] sm:text-sm font-mono text-text-main bg-surface-2 rounded-[10px] border border-border focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+          />
+          <p id="add-compatible-custom-body-hint" className="text-xs text-text-muted">
+            Custom keys override request fields. Use dots for nested paths (metadata.region). In JSON, use {"\\\\."} for a literal dot and {"\\\\\\\\"} for a literal backslash. Object values replace their target. Leave empty or use {"{}"} for no overrides.
+          </p>
+          {customBodyError && <p role="alert" className="text-xs text-red-500">{customBodyError}</p>}
+        </div>
         <Input
           label="Name"
           value={formData.name}
