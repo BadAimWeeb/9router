@@ -235,17 +235,20 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         const modelId = model.id || model.model || model.name;
         if (!modelId) continue;
         const modelName = model.display_name || model.displayName || model.name || modelId;
-        const existing = allModels.find((entry) => entry.id === modelId);
-        if (existing) {
-          const record = customRecordById.get(modelId);
-          if (!record?.name || record.name === modelId) {
-            await onAddCustomModel(modelId, "llm", undefined, undefined, undefined, modelName);
+        const contextLength = Number(model.detectedContextLength);
+        const record = customRecordById.get(modelId);
+        if (allModels.some((entry) => entry.id === modelId)) {
+          const contextWindow = Math.floor(contextLength);
+          const updateContext = Number.isFinite(contextWindow) && contextWindow > 0
+            && record?.caps?.contextSource !== "manual" && record?.caps?.contextWindow !== contextWindow;
+          const updateName = modelName !== modelId && (!record?.name || record.name === modelId);
+          if (updateContext || updateName) {
+            const caps = updateContext ? { ...record?.caps, contextWindow, contextSource: "detected" } : undefined;
+            await onAddCustomModel(modelId, "llm", undefined, caps, undefined, updateName ? modelName : undefined);
+            importedCount += 1;
           }
           continue;
         }
-        // Cache the node-reported context window so /v1/models announces it
-        // without re-asking the node; editable per model afterwards.
-        const contextLength = Number(model.detectedContextLength);
         const caps = {
           vision: model.isVL === true,
           reasoning: model.isReasoning === true,
@@ -257,7 +260,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         importedCount += 1;
       }
       if (importedCount === 0) {
-        alert("No new models were added.");
+        alert("No models were added or updated.");
       }
     } catch (error) {
       console.log("Error importing models:", error);
