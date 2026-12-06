@@ -149,4 +149,20 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     expect(listed.find((model) => model.id === "openrouter/vendor/manual").context_length).toBe(99000);
     expect(body.data.find((model) => model.id === "openrouter/openai/gpt-4o-mini")?.pricing).toMatchObject({ prompt: "1.5e-7", completion: "6e-7" });
   });
+
+  it("resolves catalog names only for unnamed OpenRouter models", async () => {
+    const { db } = await boot();
+    const { clearOpenRouterCatalog } = await import("open-sse/services/openrouterCatalog.js");
+    clearOpenRouterCatalog();
+    await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/unnamed" });
+    await db.addCustomModel({ providerAlias: "openrouter", id: "vendor/named", displayName: "My name" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: [
+      { id: "vendor/unnamed", name: "Published name" },
+      { id: "vendor/named", name: "Not my name" },
+    ] }));
+    const { GET } = await import("@/app/api/models/custom/route.js");
+    const { models } = await (await GET(new Request("http://localhost/api/models/custom?provider=openrouter"))).json();
+    expect(models.find(({ id }) => id === "vendor/unnamed").name).toBe("Published name");
+    expect(models.find(({ id }) => id === "vendor/named")).toMatchObject({ name: "vendor/named", displayName: "My name" });
+  });
 });

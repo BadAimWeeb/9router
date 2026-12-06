@@ -307,7 +307,8 @@ export default function ProviderDetailPage() {
 
   const fetchCustomModels = useCallback(async () => {
     try {
-      const res = await fetch("/api/models/custom", { cache: "no-store" });
+      const query = providerId === "openrouter" ? "?provider=openrouter" : "";
+      const res = await fetch(`/api/models/custom${query}`, { cache: "no-store" });
       const data = await res.json();
       if (res.ok) {
         setCustomModels(data.models || []);
@@ -315,7 +316,7 @@ export default function ProviderDetailPage() {
     } catch (error) {
       console.log("Error fetching custom models:", error);
     }
-  }, []);
+  }, [providerId]);
 
   const fetchModelDisplayNames = useCallback(async () => {
     try {
