@@ -127,7 +127,8 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    return await cachedModelList(connection, () => fetchProviderModels(connection));
+    const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    return await cachedModelList(connection, () => fetchProviderModels(connection, kind), kind);
   } catch (error) {
     console.warn("Failed to fetch provider models", error.name);
     return NextResponse.json({ error: "Failed to fetch provider models" }, { status: 500 });
