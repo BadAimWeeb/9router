@@ -495,7 +495,7 @@ In **Providers → OpenRouter → Available Models**, click the **settings gear*
 
 For chat requests, append an [OpenRouter provider slug](https://openrouter.ai/docs/guides/routing/provider-selection) to the model ID: `openrouter/google/gemini-2.5-flash[google-vertex/us-east5]`. 9Router sends `google/gemini-2.5-flash` as the upstream model and `"provider": { "only": ["google-vertex/us-east5"] }`.
 
-Precedence: a request tag wins over the dashboard setting, which wins over `defaultUpstreamProvider` in the [OpenRouter registry](open-sse/providers/registry/openrouter.js). **Automatic** explicitly disables the registry default for that model. Without an override, 9Router omits `provider`.
+A request tag wins over an explicitly saved dashboard default. Otherwise, 9Router omits `provider` and lets OpenRouter choose automatically.
 
 ### 🏠 Self-hosted Providers
 
