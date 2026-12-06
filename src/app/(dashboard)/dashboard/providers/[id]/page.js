@@ -9,7 +9,6 @@ import { Card, Button, Badge, Input, Modal, CardSkeleton, OAuthModal, KiroOAuthW
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
-import { getModelMeta } from "open-sse/config/providerModels.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
@@ -309,7 +308,8 @@ export default function ProviderDetailPage() {
 
   const fetchCustomModels = useCallback(async () => {
     try {
-      const res = await fetch("/api/models/custom", { cache: "no-store" });
+      const query = providerId === "openrouter" ? "?provider=openrouter" : "";
+      const res = await fetch(`/api/models/custom${query}`, { cache: "no-store" });
       const data = await res.json();
       if (res.ok) {
         setCustomModels(data.models || []);
@@ -317,7 +317,7 @@ export default function ProviderDetailPage() {
     } catch (error) {
       console.log("Error fetching custom models:", error);
     }
-  }, []);
+  }, [providerId]);
 
   const fetchModelDisplayNames = useCallback(async () => {
     try {
@@ -1311,9 +1311,8 @@ export default function ProviderDetailPage() {
       type: "llm",
     });
 
-    const upstreamProvider = (modelId) => providerId !== "openrouter" ? undefined
-      : Object.hasOwn(upstreamProviderDefaults, modelId) ? upstreamProviderDefaults[modelId]
-      : getModelMeta(providerId, modelId)?.defaultUpstreamProvider;
+    const upstreamProvider = (modelId) => providerId === "openrouter" && Object.hasOwn(upstreamProviderDefaults, modelId)
+      ? upstreamProviderDefaults[modelId] : undefined;
 
     return (
       <div className="flex flex-wrap gap-3">
