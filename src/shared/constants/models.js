@@ -57,6 +57,10 @@ export const STT_TRANSPORT_META = {
     label: "Gemini Live (realtime WebSocket)",
     desc: "Streams audio over bidiGenerateContent and returns incremental transcription segments",
   },
+  "openrouter-transcription": {
+    label: "OpenRouter transcription (REST)",
+    desc: "Dedicated /audio/transcriptions catalog and endpoint.",
+  },
 };
 
 export const STT_TRANSPORTS = Object.freeze(Object.keys(STT_TRANSPORT_META));
