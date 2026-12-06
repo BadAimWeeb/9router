@@ -495,7 +495,14 @@ In **Providers → OpenRouter → Available Models**, click the **settings gear*
 
 For chat requests, append an [OpenRouter provider slug](https://openrouter.ai/docs/guides/routing/provider-selection) to the model ID: `openrouter/google/gemini-2.5-flash[google-vertex/us-east5]`. 9Router sends `google/gemini-2.5-flash` as the upstream model and `"provider": { "only": ["google-vertex/us-east5"] }`.
 
-Precedence: a request tag wins over the dashboard setting, which wins over `defaultUpstreamProvider` in the [OpenRouter registry](open-sse/providers/registry/openrouter.js). **Automatic** explicitly disables the registry default for that model. Without an override, 9Router omits `provider`.
+A request tag wins over an explicitly saved dashboard default. Otherwise, 9Router omits `provider` and lets OpenRouter choose automatically.
+
+#### Model listing prices
+
+`/v1/models` lists prices in USD per token under `pricing`. For chat combos, each listed rate is the highest known rate for that token category across all seats; a combo with an unpriced input or output seat does not list a price. These are estimates, not per-request charges.
+
+In [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v19.4.5/docs/models.md), configure the gateway with `discovery.type: openai-models-list` and refresh the catalog with `omp models refresh`. OMP’s `proxy` discovery mode does not import listing prices.
+
 
 ### 🏠 Self-hosted Providers
 
