@@ -42,6 +42,7 @@ function toResult(c, index, provider, retrievedAt) {
 // Antigravity search request envelope (mirrors the IDE client)
 const AG_CLIENT_NAME = "antigravity";
 const AG_SEARCH_GENERATION_CONFIG = { temperature: 1.0, maxOutputTokens: 8192 };
+const AG_SEARCH_INSTRUCTION = "Always use Google Search, whether the input is keywords, a search query, a question, or a mix. Run complementary searches to cover each distinct aspect of the input. Ground as many relevant findings as possible in distinct, reliable external sources. Cite each factual claim where it appears using Google Search grounding, and cite multiple independent sources when they materially corroborate or add context. Prefer relevant sources over duplicates or filler; never invent a reference. Summarize the findings for a keyword lookup and answer any question directly.";
 const AG_CONTEXT_BEFORE = 150;
 const AG_CONTEXT_AFTER = 250;
 
@@ -114,6 +115,7 @@ const CHAT_SEARCH_CONFIG = {
       userAgent: AG_CLIENT_NAME,
       requestType: "search",
       request: {
+        systemInstruction: { parts: [{ text: AG_SEARCH_INSTRUCTION }] },
         contents: [{ role: "user", parts: [{ text: query }] }],
         tools: [{ googleSearch: {} }],
         generationConfig: AG_SEARCH_GENERATION_CONFIG

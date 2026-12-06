@@ -3,13 +3,13 @@ import { handleChatSearch } from "../../open-sse/handlers/search/chatSearch.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("resolves the Antigravity search model like normal inference", async () => {
+it.each(["node sqlite WAL checkpoint", "How does SQLite checkpoint a WAL?"])("grounds Antigravity search for %s", async (query) => {
   const fetchMock = vi.fn().mockResolvedValue(Response.json({ response: { candidates: [] } }));
   vi.stubGlobal("fetch", fetchMock);
 
   const result = await handleChatSearch({
     provider: "antigravity",
-    query: "test",
+    query,
     credentials: { accessToken: "test-token", projectId: "test-project" },
   });
 
@@ -17,8 +17,12 @@ it("resolves the Antigravity search model like normal inference", async () => {
   const [url, request] = fetchMock.mock.calls[0];
   expect(url).toContain("/v1internal:generateContent");
   expect(JSON.parse(request.body)).toMatchObject({
-    model: "gemini-3.8-flash-medium",
+    model: "gemini-4-hydrogen-low",
     requestType: "search",
-    request: { tools: [{ googleSearch: {} }] },
+    request: {
+      systemInstruction: { parts: [{ text: expect.stringMatching(/Always use Google Search.*keywords.*question.*Cite each factual claim.*multiple independent sources/) }] },
+      contents: [{ role: "user", parts: [{ text: query }] }],
+      tools: [{ googleSearch: {} }],
+    },
   });
 });
