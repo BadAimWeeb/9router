@@ -1,3 +1,19 @@
+# v0.5.129-beta.6 (2026-12-06)
+
+- Ask Antigravity web search for a ranked list with one separately cited snippet per source, limited by `max_results`.
+- Omit the redundant `content` field from chat-based search results. The complete answer remains in `answer.text`.
+
+# v0.5.129-beta.5 (2026-12-06)
+
+- Use Gemini 4 Hydrogen Low for Antigravity web search. Ask it to research keyword lookups and questions and cite external sources throughout its answer.
+
+# v0.5.129-beta.4 (2026-12-06)
+
+- Expose model and combo display names in `/v1/models` for Oh My Pi and other clients without changing routing IDs.
+- List estimated chat combo prices in `/v1/models` when all fallback seats have known rates.
+- Generate Oh My Pi configs that discover models and their listed prices.
+- Include pricing for Codex extended-context models listed as `-1m` or `[1m]`.
+
 # v0.5.129-beta.2 (2026-12-06)
 
 - Built on decolua’s v0.5.128 release.
