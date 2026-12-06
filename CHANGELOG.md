@@ -1,3 +1,9 @@
+# v0.5.129-beta.3 (2026-12-06)
+
+- List estimated chat combo prices in `/v1/models` when all fallback seats have known rates.
+- Generate Oh My Pi configs that discover models and their listed prices.
+- Include pricing for Codex extended-context models listed as `-1m` or `[1m]`.
+
 # v0.5.129-beta.2 (2026-12-06)
 
 - Built on decolua’s v0.5.128 release.
