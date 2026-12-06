@@ -73,10 +73,11 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     stubConnections(db, [openAiConn("conn-1", "http://localhost:9", { enabledModels: ["model-a", "model-b"] })]);
     // Custom model C: manually added, absent from the node's live catalog, with
     // a stored (hand-edited) context window of 321000.
-    await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-c", type: "llm", caps: { contextWindow: 321000 } });
+    await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-c", type: "llm", name: "Imported C", displayName: "My C", caps: { contextWindow: 321000 } });
     // Custom model B overrides the imported context: manual edit wins.
-    await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-b", type: "llm", caps: { contextWindow: 123000 } });
-    await db.createCombo({ name: "combo-with-custom", models: ["openai-compatible-chat-n1/model-c", "openai-compatible-chat-n1/model-b"] });
+    await db.addCustomModel({ providerAlias: "openai-compatible-chat-n1", id: "model-b", type: "llm", name: "Imported B", caps: { contextWindow: 123000 } });
+    await db.setModelDisplayName("openai-compatible-chat-n1", "model-a", "My A");
+    await db.createCombo({ name: "combo-with-custom", displayName: "My combo", models: ["openai-compatible-chat-n1/model-c", "openai-compatible-chat-n1/model-b"] });
 
     const res = await route.GET(new Request("http://localhost/v1/models"));
     const body = await res.json();
@@ -84,6 +85,12 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     expect(mine).toEqual(["openai-compatible-chat-n1/model-a", "openai-compatible-chat-n1/model-b", "openai-compatible-chat-n1/model-c"]);
 
     const byId = Object.fromEntries(body.data.map((m) => [m.id, m]));
+    for (const [id, name] of Object.entries({
+      "openai-compatible-chat-n1/model-a": "My A",
+      "openai-compatible-chat-n1/model-b": "Imported B",
+      "openai-compatible-chat-n1/model-c": "My C",
+      "combo-with-custom": "My combo",
+    })) expect(byId[id]).toMatchObject({ id, name, metadata: { display_name: name } });
     // Manual edit on B wins (123000, not whatever a live node would say).
     expect(byId["openai-compatible-chat-n1/model-b"].context_length).toBe(123000);
     expect(byId["openai-compatible-chat-n1/model-c"].context_length).toBe(321000);
