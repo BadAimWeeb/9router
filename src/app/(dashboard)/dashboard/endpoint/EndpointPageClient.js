@@ -882,6 +882,7 @@ export default function APIPageClient({ machineId }) {
         : key));
     } catch (error) {
       console.error("Failed to update prompt override:", error);
+      throw error;
     }
   };
 
