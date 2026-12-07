@@ -11,12 +11,12 @@ export function getAlibabaQuotaLoginStatus(id) {
   return pending.get(id)?.status ?? "idle";
 }
 
-export async function startManagedAlibabaQuotaLogin(connection, profile) {
+export async function startManagedAlibabaQuotaLogin(connection, profile, provision) {
   const current = pending.get(connection.id);
   if (current?.status === "pending" || current?.status === "verifying") {
     throw Object.assign(new Error("A sign-in is already in progress. Cancel it before trying again."), { status: 409 });
   }
-  const url = await beginAlibabaQuotaLogin(connection);
+  const url = await beginAlibabaQuotaLogin(connection, provision);
   const attempt = pending.get(connection.id);
   if (!attempt) return { status: "idle", viewer: null };
   try {
@@ -51,7 +51,7 @@ export function getManagedAlibabaQuotaLogin(id) {
     }
     return { status: attempt.status, viewer: browser?.viewer || null };
   }
-  return { status: attempt.status, viewer: null, ...(attempt.error ? { error: attempt.error } : {}) };
+  return { status: attempt.status, viewer: null, ...(attempt.error ? { error: attempt.error } : {}), ...(attempt.added ? { added: true, connected: attempt.connected } : {}) };
 }
 
 export function cancelAlibabaQuotaLogin(id) {
@@ -62,9 +62,10 @@ export function cancelAlibabaQuotaLogin(id) {
   if (attempt.browserId) closeBrowserLoginSession(attempt.browserId);
 }
 
-async function readToken(request, url) {
-  const queryToken = url.searchParams.get("access_token") ?? url.searchParams.get("accessToken");
-  if (queryToken) return queryToken;
+async function readCredentials(request, url, includeKey) {
+  const token = url.searchParams.get("access_token") ?? url.searchParams.get("accessToken");
+  const apiKey = includeKey ? url.searchParams.get("api_key") ?? url.searchParams.get("apiKey") : null;
+  if ((token && (!includeKey || apiKey)) || request.method === "GET") return { token, apiKey };
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -74,19 +75,24 @@ async function readToken(request, url) {
   }
   const text = Buffer.concat(chunks).toString("utf8");
   const type = request.headers["content-type"] || "";
+  let read;
   if (type.includes("application/x-www-form-urlencoded")) {
     const fields = new URLSearchParams(text);
-    return fields.get("access_token") ?? fields.get("accessToken");
-  }
-  if (type.includes("multipart/form-data")) {
+    read = (key) => fields.get(key);
+  } else if (type.includes("multipart/form-data")) {
     const form = await new Response(text, { headers: { "Content-Type": type } }).formData();
-    return form.get("access_token") ?? form.get("accessToken");
+    read = (key) => form.get(key);
+  } else {
+    const body = JSON.parse(text);
+    read = (key) => body?.[key] ?? body?.data?.[key];
   }
-  const body = JSON.parse(text);
-  return body?.access_token ?? body?.accessToken ?? body?.data?.access_token ?? body?.data?.accessToken;
+  return {
+    token: token ?? read("access_token") ?? read("accessToken"),
+    apiKey: includeKey ? apiKey ?? read("api_key") ?? read("apiKey") : null,
+  };
 }
 
-export async function beginAlibabaQuotaLogin(connection) {
+export async function beginAlibabaQuotaLogin(connection, provision) {
   const { id, provider } = connection;
   cancelAlibabaQuotaLogin(id);
   if (pending.size >= 16) throw new Error("Too many pending console logins.");
@@ -120,15 +126,23 @@ export async function beginAlibabaQuotaLogin(connection) {
       if (attempt.browserId) closeBrowserLoginSession(attempt.browserId);
     }, 20_000);
     try {
-      const token = await readToken(request, url);
+      const { token, apiKey } = await readCredentials(request, url, Boolean(provision));
       if (typeof token !== "string" || !token || token.length > MAX_BODY || /\s/.test(token)) throw new Error("Invalid console token.");
-      await connectAlibabaQuota(connection, token, () => pending.get(id) === attempt && attempt.status === "verifying");
+      const isCurrent = () => pending.get(id) === attempt && attempt.status === "verifying";
+      if (provision) {
+        attempt.connected = await provision(apiKey, token, isCurrent);
+        if (!isCurrent()) throw new Error("Model Studio sign-in was canceled.");
+        attempt.added = true;
+      } else {
+        await connectAlibabaQuota(connection, token, isCurrent);
+      }
       attempt.status = "connected";
-      response.end("Alibaba quota connected. Return to 9Router.");
+      response.end(provision ? "Model Studio connection added. Return to 9Router." : "Alibaba quota connected. Return to 9Router.");
     } catch {
       if (response.writableEnded) return;
       attempt.status = "failed";
-      response.writeHead(400).end("Could not connect Alibaba quota. Return to 9Router and try again.");
+      if (provision) attempt.error = "Alibaba did not return a usable Model Studio API key. Retry or add a Studio key manually.";
+      response.writeHead(400).end(attempt.error || "Could not connect Alibaba quota. Return to 9Router and try again.");
     } finally {
       clearTimeout(verification);
       server.close();
@@ -152,5 +166,5 @@ export async function beginAlibabaQuotaLogin(connection) {
     cancelAlibabaQuotaLogin(id);
     throw error;
   }
-  return `${origin}/console-login?notice=127.0.0.1:${server.address().port}?state=${state}`;
+  return `${origin}/console-login?notice=127.0.0.1:${server.address().port}?state=${state}${provision ? "&needapikey=true" : ""}`;
 }

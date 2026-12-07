@@ -188,3 +188,46 @@ it("keeps the viewer attached while verifying and times out an unresponsive auth
     vi.useRealTimers();
   }
 });
+
+it.each([true, false])("only saves a validated standard Studio key (standard=%s)", async (standard) => {
+  const route = await import("../../src/app/api/oauth/alibaba-studio/[attemptId]/route.js");
+  const attemptId = standard ? "e078ee6e-9846-473c-8dc0-2ad457ae5001" : "e078ee6e-9846-473c-8dc0-2ad457ae5002";
+  const id = `studio-onboarding:${attemptId}`;
+  connections.push({ id });
+  const context = { params: { attemptId } };
+  const url = `https://dashboard.test/api/oauth/alibaba-studio/${attemptId}`;
+  const key = standard ? "sk-synthetic-studio-key" : "sk-sp-synthetic-plan-key";
+  browser.start.mockClear().mockResolvedValue({ id: "embedded" });
+  browser.get.mockReturnValue({ status: "running", viewer: { token: "studio-viewer" } });
+  const upstream = vi.fn(async (url, options) => {
+    if (new URL(url).hostname === "dashscope-intl.aliyuncs.com") {
+      expect(options.headers.Authorization).toBe(`Bearer ${key}`);
+      return Response.json({ data: [{ id: "qwen-plus" }] });
+    }
+    expect(options.headers.Authorization).toBe("Bearer studio-console-token");
+    return gateway({ freeTierQuotas: [] });
+  });
+  vi.stubGlobal("fetch", upstream);
+  const before = await db.getProviderConnections({ provider: "alims-intl" });
+  const started = await route.POST(new Request(url, { method: "POST", headers: { origin: "https://dashboard.test", host: "dashboard.test" }, body: "{}" }), context);
+  expect(started.status).toBe(202);
+  const signIn = new URL(browser.start.mock.calls[0][1]);
+  expect(signIn.searchParams.get("needapikey")).toBe("true");
+  const callback = await localFetch(`http://${signIn.searchParams.get("notice")}`, {
+    method: "POST", headers: { Origin: signIn.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ data: { apiKey: key, accessToken: "studio-console-token" }, baseUrl: "https://ignore.test" }),
+  });
+  expect(callback.status).toBe(standard ? 200 : 400);
+  const status = await (await route.GET(new Request(url), context)).json();
+  expect(status.status).toBe(standard ? "connected" : "failed");
+  expect(JSON.stringify(status)).not.toContain(key);
+  const added = (await db.getProviderConnections({ provider: "alims-intl" })).filter(({ id }) => !before.some((row) => row.id === id));
+  if (standard) {
+    expect(added).toMatchObject([{ apiKey: key, authType: "apikey" }]);
+    connections.push(added[0]);
+    expect(status).toMatchObject({ added: true, connected: true });
+  } else {
+    expect(added).toEqual([]);
+    expect(upstream).not.toHaveBeenCalled();
+  }
+});

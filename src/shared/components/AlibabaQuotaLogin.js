@@ -8,8 +8,10 @@ import RemoteLoginBrowser from "@/app/(dashboard)/dashboard/providers/components
 
 const isPending = (status) => status === "pending" || status === "verifying";
 
-export default function AlibabaQuotaLogin({ connectionId }) {
-  const endpoint = `/api/oauth/alibaba-quota/${encodeURIComponent(connectionId)}`;
+export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingChange, onAdded }) {
+  const onboarding = Boolean(attemptId);
+  const endpoint = onboarding ? `/api/oauth/alibaba-studio/${encodeURIComponent(attemptId)}`
+    : `/api/oauth/alibaba-quota/${encodeURIComponent(connectionId)}`;
   const [state, setState] = useState(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
@@ -17,6 +19,10 @@ export default function AlibabaQuotaLogin({ connectionId }) {
   const [profile, setProfile] = useState("default");
   const [profileAvailable, setProfileAvailable] = useState(false);
   const pending = isPending(state?.status);
+  const added = state?.added === true;
+
+  useEffect(() => { onPendingChange?.(busy || pending); }, [busy, pending, onPendingChange]);
+  useEffect(() => { if (added) void onAdded?.(); }, [added, onAdded]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,21 +67,26 @@ export default function AlibabaQuotaLogin({ connectionId }) {
 
   return (
     <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
-      <legend className="px-1 text-sm font-medium">Alibaba quota tracking (optional)</legend>
-      <p className="text-xs text-text-muted">Sign in with 9Router’s embedded browser. Your encrypted quota session survives restarts until Alibaba expires it. Your inference key is unchanged.</p>
-      {state?.connected && <p role="status" className="text-xs text-text-muted">Alibaba console connected. View reported quota in Quota Tracker.</p>}
+      <legend className="px-1 text-sm font-medium">{onboarding ? "Model Studio account" : "Alibaba quota tracking (optional)"}</legend>
+      <p className="text-xs text-text-muted">{onboarding ? "Authorize on Alibaba’s site to create a standard pay-as-you-go Model Studio API key. This does not use Token Plan credits." : "Sign in with 9Router’s embedded browser. Your encrypted quota session survives restarts until Alibaba expires it. Your inference key is unchanged."}</p>
+      {added ? <p role="status" className="text-xs text-text-muted">Model Studio connection added. {state.connected ? "Quota tracking is connected." : "Quota tracking can be connected separately."}</p>
+        : state?.connected && <p role="status" className="text-xs text-text-muted">Alibaba console connected. View reported quota in Quota Tracker.</p>}
       {!pending && error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+      {!added && (
+      <>
       <BrowserProfilePicker value={profile} onChange={setProfile} disabled={busy || pending} onAvailabilityChange={(item) => setProfileAvailable(Boolean(item && !item.busy))} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" loading={busy} disabled={!profileAvailable || pending} onClick={() => update("start")}>{state?.connected ? "Reconnect Alibaba account" : "Connect Alibaba account"}</Button>
-        {state?.connected && !pending && <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("disconnect")}>Disconnect quota</Button>}
+        <Button variant="secondary" size="sm" loading={busy} disabled={!profileAvailable || pending} onClick={() => update("start")}>{onboarding ? "Authorize Model Studio" : state?.connected ? "Reconnect Alibaba account" : "Connect Alibaba account"}</Button>
+        {!onboarding && state?.connected && !pending && <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("disconnect")}>Disconnect quota</Button>}
       </div>
+      </>
+      )}
       {pending && createPortal(
         <div role="dialog" aria-modal="true" aria-label="Alibaba console sign-in" className="fixed inset-0 z-[100] flex flex-col gap-3 bg-surface p-4">
           <header className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold">Alibaba console sign-in</h2>
-              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? "Checking quota authorization…" : "Sign in to Alibaba below."}</p>
+              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? onboarding ? "Validating the Model Studio key…" : "Checking quota authorization…" : "Sign in to Alibaba below."}</p>
               {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
             </div>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("cancel")}>Cancel login</Button>

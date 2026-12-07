@@ -6,6 +6,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 import { Card, Button, Badge, Input, Modal, CardSkeleton, OAuthModal, KiroOAuthWrapper, CursorAuthModal, ZedAuthModal, XiaomiMimoAuthModal, IFlowCookieModal, GitLabAuthModal, Toggle, Select, EditConnectionModal, NoAuthProxyCard, ConfirmModal } from "@/shared/components";
+import { v4 as uuidv4 } from "uuid";
+import AlibabaQuotaLogin from "@/shared/components/AlibabaQuotaLogin";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
@@ -62,6 +64,8 @@ export default function ProviderDetailPage() {
   const [showXiaomiMimoModal, setShowXiaomiMimoModal] = useState(false);
   const [showIFlowCookieModal, setShowIFlowCookieModal] = useState(false);
   const [showAddApiKeyModal, setShowAddApiKeyModal] = useState(false);
+  const [studioAttempt, setStudioAttempt] = useState(null);
+  const [studioSignInPending, setStudioSignInPending] = useState(false);
   const [addConnectionError, setAddConnectionError] = useState("");
   const [showBulkImportCodex, setShowBulkImportCodex] = useState(false);
   const [showBulkImportGrokCli, setShowBulkImportGrokCli] = useState(false);
@@ -1785,6 +1789,7 @@ export default function ProviderDetailPage() {
                     {!isCompatible && WEB_LOGIN_PROVIDERS.has(providerId) && (
                       <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
                     )}
+                    {providerId === "alims-intl" && <Button size="sm" icon="language" variant="secondary" onClick={() => setStudioAttempt(uuidv4())}>Add via Alibaba account</Button>}
                     {!isCompatible && providerId === "iflow" && (
                       <Button size="sm" icon="cookie" variant="secondary" onClick={() => setShowIFlowCookieModal(true)}>
                         Cookie
@@ -1848,6 +1853,7 @@ export default function ProviderDetailPage() {
                   {WEB_LOGIN_PROVIDERS.has(providerId) && (
                     <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
                   )}
+                  {providerId === "alims-intl" && <Button size="sm" icon="language" variant="secondary" onClick={() => setStudioAttempt(uuidv4())}>Add via Alibaba account</Button>}
                   {providerId === "iflow" && (
                     <Button
                       size="sm"
@@ -2074,6 +2080,11 @@ export default function ProviderDetailPage() {
           onSuccess={handleIFlowCookieSuccess}
           onClose={() => setShowIFlowCookieModal(false)}
         />
+      )}
+      {studioAttempt && providerId === "alims-intl" && (
+        <Modal isOpen title="Add Alibaba Studio account" onClose={() => { if (!studioSignInPending) setStudioAttempt(null); }}>
+          <AlibabaQuotaLogin attemptId={studioAttempt} onPendingChange={setStudioSignInPending} onAdded={fetchConnections} />
+        </Modal>
       )}
       <AddApiKeyModal
         isOpen={showAddApiKeyModal}
