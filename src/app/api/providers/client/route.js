@@ -3,6 +3,8 @@ import { getProviderConnections } from "@/lib/localDb";
 import { backfillCodexEmails } from "@/lib/oauth/providers";
 import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
+import { ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "open-sse/config/alibabaStudio.js";
+import { getAlibabaBillingConnectionIds } from "@/lib/db/repos/alibabaBalanceRepo.js";
 
 const SAFE_FIELDS = [
   "id", "provider", "authType", "name", "email", "displayName",
@@ -14,6 +16,7 @@ const SAFE_FIELDS = [
 
 const SAFE_PSD_FIELDS = [
   "baseUrl", "azureEndpoint", "deployment", "apiVersion", "accountId",
+  "workspaceId",
   "region", "projectId", "resourceUrl", "proxyPoolId",
   "connectionProxyEnabled", "connectionProxyUrl", "connectionNoProxy",
   "githubLogin", "githubName", "githubEmail", "githubUserId",
@@ -87,7 +90,11 @@ export async function GET(request) {
     const pageSize = Math.min(parsePositiveInt(searchParams.get("pageSize"), DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE);
 
     const allConnections = await getProviderConnections();
-    const eligibleConnections = allConnections.filter(isUsageEligible);
+    const billingIds = allConnections.some((c) => c.provider === ALIBABA_STUDIO_PROVIDER && !supportsAlibabaStudioConsole(c.providerSpecificData))
+      ? await getAlibabaBillingConnectionIds() : null;
+    const eligibleConnections = allConnections.filter((connection) => isUsageEligible(connection) && (
+      connection.provider !== ALIBABA_STUDIO_PROVIDER || supportsAlibabaStudioConsole(connection.providerSpecificData) || billingIds?.has(connection.id)
+    ));
     const providerOptions = Array.from(new Set(eligibleConnections.map((conn) => conn.provider))).sort();
 
     const providerFilteredConnections = eligibleConnections.filter((conn) => (
