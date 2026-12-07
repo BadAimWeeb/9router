@@ -10,7 +10,7 @@ import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabili
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
-export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, existingModels = [], onSave, onClose }) {
+export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, providerId, connectionId, modelPrefix = "", existingModels = [], onSave, onClose }) {
   const [modelId, setModelId] = useState("");
   const [caps, setCaps] = useState(defaultCaps);
   const [manualCaps, setManualCaps] = useState(() => new Set());
@@ -114,7 +114,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
       const res = await fetch("/api/models/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerAlias}/${cleanId}`, kind: modelType }),
+        body: JSON.stringify({ model: `${providerAlias}/${modelPrefix}${cleanId}`, kind: modelType }),
       });
       const data = await res.json();
       setTestStatus(data.ok ? "ok" : "error");
@@ -323,6 +323,7 @@ AddCustomModelModal.propTypes = {
   providerDisplayAlias: PropTypes.string.isRequired,
   providerId: PropTypes.string,
   connectionId: PropTypes.string,
+  modelPrefix: PropTypes.string,
   existingModels: PropTypes.arrayOf(PropTypes.object),
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,

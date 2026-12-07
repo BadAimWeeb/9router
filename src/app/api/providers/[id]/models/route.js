@@ -128,6 +128,13 @@ export async function GET(request, { params }) {
     }
 
     const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    if (ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) {
+      const { models, warning } = await resolveAlibabaModels(connection, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+      });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        models: withModelCapabilities(connection.provider, models), ...(warning ? { warning } : {}) });
+    }
     return await cachedModelList(connection, () => fetchProviderModels(connection, kind), kind);
   } catch (error) {
     console.warn("Failed to fetch provider models", error.name);

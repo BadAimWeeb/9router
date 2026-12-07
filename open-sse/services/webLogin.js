@@ -193,20 +193,30 @@ function browserSessionResponse(session) {
 }
 
 export function listBrowserSessions() {
-  return Array.from(browserSessions.values()).filter((session) => session.status === "running").map(browserSessionResponse);
+  return Array.from(browserSessions.values()).filter((session) => session.kind === "standalone" && session.status === "running").map(browserSessionResponse);
 }
 
 export function getBrowserSession(id) {
   const session = browserSessions.get(id);
-  return session ? browserSessionResponse(session) : null;
+  return session?.kind === "standalone" ? browserSessionResponse(session) : null;
 }
 
 export async function startBrowserSession(profile, url) {
+  return startManagedBrowserSession(profile, url, "standalone");
+}
+
+// Auth flows use the viewer without its arbitrary navigation controls and do
+// not publish the viewer capability in the standalone workspace listing.
+export async function startBrowserLoginSession(profile, url, onFinished) {
+  return startManagedBrowserSession(profile, url, "callback-login", onFinished);
+}
+
+function startManagedBrowserSession(profile, url, kind, onFinished) {
   if (!remoteLogin.validNavigationUrl(url)) throw profileError("URL must be http(s), at most 4096 characters, with no username or password");
   const dir = profileDir(profile);
   if (!directoryExists(dir)) throw profileError("Profile not found", 404);
   if (busyProfiles.has(profile)) throw profileError(`Profile "${profile}" is already open`, 409);
-  const session = { id: randomUUID(), kind: "standalone", profile, url, status: "running", startedAt: Date.now(), abort: new AbortController(), context: null };
+  const session = { id: randomUUID(), kind, profile, url, status: "running", startedAt: Date.now(), abort: new AbortController(), context: null, onFinished };
   browserSessions.set(session.id, session);
   busyProfiles.set(profile, session);
   registerSession(session);
@@ -216,9 +226,22 @@ export async function startBrowserSession(profile, url) {
   return browserSessionResponse(session);
 }
 
-export function closeBrowserSession(id) {
+export function getBrowserLoginSession(id) {
   const session = browserSessions.get(id);
-  if (!session || session.status !== "running") return false;
+  return session?.kind === "callback-login" ? browserSessionResponse(session) : null;
+}
+
+export function closeBrowserLoginSession(id) {
+  return closeManagedBrowserSession(id, "callback-login");
+}
+
+export function closeBrowserSession(id) {
+  return closeManagedBrowserSession(id, "standalone");
+}
+
+function closeManagedBrowserSession(id, kind) {
+  const session = browserSessions.get(id);
+  if (session?.kind !== kind || session.status !== "running") return false;
   finishSession(session, "cancelled");
   return true;
 }
@@ -265,6 +288,7 @@ function finishSession(session, status, error) {
   revokeSession(session);
   session.abort.abort();
   void closeContext(session);
+  session.onFinished?.(status, error);
 }
 
 function waitForPoll(signal) {
@@ -284,15 +308,17 @@ function clearStaleSingletonLocks(dir) {
   }
 }
 
-async function launchLoginBrowser(chromium, dir, executablePath, display) {
+async function launchLoginBrowser(chromium, dir, executablePath, headless, display) {
   const options = {
-    headless: false,
+    headless,
     executablePath,
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: 1,
     timeout: 30000,
     env: { ...process.env, ...(display ? { DISPLAY: display } : {}) },
-    args: ["--disable-blink-features=AutomationControlled"],
+    // Restore session cookies through Chromium's native profile without
+    // replaying previous tabs, especially one-time authorization callbacks.
+    args: ["--disable-blink-features=AutomationControlled", "--restore-last-session", "--app=data:text/html,"],
   };
   try {
     return await chromium.launchPersistentContext(dir, options);
@@ -311,19 +337,39 @@ async function runLogin(session, config) {
     if (session.status !== "running") return;
     const executablePath = resolveSystemChromeExecutable();
     if (!executablePath) throw new Error("No Chrome/Chromium executable found — set CHROME_PATH or install Google Chrome");
-    const display = await ensureVirtualDisplay();
+    const browserMode = process.env.WEB_LOGIN_HEADLESS;
+    const headless = browserMode === "true" || (browserMode !== "false" && session.kind === "callback-login");
+    const display = headless ? undefined : await ensureVirtualDisplay();
     if (session.status !== "running") return;
     dir = profileDir(session.profile);
     if (!directoryExists(dir)) mkdirSync(dir);
-    const context = await launchLoginBrowser(chromium, dir, executablePath, display);
+    const context = await launchLoginBrowser(chromium, dir, executablePath, headless, display);
     session.context = context;
     session.contextClosed = new Promise((resolve) => context.once("close", resolve));
     // A cancelled/expired pending launch still owns its profile until this close finishes.
     if (session.status !== "running") return;
     onClose = () => finishSession(session, config ? "error" : "cancelled", config ? "Login browser closed before login completed" : undefined);
     context.once("close", onClose);
+    const startupPages = context.pages();
+    const page = await context.newPage();
+    await Promise.all(startupPages.map((startupPage) => startupPage.close()));
+    if (session.status !== "running") return;
     attachContext(session, context);
-    const page = context.pages()[0] || (await context.newPage());
+    if (session.kind === "callback-login") {
+      // Browser permission bubbles are outside the streamed page. Grant only
+      // loopback access to the fixed sign-in origin, not to other sites.
+      const cdp = await context.newCDPSession(page);
+      // Chromium revokes this override when the CDP session detaches. Keep it
+      // attached until the login browser context closes.
+      const origin = new URL(session.url).origin;
+      const { targetInfo: { browserContextId } } = await cdp.send("Target.getTargetInfo");
+      for (const name of ["loopback-network", "local-network-access"]) {
+        try {
+          await cdp.send("Browser.setPermission", { permission: { name }, setting: "granted", origin, browserContextId });
+          break;
+        } catch { /* Older Chromium versions expose different permission names. */ }
+      }
+    }
     if (session.status !== "running") return;
     // Navigation can stall on challenges: neither polling nor cancellation waits for it.
     void page.goto(config ? config.loginUrl : session.url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
@@ -367,6 +413,6 @@ async function runLogin(session, config) {
       if (pruned.freedBytes > 0) console.log("[webLogin] pruned", formatBytes(pruned.freedBytes), "from profile", session.profile);
     }
     if (busyProfiles.get(session.profile) === session) busyProfiles.delete(session.profile);
-    if (session.kind === "standalone") browserSessions.delete(session.id);
+    if (session.id) browserSessions.delete(session.id);
   }
 }

@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "../../../../open-sse/config/alibabaStudio.js";
 
 const CATALOG_SCOPE = "providerModels";
 
@@ -145,6 +146,12 @@ function upsert(db, c) {
   );
 }
 
+function clearUnavailableStudioQuota(db, connection) {
+  if (connection.provider === ALIBABA_STUDIO_PROVIDER && !supportsAlibabaStudioConsole(connection.providerSpecificData)) {
+    db.run("DELETE FROM alibabaQuotaSessions WHERE connectionId = ?", [connection.id]);
+  }
+}
+
 function deriveConnectionName(data, fallbackName) {
   if (data.provider === "github") {
     return data.providerSpecificData?.githubLogin
@@ -280,6 +287,7 @@ export async function createProviderConnection(data) {
       const merged = { ...existing, ...normalized, updatedAt: now };
       if (catalogSourceChanged(existing, merged)) clearUnusedCatalog(db, existing.provider, existing.id);
       upsert(db, merged);
+      clearUnavailableStudioQuota(db, merged);
       result = merged;
       return;
     }

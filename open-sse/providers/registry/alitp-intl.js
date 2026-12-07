@@ -16,7 +16,8 @@ export default {
     textIcon: "ATP",
     website: "https://www.alibabacloud.com/campaign/ai-landing-page-token",
     notice: {
-      apiKeyUrl: "https://modelstudio.console.alibabacloud.com/?apiKey=1",
+      text: "Use the API key from your Singapore Token Plan subscription, not a Model Studio pay-as-you-go key. You can add both providers under the same Alibaba Cloud account.",
+      apiKeyUrl: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan",
     },
   },
   category: "apikey",
@@ -43,13 +44,12 @@ export default {
   models: [
     { id: "auto", name: "Auto" },
     { id: "qwen4-max", name: "Qwen4 Max" },
-    { id: "qwen4-max-preview", name: "Qwen4 Max Preview" },
     { id: "qwen3.8-max", name: "Qwen3.8 Max" },
-    { id: "qwen3.8-max-preview", name: "Qwen3.8 Max Preview" },
     { id: "qwen3.8-flash", name: "Qwen3.8 Flash" },
     { id: "qwen3.7-max", name: "Qwen3.7 Max" },
     { id: "qwen3.7-plus", name: "Qwen3.7 Plus" },
     { id: "qwen3.6-flash", name: "Qwen3.6 Flash" },
+    { id: "glm-5.4", name: "GLM 5.4" },
     { id: "glm-5.3", name: "GLM 5.3" },
     { id: "glm-5.2", name: "GLM 5.2" },
     { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
@@ -58,4 +58,5 @@ export default {
     { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" },
     { id: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017" },
   ],
+  features: { usage: true, usageApikey: true },
 };

@@ -1,4 +1,5 @@
 import REGISTRY from "../providers/registry/index.js";
+import { ALIBABA_STUDIO_PROVIDER, splitAlibabaStudioModel } from "../config/alibabaStudio.js";
 
 // Alias→id derived from registry single-source: id→id, alias→id, aliases[]→id.
 // Media-only providers without a registry transport entry keep explicit aliases here.
@@ -29,6 +30,7 @@ export function resolveProviderAlias(aliasOrId) {
 }
 
 function resolveModel(provider, model) {
+  if (provider === ALIBABA_STUDIO_PROVIDER) return { provider, ...splitAlibabaStudioModel(model) };
   // ponytail: strip a single trailing OpenRouter slug; endpoint availability is checked upstream.
   const tag = provider === "openrouter" && typeof model === "string"
     ? /^(.+)\[([a-z0-9-]+(?:\/[a-z0-9-]+)*)\]$/.exec(model)
@@ -75,8 +77,8 @@ export function resolveModelAliasFromMap(alias, aliases) {
 
   // Resolved value is "provider/model" format
   if (typeof resolved === "string" && resolved.includes("/")) {
-    const { provider, model, upstreamProvider } = parseModel(resolved);
-    return upstreamProvider ? { provider, model, upstreamProvider } : { provider, model };
+    const { isAlias, providerAlias, ...info } = parseModel(resolved);
+    return info;
   }
 
   // Or object { provider, model }

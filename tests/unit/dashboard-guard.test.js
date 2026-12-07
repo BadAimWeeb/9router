@@ -245,6 +245,16 @@ describe("dashboard guard local-only access", () => {
     mocks.verifyDashboardAuthToken.mockResolvedValue(false);
   });
 
+  it("requires dashboard authentication for Alibaba billing even when dashboard login is optional", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+    mocks.validateApiKey.mockResolvedValue(true);
+    const req = request("/api/oauth/alibaba-billing/studio", { authorization: "Bearer sk-inference" });
+    expect((await proxy(req)).status).toBe(401);
+    req.cookies.get.mockReturnValue({ value: "dashboard-token" });
+    mocks.verifyDashboardAuthToken.mockResolvedValue(true);
+    expect(await proxy(req)).toBe(mocks.nextResponse);
+  });
+
   it("rejects local-only route from non-loopback host without CLI token", async () => {
     const response = await proxy(request("/api/mcp/filesystem/sse", {
       host: "router.example.com",

@@ -27,6 +27,8 @@ import "open-sse/index.js";
 import { getProviderConnections, getApiKeyByKey, getSettings } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { getUsageForProvider } from "open-sse/services/usage.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { getAlibabaQuota } from "@/lib/alibabaQuota.js";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { USAGE_APIKEY_PROVIDERS, resolveProviderId } from "@/shared/constants/providers";
@@ -87,7 +89,8 @@ function aggregateQuotas(rows) {
   const aggregates = [];
   const fallbacks = [];
   for (const [provider, members] of byProvider) {
-    if (members.length < 2) { fallbacks.push(...members); continue; }
+    // Multiple Alibaba inference connections can share one console quota.
+    if (members.length < 2 || ALIBABA_CATALOG_PROVIDERS.includes(provider)) { fallbacks.push(...members); continue; }
     // Every row in a group must carry numeric totals for "used"/"total" keys.
     const quotaKeys = new Set();
     for (const m of members) {
@@ -164,7 +167,9 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force }
   }
 
   try {
-    const usage = await getUsageForProvider(conn, proxyOptions, { force });
+    const usage = ALIBABA_CATALOG_PROVIDERS.includes(conn.provider)
+      ? await getAlibabaQuota(conn, { force })
+      : await getUsageForProvider(conn, proxyOptions, { force });
     if (!usage || typeof usage !== "object") return null;
     if (usage.message && !usage.quotas) return null; // provider not implemented / auth expired
 
@@ -177,6 +182,7 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force }
           remaining: q.total - q.used,
           remainingPercentage: pct(q.used, q.total),
           resetAt: q.resetAt ?? q.resets_at ?? q.resetTime ?? q.window?.resetAt ?? null,
+          ...(q.unit ? { unit: q.unit } : {}),
         };
       }
     }
