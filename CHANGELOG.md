@@ -1,3 +1,33 @@
+# v0.5.129-beta.9 (2026-12-07)
+
+- Sign in for Alibaba quota from a remote dashboard using 9Router’s embedded browser. No additional port is exposed.
+
+# v0.5.129-beta.8 (2026-12-06)
+
+- Fix inference key checks for all four Alibaba providers, including Token Plan.
+- Add optional Alibaba console sign-in for quota tracking. The encrypted session survives restarts without the Bailian CLI.
+
+# v0.5.129-beta.7 (2026-12-06)
+
+- Add combo-wide routing instructions and per-model hints to System One Smart Router policies without changing switch thresholds.
+- Refresh chat model catalogs automatically for all four Alibaba providers, with a manual **Refresh models** button and a bundled fallback.
+
+# v0.5.129-beta.6 (2026-12-06)
+
+- Ask Antigravity web search for a ranked list with one separately cited snippet per source, limited by `max_results`.
+- Omit the redundant `content` field from chat-based search results. The complete answer remains in `answer.text`.
+
+# v0.5.129-beta.5 (2026-12-06)
+
+- Use Gemini 4 Hydrogen Low for Antigravity web search. Ask it to research keyword lookups and questions and cite external sources throughout its answer.
+
+# v0.5.129-beta.4 (2026-12-06)
+
+- Expose model and combo display names in `/v1/models` for Oh My Pi and other clients without changing routing IDs.
+- List estimated chat combo prices in `/v1/models` when all fallback seats have known rates.
+- Generate Oh My Pi configs that discover models and their listed prices.
+- Include pricing for Codex extended-context models listed as `-1m` or `[1m]`.
+
 # v0.5.129-beta.2 (2026-12-06)
 
 - Built on decolua’s v0.5.128 release.
