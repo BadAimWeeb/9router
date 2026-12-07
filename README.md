@@ -503,6 +503,23 @@ A request tag wins over an explicitly saved dashboard default. Otherwise, 9Route
 
 In [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v19.4.5/docs/models.md), configure the gateway with `discovery.type: openai-models-list` and refresh the catalog with `omp models refresh`. OMP’s `proxy` discovery mode does not import listing prices.
 
+#### Alibaba model catalogs
+
+The China and International Coding Plan, Model Studio, and Token Plan providers load chat models from their own `/models` endpoints. In **Providers → Available Models**, use **Refresh models** to bypass the five-minute cache. If Alibaba is unavailable, 9Router keeps the last successful catalog for that connection. A bundled catalog is available for Singapore Studio, Coding Plan, and Token Plan; it is not used in other Studio regions.
+
+For **Alibaba Studio**, choose the connection’s region when adding or editing an API key. Existing connections default to Singapore. Beijing, Hong Kong, Frankfurt, and Tokyo use Alibaba’s workspace-dedicated catalog and inference endpoints and require a **Workspace ID**. Virginia and Singapore use their regional DashScope endpoints. Select a connection above **Available Models** to see its own catalog. Singapore model IDs remain `alims-intl/<model>`; other regions use `alims-intl/<region>/<model>`. Retries stay in that region. Token Plan Personal and Team use separate subscription keys and remain Singapore-only.
+
+On the **Alibaba Studio** provider page, **Add via Alibaba account (Singapore)** lets you approve creation of a standard Singapore Model Studio API key in the embedded browser. 9Router validates and saves the connection without showing the key in the dashboard. This is pay-as-you-go, not Token Plan or Coding Plan billing; use a subscription-specific key for those providers.
+
+For optional quota tracking, open **Edit Connection → Connect Alibaba account** and sign in using the embedded browser. The callback stays on the 9Router server, so a remote dashboard works without exposing another port. This uses the same server-side Chromium setup as **Browser Workspace**. Quota Tracker shows reported Personal Token Plan windows, Coding Plan windows, or Model Studio free-tier quotas when Alibaba returns them; Team seat balances are not supported. The console session is encrypted on disk and survives restarts if `DATA_DIR` persists. It is excluded from dashboard database exports and does not change the inference API key. Disconnect quota from the same dialog, or sign in again when Alibaba expires the session.
+
+For Studio, model-specific free quota tracking is available only in Singapore. Changing a Studio connection to another region disconnects free quota but does not clear the browser profile.
+
+To also show the **Alibaba Cloud account balance** in Quota Tracker, sign in to the 9Router dashboard and open **Edit Connection → Add billing credentials** on a Studio connection. Use a separate RAM AccessKey for the same cloud account, with only the [`QueryAccountBalance` permission](https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance) (`bss:DescribeAcccount`), not a root AccessKey. Select the billing account site independently of the inference region. The existing Studio browser login does not authorize billing reads. The available amount and cash balance are account-wide, not per-model quota or Token Plan credit. 9Router stores the billing credentials encrypted, excludes them from dashboard database exports, and does not expose the balance to inference API keys.
+
+To use **Alibaba Studio** and **Alibaba Token Plan** under the same Alibaba Cloud account, add a separate key from each provider’s **Get API Key** link. In the second connection’s **Edit Connection**, choose the first connection under **Saved Alibaba sign-in** to reuse its quota authorization. Disconnecting quota on one connection does not disconnect the other. The embedded browser also keeps its sign-in in the selected browser profile until Alibaba expires it; select that profile again to reuse it.
+
+Alibaba sign-in runs in headless Chromium and still shows the interactive browser in the dashboard. If Alibaba rejects headless sign-in, set `WEB_LOGIN_HEADLESS=false` to use the headed browser setup.
 
 ### 🏠 Self-hosted Providers
 

@@ -7,6 +7,8 @@ import {
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
 import { validateCodexQuota } from "@/shared/utils/codexQuota";
+import { cancelAlibabaQuotaLogin } from "@/lib/alibabaQuotaLogin.js";
+import { ALIBABA_STUDIO_PROVIDER, alibabaStudioEndpointChanged, supportsAlibabaStudioConsole, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -100,6 +102,11 @@ export async function PUT(request, { params }) {
     if (!existing) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
+    const nextData = { ...existing.providerSpecificData, ...providerSpecificData };
+    const alibabaError = validateAlibabaStudioConnection(existing.provider, nextData, apiKey || existing.apiKey);
+    if (alibabaError) return NextResponse.json({ error: alibabaError }, { status: 400 });
+    const studioEndpointChanged = existing.provider === ALIBABA_STUDIO_PROVIDER && alibabaStudioEndpointChanged(existing.providerSpecificData, nextData);
+    if (studioEndpointChanged && !apiKey) return NextResponse.json({ error: "Enter an API key for the new Model Studio endpoint." }, { status: 400 });
 
     if (existing.provider === "codex") {
       const error = validateCodexQuota(providerSpecificData?.codexQuota);
@@ -164,6 +171,12 @@ export async function PUT(request, { params }) {
         }
       }
     }
+    if (studioEndpointChanged && !supportsAlibabaStudioConsole(nextData)) cancelAlibabaQuotaLogin(id);
+    if (studioEndpointChanged && testStatus !== "active") {
+      updateData.testStatus = "unknown";
+      updateData.lastError = null;
+      updateData.lastErrorAt = null;
+    }
 
     const updated = await updateProviderConnection(id, updateData);
 
@@ -183,6 +196,7 @@ export async function DELETE(request, { params }) {
     if (!deleted) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
+    cancelAlibabaQuotaLogin(id);
 
     return NextResponse.json({ message: "Connection deleted successfully" });
   } catch (error) {
