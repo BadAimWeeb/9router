@@ -5,6 +5,7 @@ import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { mergeCustomBody } from "../utils/customBody.js";
+import { ALIBABA_STUDIO_PROVIDER } from "../config/alibabaStudio.js";
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -211,6 +212,7 @@ export class BaseExecutor {
           headers,
           body: bodyStr,
           signal: mergedSignal,
+          ...(this.provider === ALIBABA_STUDIO_PROVIDER ? { redirect: "error" } : {}),
           // Protocol adapters that need their own transport (opencode's TLS
           // fingerprint) override the direct path; proxies still take priority.
           ...(directFetch ? { directFetch } : {}),

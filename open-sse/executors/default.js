@@ -230,6 +230,7 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
+    if (this.provider === ALIBABA_STUDIO_PROVIDER) return getAlibabaStudioEndpoints(credentials?.providerSpecificData).chatUrl;
     const plan = credentials?.providerSpecificData?.plan;
     const planTransport = plan && this.config.plans?.[plan];
     if (planTransport?.baseUrl) {

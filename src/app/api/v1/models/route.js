@@ -38,6 +38,9 @@ import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getModelDisplayNames } from "@/lib/db/repos/aliasRepo.js";
 import { getPricingForModel as getStaticPricingForModel, PROVIDER_PRICING } from "open-sse/providers/pricing.js";
 import { getCatalogPricing } from "open-sse/providers/catalogOverride.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { resolveAlibabaModels, resolveAlibabaStudioModelCatalog } from "@/lib/alibabaModels.js";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -711,7 +714,13 @@ export async function buildModelsList(kindFilter, options = {}) {
       });
     }
   } else {
-    for (const [providerId, conn] of activeConnectionByProvider.entries()) {
+    const studioConnections = connections.filter((connection) => connection.provider === ALIBABA_STUDIO_PROVIDER);
+    const studioCatalogs = !providerMatchesKinds(ALIBABA_STUDIO_PROVIDER, kindFilter) ? [] : skipDynamicFetch
+      ? (studioConnections.some((c) => getAlibabaStudioRegion(c.providerSpecificData?.region)?.id === ALIBABA_STUDIO_DEFAULT_REGION) ? [{ region: ALIBABA_STUDIO_DEFAULT_REGION }] : [])
+      : await resolveAlibabaStudioModelCatalog(studioConnections);
+    const entries = [...activeConnectionByProvider.entries()].filter(([provider]) => provider !== ALIBABA_STUDIO_PROVIDER);
+    for (const studio of studioCatalogs) entries.push([ALIBABA_STUDIO_PROVIDER, null, studio]);
+    for (const [providerId, conn, studio] of entries) {
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
 
       const staticAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
@@ -826,6 +835,11 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
+      const idInCatalog = (id) => {
+        if (!studio) return id;
+        const { region = ALIBABA_STUDIO_DEFAULT_REGION, model } = splitAlibabaStudioModel(id);
+        return region === studio.region ? model : "";
+      };
       const customModelKindById = new Map();
       const customContextById = new Map();
       const customNamesById = new Map();
@@ -840,7 +854,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           return alias === staticAlias || alias === outputAlias || alias === providerId;
         })
         .map((m) => {
-          const modelId = String(m.id).trim();
+          const modelId = idInCatalog(String(m.id).trim());
           if (modelId) {
             customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
             customNamesById.set(modelId, m);
@@ -874,6 +888,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           }
           return fullModel;
         })
+        .map(idInCatalog)
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
@@ -888,25 +903,28 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
-        const pricing = staticPricingForListing(configuredPricing[providerId]?.[modelId] ?? configuredPricing[outputAlias]?.[modelId])
+        const listedModelId = studio ? formatAlibabaStudioModel(studio.region, modelId) : modelId;
+        if (listedModelId !== modelId && isDisabled(outputAlias, listedModelId)) continue;
+        const pricing = staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
           || openRouterPricingForListing(livePricingById.get(modelId))
-          || staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
-          || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
-          || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
-          || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId));
+          || (!regionalStudio && (staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
+            || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
+            || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
+            || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId))));
         if (pricing) {
-          pricingById.set(`${outputAlias}/${modelId}`, pricing);
-          pricingById.set(`${providerId}/${modelId}`, pricing);
+          pricingById.set(`${outputAlias}/${listedModelId}`, pricing);
+          pricingById.set(`${providerId}/${listedModelId}`, pricing);
         }
         const custom = customNamesById.get(modelId);
-        const displayName = custom?.displayName || displayNames[`${providerId}/${modelId}`]
-          || displayNames[`${outputAlias}/${modelId}`] || displayNames[`${staticAlias}/${modelId}`]
+        const displayName = custom?.displayName || displayNames[`${providerId}/${listedModelId}`]
+          || displayNames[`${outputAlias}/${listedModelId}`] || displayNames[`${staticAlias}/${listedModelId}`]
           || (custom?.name !== modelId ? custom?.name : undefined) || liveNamesById.get(modelId)
           || staticNamesById.get(modelId);
         const model = {
-          id: `${outputAlias}/${modelId}`,
+          id: `${outputAlias}/${listedModelId}`,
           object: "model",
           owned_by: outputAlias,
+          ...(studio ? { region: studio.region } : {}),
           ...listingName(displayName),
           ...(pricing ? { pricing } : {}),
         };

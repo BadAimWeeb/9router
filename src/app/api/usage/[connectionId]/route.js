@@ -9,6 +9,11 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { USAGE_APIKEY_PROVIDERS } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { releaseRateLimitFromUsage } from "@/sse/services/auth.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { getAlibabaQuota } from "@/lib/alibabaQuota.js";
+import { ALIBABA_STUDIO_PROVIDER } from "open-sse/config/alibabaStudio.js";
+import { getAlibabaBalance } from "@/lib/alibabaBalance.js";
+import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -143,6 +148,13 @@ export async function GET(request, { params }) {
     connection = await getProviderConnectionById(connectionId);
     if (!connection) {
       return Response.json({ error: "Connection not found" }, { status: 404 });
+    }
+
+    if (ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) {
+      const balance = connection.provider === ALIBABA_STUDIO_PROVIDER && await verifyDashboardAuthToken(request.cookies?.get("auth_token")?.value)
+        ? getAlibabaBalance(connection.id, { force }) : null;
+      const [quotaData, balanceData] = await Promise.all([getAlibabaQuota(connection, { force }), balance]);
+      return Response.json(balanceData ? { ...quotaData, ...balanceData } : quotaData, { headers: { "Cache-Control": "no-store" } });
     }
 
     // Allow OAuth connections, plus whitelisted apikey providers (glm/minimax/kiro/...)

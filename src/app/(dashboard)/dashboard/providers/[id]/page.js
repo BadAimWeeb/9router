@@ -6,6 +6,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 import { Card, Button, Badge, Input, Modal, CardSkeleton, OAuthModal, KiroOAuthWrapper, CursorAuthModal, ZedAuthModal, XiaomiMimoAuthModal, IFlowCookieModal, GitLabAuthModal, Toggle, Select, EditConnectionModal, NoAuthProxyCard, ConfirmModal } from "@/shared/components";
+import { v4 as uuidv4 } from "uuid";
+import AlibabaQuotaLogin from "@/shared/components/AlibabaQuotaLogin";
 import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
@@ -15,6 +17,8 @@ import { translate } from "@/i18n/runtime";
 import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -59,6 +63,8 @@ export default function ProviderDetailPage() {
   const [showXiaomiMimoModal, setShowXiaomiMimoModal] = useState(false);
   const [showIFlowCookieModal, setShowIFlowCookieModal] = useState(false);
   const [showAddApiKeyModal, setShowAddApiKeyModal] = useState(false);
+  const [studioAttempt, setStudioAttempt] = useState(null);
+  const [studioSignInPending, setStudioSignInPending] = useState(false);
   const [addConnectionError, setAddConnectionError] = useState("");
   const [showBulkImportCodex, setShowBulkImportCodex] = useState(false);
   const [showBulkImportGrokCli, setShowBulkImportGrokCli] = useState(false);
@@ -91,6 +97,11 @@ export default function ProviderDetailPage() {
   const [lastModelSync, setLastModelSync] = useState(null);
   const catalogRequest = useRef(0);
   const [liveModelsError, setLiveModelsError] = useState(null);
+  const [studioCatalogConnectionId, setStudioCatalogConnectionId] = useState("");
+  const [studioLiveCatalogKey, setStudioLiveCatalogKey] = useState(null);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const forceCatalogRefresh = useRef(false);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
@@ -1301,13 +1312,14 @@ export default function ProviderDetailPage() {
       ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
     ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
     const disabledSet = new Set(disabledModelIds);
-    const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
-    const disabledDisplayModels = allModels.filter((m) => disabledSet.has(m.id));
+    const isModelDisabled = ({ id }) => disabledSet.has(id) || (regionalStudioCatalog && disabledSet.has(studioRouteModel(id)));
+    const displayModels = allModels.filter((model) => !isModelDisabled(model));
+    const disabledDisplayModels = allModels.filter(isModelDisabled);
     const customModelRows = getProviderCustomModelRows({
-      customModels,
-      modelAliases,
+      customModels: isAlibabaStudio ? customModels.filter(({ id }) => isCurrentStudioModel(id)) : customModels,
+      modelAliases: isAlibabaStudio ? Object.fromEntries(Object.entries(modelAliases).filter(([, target]) => typeof target === "string" && isCurrentStudioModel(target.slice(target.indexOf("/") + 1)))) : modelAliases,
       providerAlias: providerStorageAlias,
-      builtInModels: models,
+      builtInModels: regionalStudioCatalog ? models.map((model) => ({ ...model, id: studioRouteModel(model.id) })) : models,
       type: "llm",
     });
 
@@ -1347,8 +1359,9 @@ export default function ProviderDetailPage() {
         ))}
 
         {displayModels.map((model) => {
-          const fullModel = `${providerStorageAlias}/${model.id}`;
-          const oldFormatModel = `${providerId}/${model.id}`;
+          const routeModel = studioRouteModel(model.id);
+          const fullModel = `${providerStorageAlias}/${routeModel}`;
+          const oldFormatModel = `${providerId}/${routeModel}`;
           const existingAlias = Object.entries(modelAliases).find(
             ([, m]) => m === fullModel || m === oldFormatModel
           )?.[0];
@@ -1356,18 +1369,18 @@ export default function ProviderDetailPage() {
             <ModelRow
               key={model.id}
               model={model}
-              fullModel={`${providerDisplayAlias}/${model.id}`}
+              fullModel={`${providerDisplayAlias}/${routeModel}`}
               onRename={staticModels.some((staticModel) => staticModel.id === model.id) ? (displayName) => handleRenameModel(model.id, displayName) : undefined}
               alias={existingAlias}
               copied={copied}
               onCopy={copy}
-              onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
+              onSetAlias={(alias) => handleSetAlias(routeModel, alias, providerStorageAlias)}
               onDeleteAlias={() => handleDeleteAlias(existingAlias)}
-              testStatus={modelTestResults[model.id]}
-              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-              isTesting={testingModelIds.has(model.id)}
+              testStatus={modelTestResults[routeModel]}
+              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(routeModel) : undefined}
+              isTesting={testingModelIds.has(routeModel)}
               isFree={model.isFree}
-              onDisable={() => handleDisableModel(model.id)}
+              onDisable={() => handleDisableModel(routeModel)}
               caps={getCaps(`${providerId}/${model.id}`)}
               thinkingSuffix={resolveThinkingSuffix(model.id)}
               onConfigure={providerId === "openrouter" ? () => setUpstreamProviderModel(model.id) : undefined}
@@ -1463,7 +1476,7 @@ export default function ProviderDetailPage() {
               {disabledDisplayModels.map((m) => (
                 <button
                   key={m.id}
-                  onClick={() => handleEnableModel(m.id)}
+                  onClick={() => handleEnableModel(disabledSet.has(m.id) ? m.id : studioRouteModel(m.id))}
                   className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
                   title="Restore model"
                 >
@@ -1778,6 +1791,7 @@ export default function ProviderDetailPage() {
                     {!isCompatible && WEB_LOGIN_PROVIDERS.has(providerId) && (
                       <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
                     )}
+                    {isAlibabaStudio && <Button size="sm" icon="language" variant="secondary" onClick={() => setStudioAttempt(uuidv4())}>Add via Alibaba account (Singapore)</Button>}
                     {!isCompatible && providerId === "iflow" && (
                       <Button size="sm" icon="cookie" variant="secondary" onClick={() => setShowIFlowCookieModal(true)}>
                         Cookie
@@ -1841,6 +1855,7 @@ export default function ProviderDetailPage() {
                   {WEB_LOGIN_PROVIDERS.has(providerId) && (
                     <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
                   )}
+                  {isAlibabaStudio && <Button size="sm" icon="language" variant="secondary" onClick={() => setStudioAttempt(uuidv4())}>Add via Alibaba account (Singapore)</Button>}
                   {providerId === "iflow" && (
                     <Button
                       size="sm"
@@ -1924,6 +1939,10 @@ export default function ProviderDetailPage() {
             <h2 className="flex h-9 items-center text-lg font-semibold">
               {"Available Models"}
             </h2>
+            {studioCatalogConnection && <Select aria-label="Studio model catalog connection" value={studioCatalogConnection.id}
+              onChange={(event) => { setLiveModels(null); setStudioCatalogConnectionId(event.target.value); }}
+              options={connections.filter((item) => item.isActive !== false).map((item) => ({ value: item.id,
+                label: `${item.name} (${getAlibabaStudioRegion(item.providerSpecificData?.region)?.label || "Unknown region"})` }))} />}
             {providerThinkingLevels && (
               <div className="relative">
                 <select
@@ -1949,8 +1968,8 @@ export default function ProviderDetailPage() {
             const allIds = [
               ...models,
               ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-            ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => m.id);
-            const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
+            ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => studioRouteModel(m.id));
+            const activeIds = allIds.filter((id) => !disabledModelIds.includes(id) && !(regionalStudioCatalog && disabledModelIds.includes(splitAlibabaStudioModel(id).model)));
             return (
               <div className="flex flex-wrap items-center gap-2">
                 {catalogId && (
@@ -2079,6 +2098,11 @@ export default function ProviderDetailPage() {
           onClose={() => setShowIFlowCookieModal(false)}
         />
       )}
+      {studioAttempt && isAlibabaStudio && (
+        <Modal isOpen title="Add Alibaba Studio account (Singapore)" onClose={() => { if (!studioSignInPending) setStudioAttempt(null); }}>
+          <AlibabaQuotaLogin attemptId={studioAttempt} onPendingChange={setStudioSignInPending} onAdded={fetchConnections} />
+        </Modal>
+      )}
       <AddApiKeyModal
         isOpen={showAddApiKeyModal}
         provider={providerId}
@@ -2121,10 +2145,11 @@ export default function ProviderDetailPage() {
           providerAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
           providerId={providerId}
-          connectionId={connections.find((connection) => connection.isActive !== false)?.id}
-          existingModels={customModels.filter((model) => model.providerAlias === providerStorageAlias)}
+          connectionId={studioCatalogConnection?.id || connections.find((connection) => connection.isActive !== false)?.id}
+          modelPrefix={regionalStudioCatalog ? `${studioCatalogRegion.id}/` : ""}
+          existingModels={customModels.filter((model) => model.providerAlias === providerStorageAlias && isCurrentStudioModel(model.id)).map((model) => regionalStudioCatalog ? { ...model, id: splitAlibabaStudioModel(model.id).model } : model)}
           onSave={async (modelId, type, caps, transport, metadata) => {
-            await handleAddCustomModel(modelId, type, providerStorageAlias, caps, transport, metadata?.name);
+            await handleAddCustomModel(studioRouteModel(modelId), type, providerStorageAlias, caps, transport, metadata?.name);
             setShowAddCustomModel(false);
           }}
           onClose={() => setShowAddCustomModel(false)}
