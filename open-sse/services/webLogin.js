@@ -193,20 +193,30 @@ function browserSessionResponse(session) {
 }
 
 export function listBrowserSessions() {
-  return Array.from(browserSessions.values()).filter((session) => session.status === "running").map(browserSessionResponse);
+  return Array.from(browserSessions.values()).filter((session) => session.kind === "standalone" && session.status === "running").map(browserSessionResponse);
 }
 
 export function getBrowserSession(id) {
   const session = browserSessions.get(id);
-  return session ? browserSessionResponse(session) : null;
+  return session?.kind === "standalone" ? browserSessionResponse(session) : null;
 }
 
 export async function startBrowserSession(profile, url) {
+  return startManagedBrowserSession(profile, url, "standalone");
+}
+
+// Auth flows use the viewer without its arbitrary navigation controls and do
+// not publish the viewer capability in the standalone workspace listing.
+export async function startBrowserLoginSession(profile, url, onFinished) {
+  return startManagedBrowserSession(profile, url, "callback-login", onFinished);
+}
+
+function startManagedBrowserSession(profile, url, kind, onFinished) {
   if (!remoteLogin.validNavigationUrl(url)) throw profileError("URL must be http(s), at most 4096 characters, with no username or password");
   const dir = profileDir(profile);
   if (!directoryExists(dir)) throw profileError("Profile not found", 404);
   if (busyProfiles.has(profile)) throw profileError(`Profile "${profile}" is already open`, 409);
-  const session = { id: randomUUID(), kind: "standalone", profile, url, status: "running", startedAt: Date.now(), abort: new AbortController(), context: null };
+  const session = { id: randomUUID(), kind, profile, url, status: "running", startedAt: Date.now(), abort: new AbortController(), context: null, onFinished };
   browserSessions.set(session.id, session);
   busyProfiles.set(profile, session);
   registerSession(session);
@@ -216,9 +226,22 @@ export async function startBrowserSession(profile, url) {
   return browserSessionResponse(session);
 }
 
-export function closeBrowserSession(id) {
+export function getBrowserLoginSession(id) {
   const session = browserSessions.get(id);
-  if (!session || session.status !== "running") return false;
+  return session?.kind === "callback-login" ? browserSessionResponse(session) : null;
+}
+
+export function closeBrowserLoginSession(id) {
+  return closeManagedBrowserSession(id, "callback-login");
+}
+
+export function closeBrowserSession(id) {
+  return closeManagedBrowserSession(id, "standalone");
+}
+
+function closeManagedBrowserSession(id, kind) {
+  const session = browserSessions.get(id);
+  if (session?.kind !== kind || session.status !== "running") return false;
   finishSession(session, "cancelled");
   return true;
 }
@@ -265,6 +288,7 @@ function finishSession(session, status, error) {
   revokeSession(session);
   session.abort.abort();
   void closeContext(session);
+  session.onFinished?.(status, error);
 }
 
 function waitForPoll(signal) {
@@ -367,6 +391,6 @@ async function runLogin(session, config) {
       if (pruned.freedBytes > 0) console.log("[webLogin] pruned", formatBytes(pruned.freedBytes), "from profile", session.profile);
     }
     if (busyProfiles.get(session.profile) === session) busyProfiles.delete(session.profile);
-    if (session.kind === "standalone") browserSessions.delete(session.id);
+    if (session.id) browserSessions.delete(session.id);
   }
 }

@@ -78,7 +78,11 @@ function sendPages(remote) {
   if (!remote.viewer || remote.disposed) return;
   send(remote.viewer, {
     type: "pages",
-    pages: Array.from(remote.pages, ([id, entry]) => ({ id, title: entry.title, url: entry.page.url().slice(0, 4096) })),
+    pages: Array.from(remote.pages, ([id, entry]) => ({
+      id, title: entry.title,
+      url: (remote.allowNavigation || remote.viewer.session.kind !== "callback-login"
+        ? entry.page.url() : entry.page.url().split(/[?#]/, 1)[0]).slice(0, 4096),
+    })),
     activePageId: remote.activePageId,
   });
 }

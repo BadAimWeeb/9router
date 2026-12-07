@@ -1,7 +1,10 @@
 import { getProviderConnectionById } from "@/lib/localDb";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { disconnectAlibabaQuota, hasAlibabaQuotaSession } from "@/lib/alibabaQuota.js";
-import { beginAlibabaQuotaLogin, cancelAlibabaQuotaLogin, getAlibabaQuotaLoginStatus } from "@/lib/alibabaQuotaLogin.js";
+import { cancelAlibabaQuotaLogin, getManagedAlibabaQuotaLogin, startManagedAlibabaQuotaLogin } from "@/lib/alibabaQuotaLogin.js";
+import remoteLogin from "../../../../../../realtime/web-login-websocket.cjs";
+
+const sameOrigin = (request) => remoteLogin.isSameOrigin(request.headers.get("origin"), request.headers.get("host"));
 
 export const dynamic = "force-dynamic";
 
@@ -18,24 +21,29 @@ async function getConnection(params) {
 export async function GET(_request, { params }) {
   const connection = await getConnection(params);
   if (!connection) return json({ error: "Alibaba connection not found." }, 404);
-  const status = getAlibabaQuotaLoginStatus(connection.id);
-  return json({ status: status === "connected" ? "idle" : status, connected: await hasAlibabaQuotaSession(connection) });
+  return json({ ...getManagedAlibabaQuotaLogin(connection.id), connected: await hasAlibabaQuotaSession(connection) });
 }
 
-export async function POST(_request, { params }) {
+export async function POST(request, { params }) {
+  if (!sameOrigin(request)) return json({ error: "Same-origin request required." }, 403);
   const connection = await getConnection(params);
   if (!connection) return json({ error: "Alibaba connection not found." }, 404);
   try {
-    return json({ url: await beginAlibabaQuotaLogin(connection) });
-  } catch {
-    return json({ error: "Could not start the local Alibaba console callback." }, 503);
+    const { profile = "default" } = await request.json();
+    return json(await startManagedAlibabaQuotaLogin(connection, profile), 202);
+  } catch (error) {
+    return json({ error: error.status ? error.message : "Could not start the Alibaba sign-in browser." }, error instanceof SyntaxError ? 400 : error.status || 503);
   }
 }
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
+  if (!sameOrigin(request)) return json({ error: "Same-origin request required." }, 403);
   const connection = await getConnection(params);
   if (!connection) return json({ error: "Alibaba connection not found." }, 404);
   cancelAlibabaQuotaLogin(connection.id);
+  if (new URL(request.url).searchParams.get("cancel") === "1") {
+    return json({ connected: await hasAlibabaQuotaSession(connection), status: "idle" });
+  }
   await disconnectAlibabaQuota(connection.id);
   return json({ connected: false });
 }

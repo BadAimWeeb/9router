@@ -51,6 +51,7 @@ const ALWAYS_PROTECTED = [
   "/api/oauth/zed/auto-import",
   "/api/oauth/minimax-code/lease",
   "/api/oauth/minimax-code-global/lease",
+  "/api/oauth/alibaba-quota/",
 ];
 
 // Require auth, but allow through if requireLogin is disabled
@@ -90,7 +91,6 @@ const LOCAL_ONLY_PATHS = [
   "/api/oauth/zed/auto-import",
   "/api/oauth/minimax-code/lease",
   "/api/oauth/minimax-code-global/lease",
-  "/api/oauth/alibaba-quota/",
   "/api/auth/reset-password",
   "/api/headroom/start",
   "/api/headroom/stop",
