@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { connectAlibabaQuota, getAlibabaConsoleOrigin } from "./alibabaQuota.js";
+import { closeBrowserLoginSession, getBrowserLoginSession, startBrowserLoginSession } from "open-sse/services/webLogin.js";
 
 const pending = globalThis._alibabaQuotaLogins ||= new Map();
 const TTL_MS = 5 * 60_000;
@@ -10,11 +11,55 @@ export function getAlibabaQuotaLoginStatus(id) {
   return pending.get(id)?.status ?? "idle";
 }
 
+export async function startManagedAlibabaQuotaLogin(connection, profile) {
+  const current = pending.get(connection.id);
+  if (current?.status === "pending" || current?.status === "verifying") {
+    throw Object.assign(new Error("A sign-in is already in progress. Cancel it before trying again."), { status: 409 });
+  }
+  const url = await beginAlibabaQuotaLogin(connection);
+  const attempt = pending.get(connection.id);
+  if (!attempt) return { status: "idle", viewer: null };
+  try {
+    const browser = await startBrowserLoginSession(profile, url, (status, error) => {
+      if (pending.get(connection.id) !== attempt || attempt.status !== "pending") return;
+      attempt.status = "failed";
+      attempt.error = error?.startsWith("No Chrome/Chromium executable found") ? error
+        : status === "error" ? "Could not open the embedded browser. Check the server’s browser setup and try again."
+          : "The sign-in browser closed before authorization finished.";
+      attempt.closeCallback();
+    });
+    if (pending.get(connection.id) !== attempt) {
+      closeBrowserLoginSession(browser.id);
+      return { status: "idle", viewer: null };
+    }
+    attempt.browserId = browser.id;
+    return getManagedAlibabaQuotaLogin(connection.id);
+  } catch (error) {
+    if (pending.get(connection.id) === attempt) cancelAlibabaQuotaLogin(connection.id);
+    throw error;
+  }
+}
+
+export function getManagedAlibabaQuotaLogin(id) {
+  const attempt = pending.get(id);
+  if (!attempt) return { status: "idle", viewer: null };
+  if (attempt.browserId && attempt.status === "pending") {
+    const browser = getBrowserLoginSession(attempt.browserId);
+    if (browser?.status !== "running") {
+      cancelAlibabaQuotaLogin(id);
+      return { status: "failed", viewer: null, error: browser?.error || "The sign-in browser closed before authorization finished." };
+    }
+    return { status: attempt.status, viewer: browser.viewer };
+  }
+  return { status: attempt.status, viewer: null, ...(attempt.error ? { error: attempt.error } : {}) };
+}
+
 export function cancelAlibabaQuotaLogin(id) {
   const attempt = pending.get(id);
   if (!attempt) return;
   pending.delete(id);
   attempt.stop();
+  if (attempt.browserId) closeBrowserLoginSession(attempt.browserId);
 }
 
 async function readToken(request, url) {
@@ -47,7 +92,7 @@ export async function beginAlibabaQuotaLogin(connection) {
   if (pending.size >= 16) throw new Error("Too many pending console logins.");
   const origin = getAlibabaConsoleOrigin(provider);
   const state = randomBytes(32).toString("hex");
-  const attempt = { status: "pending", stop: () => { clearTimeout(timer); server.close(); } };
+  const attempt = { status: "pending", closeCallback: () => server.close(), stop: () => { clearTimeout(timer); server.close(); } };
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -78,6 +123,11 @@ export async function beginAlibabaQuotaLogin(connection) {
       response.writeHead(400).end("Could not connect Alibaba quota. Return to 9Router and try again.");
     } finally {
       server.close();
+      if (attempt.browserId) {
+        // Let the console receive its callback response before closing the browser.
+        if (response.writableFinished) closeBrowserLoginSession(attempt.browserId);
+        else response.once("finish", () => closeBrowserLoginSession(attempt.browserId));
+      }
     }
   });
   const timer = setTimeout(() => { if (pending.get(id) === attempt) cancelAlibabaQuotaLogin(id); }, TTL_MS);

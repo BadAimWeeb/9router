@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 
 vi.mock("../../src/lib/alibabaModels.js", () => ({ resolveAlibabaModels: async () => ({ models: [{ id: "qwen4-max" }] }) }));
+const browser = vi.hoisted(() => ({ start: vi.fn(), get: vi.fn(), close: vi.fn() }));
+vi.mock("open-sse/services/webLogin.js", () => ({
+  startBrowserLoginSession: browser.start, getBrowserLoginSession: browser.get, closeBrowserLoginSession: browser.close,
+}));
 
 const localFetch = globalThis.fetch;
 const connections = [];
@@ -129,4 +133,31 @@ it("drops saved console sessions when the provider connection is removed", async
   expect((await localFetch(callback, { method: "POST", body: new URLSearchParams({ access_token: "delete-console-token" }) })).status).toBe(200);
   await db.deleteProviderConnection(connection.id);
   expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+});
+
+it("keeps the callback on the server and exposes only the viewer to the dashboard", async () => {
+  const { connection } = await start("alitp-intl");
+  login.cancelAlibabaQuotaLogin(connection.id);
+  const viewer = { token: "viewer-capability" };
+  browser.start.mockResolvedValue({ id: "embedded" });
+  browser.get.mockReturnValue({ status: "running", viewer });
+  const route = await import("../../src/app/api/oauth/alibaba-quota/[connectionId]/route.js");
+  const context = { params: { connectionId: connection.id } };
+  const request = (method, origin, cancel = false) => new Request(`https://dashboard.test/api/oauth/alibaba-quota/${connection.id}${cancel ? "?cancel=1" : ""}`, {
+    method, headers: { origin, host: "dashboard.test" }, ...(method === "POST" ? { body: JSON.stringify({ profile: "work" }) } : {}),
+  });
+  browser.start.mockClear();
+  expect((await route.POST(request("POST", "https://foreign.test"), context)).status).toBe(403);
+  expect(browser.start).not.toHaveBeenCalled();
+  const started = await route.POST(request("POST", "https://dashboard.test"), context);
+  expect(started.status).toBe(202);
+  expect(await started.json()).toEqual({ status: "pending", viewer });
+  const [profile, url] = browser.start.mock.calls[0];
+  expect(profile).toBe("work");
+  const callback = new URL(`http://${new URL(url).searchParams.get("notice")}`);
+  expect(callback.hostname).toBe("127.0.0.1");
+  expect((await route.DELETE(request("DELETE", "https://foreign.test", true), context)).status).toBe(403);
+  expect((await route.DELETE(request("DELETE", "https://dashboard.test", true), context)).status).toBe(200);
+  expect(browser.close).toHaveBeenCalledWith("embedded");
+  await expect(localFetch(callback)).rejects.toThrow();
 });

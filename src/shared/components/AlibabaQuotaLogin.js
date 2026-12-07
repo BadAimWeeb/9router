@@ -1,45 +1,57 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Button from "./Button";
+import BrowserProfilePicker from "@/app/(dashboard)/dashboard/providers/components/BrowserProfilePicker";
+import RemoteLoginBrowser from "@/app/(dashboard)/dashboard/providers/components/RemoteLoginBrowser";
+
+const isPending = (status) => status === "pending" || status === "verifying";
 
 export default function AlibabaQuotaLogin({ connectionId }) {
   const endpoint = `/api/oauth/alibaba-quota/${encodeURIComponent(connectionId)}`;
-  const [url, setUrl] = useState("");
   const [state, setState] = useState(null);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [profile, setProfile] = useState("default");
+  const [profileAvailable, setProfileAvailable] = useState(false);
+  const pending = isPending(state?.status);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     let timer;
+    let waiting = false;
     async function check() {
       try {
-        const response = await fetch(endpoint, { cache: "no-store" });
+        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not check Alibaba quota login.");
-        if (!active) return;
+        if (controller.signal.aborted) return;
+        waiting = isPending(data.status);
         setState(data);
-        if (data.status === "failed") setError("Alibaba did not accept the console login. Try again.");
-        if (data.status === "pending" || data.status === "verifying") timer = setTimeout(check, 1500);
-        else if (url) setUrl("");
+        setError(data.status === "failed" ? data.error || "Alibaba did not accept the console login. Try again." : "");
       } catch (error) {
-        if (active) setError(error.message);
+        if (!controller.signal.aborted) setError(error.message);
+      } finally {
+        if (waiting && !controller.signal.aborted) timer = setTimeout(check, 1500);
       }
     }
     void check();
-    return () => { active = false; clearTimeout(timer); };
-  }, [endpoint, url]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [endpoint, revision]);
 
-  async function update(method) {
+  async function update(action) {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(endpoint, { method });
+      const response = await fetch(action === "cancel" ? `${endpoint}?cancel=1` : endpoint, action === "start" ? {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
+      } : { method: "DELETE" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not update Alibaba quota login.");
-      if (method === "POST") setUrl(data.url);
-      else { setUrl(""); setState({ connected: false, status: "idle" }); }
+      setState((previous) => ({ ...previous, ...data, viewer: data.viewer || null }));
+      setRevision((value) => value + 1);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -50,19 +62,29 @@ export default function AlibabaQuotaLogin({ connectionId }) {
   return (
     <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
       <legend className="px-1 text-sm font-medium">Alibaba quota tracking (optional)</legend>
-      <p className="text-xs text-text-muted">Sign in on the machine running 9Router. The encrypted console session survives restarts until Alibaba expires it and does not change your inference key.</p>
+      <p className="text-xs text-text-muted">Sign in with 9Router’s embedded browser. Your encrypted quota session survives restarts until Alibaba expires it. Your inference key is unchanged.</p>
       {state?.connected && <p role="status" className="text-xs text-text-muted">Alibaba console connected. View reported quota in Quota Tracker.</p>}
-      {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+      {!pending && error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+      <BrowserProfilePicker value={profile} onChange={setProfile} disabled={busy || pending} onAvailabilityChange={(item) => setProfileAvailable(Boolean(item && !item.busy))} />
       <div className="flex flex-wrap items-center gap-2">
-        {url ? (
-          <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-primary underline">Open Alibaba console to sign in</a>
-        ) : (
-          <Button variant="secondary" size="sm" loading={busy} onClick={() => update("POST")}>{state?.connected ? "Reconnect Alibaba account" : "Connect Alibaba account"}</Button>
-        )}
-        {(url || state?.connected || state?.status === "pending" || state?.status === "verifying") && (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("DELETE")}>{state?.connected ? "Disconnect quota" : "Cancel login"}</Button>
-        )}
+        <Button variant="secondary" size="sm" loading={busy} disabled={!profileAvailable || pending} onClick={() => update("start")}>{state?.connected ? "Reconnect Alibaba account" : "Connect Alibaba account"}</Button>
+        {state?.connected && !pending && <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("disconnect")}>Disconnect quota</Button>}
       </div>
+      {pending && createPortal(
+        <div role="dialog" aria-modal="true" aria-label="Alibaba console sign-in" className="fixed inset-0 z-[100] flex flex-col gap-3 bg-surface p-4">
+          <header className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">Alibaba console sign-in</h2>
+              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? "Checking quota authorization…" : "Sign in to Alibaba below. If Chromium asks, allow local network access for the console callback."}</p>
+              {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+            </div>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("cancel")}>Cancel login</Button>
+          </header>
+          <div className="min-h-0 flex-1">
+            {state.viewer?.token ? <RemoteLoginBrowser token={state.viewer.token} /> : <p className="p-4 text-sm text-text-muted">Waiting for the browser…</p>}
+          </div>
+        </div>, document.body,
+      )}
     </fieldset>
   );
 }
