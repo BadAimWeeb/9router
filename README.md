@@ -507,6 +507,8 @@ In [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v19.4.5/docs/models.md), 
 
 The China and International Coding Plan, Model Studio, and Token Plan providers load chat models from their own `/models` endpoints when connected. In **Providers → Available Models**, use **Refresh models** to bypass the five-minute cache. If Alibaba is unavailable, 9Router keeps the last successful catalog or uses its bundled list. Refreshing does not alter custom models or explicit model selections.
 
+On the **Alibaba Studio** provider page, **Add via Alibaba account** lets you approve creation of a standard Model Studio API key in the embedded browser. 9Router validates and saves the connection without showing the key in the dashboard. This is pay-as-you-go, not Token Plan or Coding Plan billing; use a subscription-specific key for those providers.
+
 For optional quota tracking, open **Edit Connection → Connect Alibaba account** and sign in using the embedded browser. The callback stays on the 9Router server, so a remote dashboard works without exposing another port. This uses the same server-side Chromium setup as **Browser Workspace**. Quota Tracker shows reported Personal Token Plan windows, Coding Plan windows, or Model Studio free-tier quotas when Alibaba returns them; Team seat balances are not supported. The console session is encrypted on disk and survives restarts if `DATA_DIR` persists. It is excluded from dashboard database exports and does not change the inference API key. Disconnect quota from the same dialog, or sign in again when Alibaba expires the session.
 
 ### 🏠 Self-hosted Providers
