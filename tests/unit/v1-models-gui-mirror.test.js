@@ -66,6 +66,27 @@ afterEach(() => {
 });
 
 describe("/v1/models mirrors the GUI list for compatible connections", () => {
+  it("announces current Alibaba models and keeps explicit enabled models authoritative", async () => {
+    const { db, route } = await boot();
+    const { resolveAlibabaModels } = await import("@/lib/alibabaModels.js");
+    const provider = "alitp-intl";
+    const connection = { id: "token-plan", provider, apiKey: "test-token-plan", isActive: true };
+    stubConnections(db, [connection]);
+    const upstream = vi.spyOn(await import("open-sse/utils/proxyFetch.js"), "proxyAwareFetch").mockResolvedValueOnce(Response.json({ data: [
+      { id: "qwen-future", context_length: 64000, name: "Future Qwen" },
+    ] }));
+    await resolveAlibabaModels(connection, { forceRefresh: true });
+    const request = new Request("http://localhost/v1/models");
+    const { data } = await (await route.GET(request)).json();
+    expect(data.filter(({ owned_by }) => owned_by === provider)).toEqual([
+      expect.objectContaining({ id: `${provider}/qwen-future`, context_length: 64000, name: "Future Qwen" }),
+    ]);
+    stubConnections(db, [{ ...connection, providerSpecificData: { enabledModels: ["qwen4-max"] } }]);
+    const enabled = await (await route.GET(request)).json();
+    expect(enabled.data.filter(({ owned_by }) => owned_by === provider).map(({ id }) => id)).toEqual([`${provider}/qwen4-max`]);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
   it("announces exactly enabledModels + custom models, with stored context winning", async () => {
     const { db, route } = await boot();
     // The registry id of an openai-compatible node connection is its node id;

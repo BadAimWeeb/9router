@@ -10,6 +10,7 @@ import { APIKEY_PROVIDERS } from "@/shared/constants/config";
 import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
 export const dynamic = "force-dynamic";
 
@@ -113,6 +114,8 @@ export async function POST(request) {
     if (!provider || !isValidProvider) {
       return NextResponse.json({ error: "Invalid provider" }, { status: 400 });
     }
+    const alibabaError = validateAlibabaStudioConnection(provider, body.providerSpecificData, apiKey);
+    if (alibabaError) return NextResponse.json({ error: alibabaError }, { status: 400 });
     // A provider may declare a providerSpecificData field that stands in for an API key — e.g.
     // Bedrock's `profile`, where the credential lives in the local AWS config and there is no
     // key to paste. Without this, following such a provider's own setup notice returns 400.
