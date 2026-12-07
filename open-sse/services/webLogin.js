@@ -348,6 +348,22 @@ async function runLogin(session, config) {
     context.once("close", onClose);
     attachContext(session, context);
     const page = context.pages()[0] || (await context.newPage());
+    if (session.kind === "callback-login") {
+      // Browser permission bubbles are outside the streamed page. Grant only
+      // loopback access to the fixed sign-in origin, not to other sites.
+      const cdp = await context.newCDPSession(page);
+      try {
+        const origin = new URL(session.url).origin;
+        for (const name of ["loopback-network", "local-network-access"]) {
+          try {
+            await cdp.send("Browser.setPermission", { permission: { name }, setting: "granted", origin });
+            if (name === "loopback-network") break;
+          } catch { /* Older Chromium versions expose different permission names. */ }
+        }
+      } finally {
+        await cdp.detach().catch(() => {});
+      }
+    }
     if (session.status !== "running") return;
     // Navigation can stall on challenges: neither polling nor cancellation waits for it.
     void page.goto(config ? config.loginUrl : session.url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
