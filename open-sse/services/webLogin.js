@@ -352,16 +352,15 @@ async function runLogin(session, config) {
       // Browser permission bubbles are outside the streamed page. Grant only
       // loopback access to the fixed sign-in origin, not to other sites.
       const cdp = await context.newCDPSession(page);
-      try {
-        const origin = new URL(session.url).origin;
-        for (const name of ["loopback-network", "local-network-access"]) {
-          try {
-            await cdp.send("Browser.setPermission", { permission: { name }, setting: "granted", origin });
-            if (name === "loopback-network") break;
-          } catch { /* Older Chromium versions expose different permission names. */ }
-        }
-      } finally {
-        await cdp.detach().catch(() => {});
+      // Chromium revokes this override when the CDP session detaches. Keep it
+      // attached until the login browser context closes.
+      const origin = new URL(session.url).origin;
+      const { targetInfo: { browserContextId } } = await cdp.send("Target.getTargetInfo");
+      for (const name of ["loopback-network", "local-network-access"]) {
+        try {
+          await cdp.send("Browser.setPermission", { permission: { name }, setting: "granted", origin, browserContextId });
+          break;
+        } catch { /* Older Chromium versions expose different permission names. */ }
       }
     }
     if (session.status !== "running") return;
