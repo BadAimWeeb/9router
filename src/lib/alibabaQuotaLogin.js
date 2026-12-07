@@ -43,13 +43,13 @@ export async function startManagedAlibabaQuotaLogin(connection, profile) {
 export function getManagedAlibabaQuotaLogin(id) {
   const attempt = pending.get(id);
   if (!attempt) return { status: "idle", viewer: null };
-  if (attempt.browserId && attempt.status === "pending") {
+  if (attempt.browserId && (attempt.status === "pending" || attempt.status === "verifying")) {
     const browser = getBrowserLoginSession(attempt.browserId);
-    if (browser?.status !== "running") {
+    if (browser?.status !== "running" && attempt.status === "pending") {
       cancelAlibabaQuotaLogin(id);
       return { status: "failed", viewer: null, error: browser?.error || "The sign-in browser closed before authorization finished." };
     }
-    return { status: attempt.status, viewer: browser.viewer };
+    return { status: attempt.status, viewer: browser?.viewer || null };
   }
   return { status: attempt.status, viewer: null, ...(attempt.error ? { error: attempt.error } : {}) };
 }
@@ -112,16 +112,25 @@ export async function beginAlibabaQuotaLogin(connection) {
     if (url.searchParams.get("state") !== state) return response.writeHead(400).end("Invalid login state.");
     if (pending.get(id) !== attempt || attempt.status !== "pending") return response.writeHead(409).end("Login no longer pending.");
     attempt.status = "verifying";
+    const verification = setTimeout(() => {
+      attempt.status = "failed";
+      attempt.error = "Alibaba quota verification timed out. Try signing in again.";
+      response.writeHead(504).end(attempt.error);
+      server.close();
+      if (attempt.browserId) closeBrowserLoginSession(attempt.browserId);
+    }, 20_000);
     try {
       const token = await readToken(request, url);
       if (typeof token !== "string" || !token || token.length > MAX_BODY || /\s/.test(token)) throw new Error("Invalid console token.");
-      await connectAlibabaQuota(connection, token, () => pending.get(id) === attempt);
+      await connectAlibabaQuota(connection, token, () => pending.get(id) === attempt && attempt.status === "verifying");
       attempt.status = "connected";
       response.end("Alibaba quota connected. Return to 9Router.");
     } catch {
+      if (response.writableEnded) return;
       attempt.status = "failed";
       response.writeHead(400).end("Could not connect Alibaba quota. Return to 9Router and try again.");
     } finally {
+      clearTimeout(verification);
       server.close();
       if (attempt.browserId) {
         // Let the console receive its callback response before closing the browser.

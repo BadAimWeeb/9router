@@ -161,3 +161,30 @@ it("keeps the callback on the server and exposes only the viewer to the dashboar
   expect(browser.close).toHaveBeenCalledWith("embedded");
   await expect(localFetch(callback)).rejects.toThrow();
 });
+
+it("keeps the viewer attached while verifying and times out an unresponsive authorization", async () => {
+  const { connection } = await start("alitp-intl");
+  login.cancelAlibabaQuotaLogin(connection.id);
+  const viewer = { token: "verification-viewer" };
+  browser.start.mockClear().mockResolvedValue({ id: "embedded" });
+  browser.get.mockReturnValue({ status: "running", viewer });
+  await login.startManagedAlibabaQuotaLogin(connection, "work");
+  const callback = new URL(`http://${new URL(browser.start.mock.calls[0][1]).searchParams.get("notice")}`);
+  let finish;
+  let sent;
+  const called = new Promise((resolve) => { sent = resolve; });
+  vi.stubGlobal("fetch", () => new Promise((resolve) => { finish = resolve; sent(); }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const response = localFetch(callback, { method: "POST", body: new URLSearchParams({ access_token: "timeout-test-token" }) });
+    await called;
+    expect(login.getManagedAlibabaQuotaLogin(connection.id)).toEqual({ status: "verifying", viewer });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await response).status).toBe(504);
+    expect(login.getManagedAlibabaQuotaLogin(connection.id)).toMatchObject({ status: "failed", error: expect.stringContaining("timed out") });
+    finish(gateway({ per1MonthPercentage: 0 }));
+    expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

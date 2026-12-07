@@ -75,7 +75,7 @@ export default function AlibabaQuotaLogin({ connectionId }) {
           <header className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold">Alibaba console sign-in</h2>
-              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? "Checking quota authorization…" : "Sign in to Alibaba below. If Chromium asks, allow local network access for the console callback."}</p>
+              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? "Checking quota authorization…" : "Sign in to Alibaba below."}</p>
               {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
             </div>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("cancel")}>Cancel login</Button>
