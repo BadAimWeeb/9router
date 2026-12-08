@@ -56,7 +56,7 @@ export async function POST(request, { params }) {
 
   try {
     const { path } = await params;
-    // path = ["provider", "model:action"] or ["model:action"]
+    // Provider-qualified model IDs may include a region or other path segments.
 
     let model;
     let action; // ":generateContent" | ":streamGenerateContent"
@@ -64,7 +64,7 @@ export async function POST(request, { params }) {
     if (path.length >= 2) {
       // Format: /v1beta/models/provider/model:generateContent
       const provider = path[0];
-      const modelAction = path[1];
+      const modelAction = path.slice(1).join("/");
       action = modelAction.includes(":streamGenerateContent")
         ? ":streamGenerateContent"
         : ":generateContent";

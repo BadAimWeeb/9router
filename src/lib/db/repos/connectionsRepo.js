@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "../../../../open-sse/config/alibabaStudio.js";
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -76,6 +77,12 @@ function upsert(db, c) {
        data=excluded.data, updatedAt=excluded.updatedAt`,
     [r.id, r.provider, r.authType, r.name, r.email, r.priority, r.isActive, r.data, r.createdAt, r.updatedAt]
   );
+}
+
+function clearUnavailableStudioQuota(db, connection) {
+  if (connection.provider === ALIBABA_STUDIO_PROVIDER && !supportsAlibabaStudioConsole(connection.providerSpecificData)) {
+    db.run("DELETE FROM alibabaQuotaSessions WHERE connectionId = ?", [connection.id]);
+  }
 }
 
 function deriveConnectionName(data, fallbackName) {
@@ -212,6 +219,7 @@ export async function createProviderConnection(data) {
       const normalized = resetHealthStateOnActivation(existing, data);
       const merged = { ...existing, ...normalized, updatedAt: now };
       upsert(db, merged);
+      clearUnavailableStudioQuota(db, merged);
       result = merged;
       return;
     }
@@ -270,6 +278,7 @@ export async function updateProviderConnection(id, data) {
     const normalized = resetHealthStateOnActivation(existing, data);
     const merged = { ...existing, ...normalized, updatedAt: new Date().toISOString() };
     upsert(db, merged);
+    if (data.providerSpecificData !== undefined) clearUnavailableStudioQuota(db, merged);
     if (data.priority !== undefined) reorderInTx(db, existing.provider);
     result = merged;
   });

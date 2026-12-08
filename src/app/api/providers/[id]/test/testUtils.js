@@ -726,7 +726,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
       case "alims-intl":
       case "alitp-intl":
         return await testAlibabaKey(connection.provider, connection.apiKey,
-          (url, options) => proxyAwareFetch(url, options, effectiveProxy));
+          (url, options) => proxyAwareFetch(url, options, effectiveProxy), connection.providerSpecificData);
       case "volcengine-ark":
       case "byteplus": {
         const res = await fetchWithConnectionProxy(PROVIDERS[connection.provider]?.baseUrl, {

@@ -16,7 +16,8 @@ export default {
     textIcon: "ATP",
     website: "https://www.alibabacloud.com/campaign/ai-landing-page-token",
     notice: {
-      apiKeyUrl: "https://modelstudio.console.alibabacloud.com/?apiKey=1",
+      text: "Use the API key from your Singapore Token Plan subscription, not a Model Studio pay-as-you-go key. You can add both providers under the same Alibaba Cloud account.",
+      apiKeyUrl: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan",
     },
   },
   category: "apikey",

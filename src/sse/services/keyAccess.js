@@ -31,10 +31,12 @@ import {
 } from "@/shared/constants/keyAccess.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import * as log from "../utils/logger.js";
 
 const lower = (s) => String(s).toLowerCase();
-const canonicalModel = (provider, model) => lower(`${provider}/${model}`);
+const canonicalModel = (provider, model, region) => lower(`${provider}/${provider === ALIBABA_STUDIO_PROVIDER
+  ? formatAlibabaStudioModel(region || ALIBABA_STUDIO_DEFAULT_REGION, model) : model}`);
 
 /**
  * The client key, read from the same places and in the same order as the
@@ -135,7 +137,7 @@ async function getAllowSets(ctx) {
       continue;
     }
     const info = await getModelInfo(entry);
-    if (info?.provider && info.model) models.add(canonicalModel(info.provider, info.model));
+    if (info?.provider && info.model) models.add(canonicalModel(info.provider, info.model, info.region));
     if (!entry.includes("/")) providers.add(lower(resolveProviderId(entry)));
   }
   ctx._sets = { combos, models, providers, modelProviders };
@@ -147,7 +149,7 @@ async function isModelStringAllowed(ctx, requested) {
   const info = await getModelInfo(requested);
   // provider null ⇔ an existing combo with no members (routes nowhere).
   if (!info?.provider) return sets.combos.has(lower(requested));
-  return sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model));
+  return sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model, info.region));
 }
 
 export function keyAccessDeniedResponse(ctx, requested) {
@@ -252,7 +254,7 @@ export async function filterModelsListForKey(ctx, list) {
         if (sets.providers.has(lower(info.provider)) || sets.modelProviders.has(lower(info.provider))) out.push(entry);
         continue;
       }
-      if (sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model))) out.push(entry);
+      if (sets.modelProviders.has(lower(info.provider)) || sets.models.has(canonicalModel(info.provider, info.model, info.region))) out.push(entry);
       continue;
     }
     out.push(entry);

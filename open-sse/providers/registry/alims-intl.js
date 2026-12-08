@@ -1,9 +1,11 @@
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, ALIBABA_STUDIO_REGIONS, getAlibabaStudioEndpoints, getAlibabaStudioKeyPage } from "../../config/alibabaStudio.js";
+
 // Model Studio Intl — standard DashScope API keys (sk-...), NOT Coding Plan keys.
 // Sibling of alicode-intl (Coding Plan). Two key types use two different hosts.
 export default {
-  id: "alims-intl",
+  id: ALIBABA_STUDIO_PROVIDER,
   priority: 11,
-  alias: "alims-intl",
+  alias: ALIBABA_STUDIO_PROVIDER,
   display: {
     name: "Alibaba Studio",
     icon: "cloud",
@@ -11,12 +13,16 @@ export default {
     textIcon: "ALi",
     website: "https://modelstudio.console.alibabacloud.com",
     notice: {
-      apiKeyUrl: "https://modelstudio.console.alibabacloud.com/?apiKey=1",
+      text: "Use a Model Studio pay-as-you-go key from the selected region, not a Token Plan key. Browser onboarding is available for Singapore only.",
+      apiKeyUrl: getAlibabaStudioKeyPage(ALIBABA_STUDIO_REGIONS[0]),
     },
   },
   category: "apikey",
+  hasProviderSpecificData: true,
+  regions: ALIBABA_STUDIO_REGIONS,
+  defaultRegion: ALIBABA_STUDIO_DEFAULT_REGION,
   transport: {
-    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+    baseUrl: getAlibabaStudioEndpoints().chatUrl,
     headers: {},
     quirks: { preserveCacheControl: true },
   },

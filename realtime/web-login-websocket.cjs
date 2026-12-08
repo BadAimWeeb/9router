@@ -60,13 +60,24 @@ async function selectPage(remote) {
       return;
     }
     viewer.cdp = cdp;
+    let receivedFrame = false;
     cdp.on("Page.screencastFrame", ({ data, sessionId }) => {
       // Acknowledge even dropped frames: CDP otherwise stops producing images.
       void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-      if (viewer.cdp === cdp) send(viewer, { type: "frame", data, width: WIDTH, height: HEIGHT });
+      if (viewer.cdp !== cdp) return;
+      receivedFrame = true;
+      send(viewer, { type: "frame", data, width: WIDTH, height: HEIGHT });
     });
     await page.bringToFront();
     await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: WIDTH, maxHeight: HEIGHT, everyNthFrame: 1 });
+    // Screencast events can wait for a repaint, including on a static page
+    // after reconnect. Seed the viewer unless a live frame already arrived.
+    if (!receivedFrame && viewer.cdp === cdp) {
+      const image = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70 }).catch(() => null);
+      if (image && !receivedFrame && viewer.cdp === cdp) {
+        send(viewer, { type: "frame", data: image.data, width: WIDTH, height: HEIGHT });
+      }
+    }
   } catch {
     const current = viewer.cdp === cdp && viewer.generation === generation;
     if (current) stopScreencast(viewer);
@@ -112,8 +123,13 @@ function attachContext(session, context) {
         }
       }).catch(() => {});
     };
+    const loaded = () => {
+      refresh();
+      // Chromium can reject a screencast started during a renderer swap.
+      if (remote.activePageId === id && remote.viewer && !remote.viewer.cdp) void selectPage(remote);
+    };
     const close = () => {
-      page.off("domcontentloaded", refresh);
+      page.off("domcontentloaded", loaded);
       page.off("framenavigated", refresh);
       remote.pages.delete(id);
       if (remote.activePageId === id) {
@@ -122,11 +138,11 @@ function attachContext(session, context) {
       }
       sendPages(remote);
     };
-    page.on("domcontentloaded", refresh);
+    page.on("domcontentloaded", loaded);
     page.on("framenavigated", refresh);
     page.once("close", close);
     remote.disposers.push(() => {
-      page.off("domcontentloaded", refresh);
+      page.off("domcontentloaded", loaded);
       page.off("framenavigated", refresh);
       page.off("close", close);
     });

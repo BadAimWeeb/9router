@@ -1,21 +1,25 @@
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
+import { ALIBABA_STUDIO_PROVIDER, getAlibabaStudioEndpoints, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
-export async function testAlibabaKey(provider, apiKey, fetcher) {
-  const chatUrl = PROVIDERS[provider].baseUrl;
+export async function testAlibabaKey(provider, apiKey, fetcher, providerSpecificData) {
+  const error = validateAlibabaStudioConnection(provider, providerSpecificData, apiKey);
+  if (error) return { valid: false, error };
+  const studio = provider === ALIBABA_STUDIO_PROVIDER ? getAlibabaStudioEndpoints(providerSpecificData) : null;
+  const chatUrl = studio?.chatUrl || PROVIDERS[provider].baseUrl;
   const headers = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
   const signal = AbortSignal.timeout(10_000);
   let response;
   // Coding Plan's public catalogs accept invalid keys. Studio and Token Plan
   // authenticate the catalog request, so their normal test consumes no tokens.
-  if (provider === "alims-intl" || provider === "alitp-intl") {
-    response = await fetcher(chatUrl.replace(/\/chat\/completions$/, "/models"), { headers, signal, redirect: "error" });
+  if (studio || provider === "alitp-intl") {
+    response = await fetcher(studio?.modelsUrl || chatUrl.replace(/\/chat\/completions$/, "/models"), { headers, signal, redirect: "error" });
     if (response.ok) {
       const body = await response.json().catch(() => null);
-      if (Array.isArray(body?.data ?? body?.output?.models)) return { valid: true, error: null };
+      if (body?.success !== false && Array.isArray(body?.data ?? body?.output?.models)) return { valid: true, error: null };
       return { valid: false, error: "Alibaba returned an invalid model catalog." };
     }
-    if (![404, 405, 501].includes(response.status)) return classifyFailure(response);
+    if (studio?.nativeCatalog || ![404, 405, 501].includes(response.status)) return classifyFailure(response);
     await response.body?.cancel();
   }
   response = await fetcher(chatUrl, {

@@ -13,6 +13,8 @@ import { getAzureDeploymentPool, parseAzureDeploymentNames } from "open-sse/prov
 import { DEFAULT_CODEX_QUOTA, validateCodexQuota } from "@/shared/utils/codexQuota";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import AlibabaQuotaLogin from "./AlibabaQuotaLogin";
+import AlibabaStudioRegionFields from "./AlibabaStudioRegionFields";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, alibabaStudioEndpointChanged, supportsAlibabaStudioConsole, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
 export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose, onReconnect }) {
   const [formData, setFormData] = useState({
@@ -33,6 +35,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [awsData, setAwsData] = useState({ profile: "", region: "", accessKeyId: "", sessionToken: "" });
   const [clearAwsSessionToken, setClearAwsSessionToken] = useState(false);
   const [region, setRegion] = useState("");
+  const [workspaceId, setWorkspaceId] = useState("");
   const [plan, setPlan] = useState("");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -80,6 +83,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         const savedRegion = connection.providerSpecificData?.region || providerCfg.defaultRegion || providerCfg.regions[0]?.id || "";
         setRegion(savedRegion);
       }
+      setWorkspaceId(connection.providerSpecificData?.workspaceId || "");
       if (providerCfg?.plans) {
         setPlan(connection.providerSpecificData?.plan || providerCfg.defaultPlan || providerCfg.plans[0]?.id || "");
       }
@@ -93,6 +97,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const isOAuth = connection?.authType === "oauth";
   const isAzure = connection?.provider === "azure";
   const isCloudflareAi = connection?.provider === "cloudflare-ai";
+  const isAlibabaStudio = connection?.provider === ALIBABA_STUDIO_PROVIDER;
   const usesAwsCredentialForm = AI_PROVIDERS?.[connection?.provider]?.credentialForm === "aws";
   const isCompatible = connection
     ? (isOpenAICompatibleProvider(connection.provider) || isAnthropicCompatibleProvider(connection.provider))
@@ -100,9 +105,14 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const providerRegions = connection ? (AI_PROVIDERS?.[connection.provider]?.regions || null) : null;
   const providerPlans = connection ? (AI_PROVIDERS?.[connection.provider]?.plans || null) : null;
   const availablePlans = providerPlans?.filter((item) => !item.authModes || item.authModes.includes(connection.authType)) || null;
+  const studioData = { region: region || ALIBABA_STUDIO_DEFAULT_REGION, workspaceId: workspaceId.trim() };
+  const studioError = isAlibabaStudio ? validateAlibabaStudioConnection(connection.provider, studioData, formData.apiKey) : null;
+  const studioEndpointChanged = isAlibabaStudio && alibabaStudioEndpointChanged(connection.providerSpecificData, studioData);
+  const studioNeedsKey = studioEndpointChanged && !formData.apiKey;
 
   // Build providerSpecificData for region-aware providers
   const buildRegionSpecificData = () => {
+    if (isAlibabaStudio) return studioData;
     if (providerRegions && region) return { ...((connection?.providerSpecificData) || {}), region };
     return undefined;
   };
@@ -132,7 +142,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   };
 
   const handleValidate = async () => {
-    if (!connection?.provider || !formData.apiKey) return;
+    if (!connection?.provider || !formData.apiKey || studioError) return;
     setValidating(true);
     setValidationResult(null);
     try {
@@ -158,7 +168,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   };
 
   const handleSubmit = async () => {
-    if (!connection) return;
+    if (!connection || studioError || studioNeedsKey) return;
     if (connection.provider === "codex") {
       const error = validateCodexQuota(codexQuota);
       setQuotaError(error || "");
@@ -266,6 +276,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value, 10) || 1 })}
         />
+        {isAlibabaStudio && <AlibabaStudioRegionFields region={studioData.region} workspaceId={workspaceId} disabled={saving || validating}
+          onRegionChange={(value) => { setRegion(value); setValidationResult(null); setTestResult(null); }}
+          onWorkspaceChange={(value) => { setWorkspaceId(value); setValidationResult(null); setTestResult(null); }} />}
 
         {connection.provider === "codex" && (
           <fieldset className="flex flex-col gap-3 rounded-lg border border-border p-3">
@@ -310,7 +323,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           </fieldset>
         )}
         {quotaError && <p role="alert" className="text-sm text-red-500">{quotaError}</p>}
-        {isOpen && ALIBABA_CATALOG_PROVIDERS.includes(connection.provider) && (
+        {isOpen && ALIBABA_CATALOG_PROVIDERS.includes(connection.provider) && (!isAlibabaStudio || (supportsAlibabaStudioConsole(connection.providerSpecificData) && supportsAlibabaStudioConsole(studioData))) && (
           <AlibabaQuotaLogin key={connection.id} connectionId={connection.id} />
         )}
 
@@ -321,17 +334,18 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
                 label="API Key"
                 type="password"
                 value={formData.apiKey}
-                onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
+                onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); if (isAlibabaStudio) setValidationResult(null); }}
                 placeholder="Enter new API key"
-                hint="Leave blank to keep the current API key."
+                hint={studioEndpointChanged ? "Enter a key for the new Model Studio endpoint." : "Leave blank to keep the current API key."}
                 className="flex-1"
               />
               <div className="pt-6">
-                <Button onClick={handleValidate} disabled={!formData.apiKey || validating || saving} variant="secondary">
+                <Button onClick={handleValidate} disabled={!formData.apiKey || validating || saving || !!studioError} variant="secondary">
                   {validating ? "Checking..." : "Check"}
                 </Button>
               </div>
             </div>
+            {studioError && <p role="alert" className="text-sm text-red-500">{studioError}</p>}
             {validationResult && (
               <Badge variant={validationResult === "success" ? "success" : "error"}>
                 {validationResult === "success" ? "Valid" : "Invalid"}
@@ -424,7 +438,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           </div>
         )}
 
-        {providerRegions && (
+        {providerRegions && !isAlibabaStudio && (
           <Select
             label="Region"
             value={region}
@@ -444,9 +458,10 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
         {!isCompatible && !isAzure && !isCloudflareAi && (
           <div className="flex items-center gap-3">
-            <Button onClick={handleTest} variant="secondary" disabled={testing}>
+            <Button onClick={handleTest} variant="secondary" disabled={testing || studioEndpointChanged || !!studioError}>
               {testing ? "Testing..." : "Test Connection"}
             </Button>
+            {studioEndpointChanged && <span className="text-xs text-text-muted">Save the new endpoint before testing the saved key.</span>}
             {isOAuth && onReconnect && (
               <Button onClick={() => onReconnect(connection)} variant="secondary" icon="sync" disabled={saving}>
                 Reconnect
@@ -461,7 +476,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || (isAzure && azureData.deploymentMode === "pool" && !azurePool.length)}>{saving ? "Saving..." : "Save"}</Button>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || !!studioError || studioNeedsKey || (isAzure && azureData.deploymentMode === "pool" && !azurePool.length)}>{saving ? "Saving..." : "Save"}</Button>
           <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
         </div>
       </div>

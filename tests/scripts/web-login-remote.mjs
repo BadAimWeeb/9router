@@ -8,7 +8,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-// Run: node tests/scripts/web-login-remote.mjs (requires Chromium and Xvfb or DISPLAY).
+// Run: node tests/scripts/web-login-remote.mjs (requires Chrome/Chromium).
 // When this file is mounted separately, set WEB_LOGIN_CHECK_ROOT to the application root.
 const root = process.env.WEB_LOGIN_CHECK_ROOT || path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
 const require = createRequire(path.join(root, "package.json"));
@@ -16,8 +16,9 @@ const { WebSocket } = require("ws");
 const bridge = require(path.join(root, "realtime/web-login-websocket.cjs"));
 const dataDir = await mkdtemp(path.join(tmpdir(), "web-login-remote-"));
 process.env.DATA_DIR = dataDir;
+process.env.WEB_LOGIN_HEADLESS = "true";
 const { WEB_LOGIN_CONFIGS } = await import(pathToFileURL(path.join(root, "open-sse/services/webLoginConfig.js")));
-const { startWebLogin, getWebLoginStatus, cancelWebLogin, listWebLoginProfiles, listBrowserProfiles, createBrowserProfile, renameBrowserProfile, deleteBrowserProfile, startBrowserSession, listBrowserSessions, getBrowserSession, closeBrowserSession } = await import(pathToFileURL(path.join(root, "open-sse/services/webLogin.js")));
+const { startWebLogin, getWebLoginStatus, cancelWebLogin, listWebLoginProfiles, listBrowserProfiles, createBrowserProfile, renameBrowserProfile, deleteBrowserProfile, startBrowserSession, listBrowserSessions, getBrowserSession, closeBrowserSession, startBrowserLoginSession, closeBrowserLoginSession } = await import(pathToFileURL(path.join(root, "open-sse/services/webLogin.js")));
 const { stopVirtualDisplay } = await import(pathToFileURL(path.join(root, "open-sse/services/virtualDisplay.js")));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(predicate, description, timeout = 30000) {
@@ -85,6 +86,7 @@ const provider = "remote-check";
 WEB_LOGIN_CONFIGS[provider] = { loginUrl: `${origin}/`, cookieDomain: "127.0.0.1", tokenSources: [{ type: "cookie", name: "remote_session" }] };
 let session;
 let standalone;
+let callback;
 try {
   assert.equal(bridge.isSameOrigin(origin, new URL(origin).host), true);
   assert.equal(bridge.isSameOrigin("https://example.com", "example.com:443"), true);
@@ -333,6 +335,32 @@ try {
   assert.equal(bridge.registry.busyProfiles.get("default"), timedStandalone, "timeout retains profile lock until browser closes");
   await rejected(timedToken, origin);
   await until(() => !bridge.registry.busyProfiles.has("default"), "timed out standalone browser closes");
+
+  createBrowserProfile("alibaba-account");
+  callback = await startBrowserLoginSession("alibaba-account", `${origin}/`);
+  const callbackContext = await until(() => bridge.registry.browserSessions.get(callback.id)?.context, "callback browser launch");
+  await until(() => callbackContext.pages().find((page) => page.url() === `${origin}/`), "callback page navigation");
+  const callbackViewer = await connect(callback.viewer.token);
+  await until(() => callbackViewer.messages.some((message) => message.type === "frame"), "headless callback streams a frame");
+  await callbackContext.addCookies([{ name: "alibaba_session", value: "browser-session", url: origin }]);
+  await (await callbackContext.newPage()).goto(`${origin}/second`);
+  closeBrowserLoginSession(callback.id);
+  await until(() => !bridge.registry.busyProfiles.has("alibaba-account"), "callback browser closed");
+  const priorLoads = secondLoads;
+  callback = await startBrowserLoginSession("alibaba-account", `${origin}/`);
+  const reopenedContext = await until(() => bridge.registry.browserSessions.get(callback.id)?.context, "callback profile reopened");
+  await until(() => reopenedContext.pages().find((page) => page.url() === `${origin}/`), "new callback page navigation");
+  assert.deepEqual(reopenedContext.pages().map((page) => page.url()), [`${origin}/`], "stale callback tabs do not reopen");
+  assert.equal(secondLoads, priorLoads, "old tabs do not repeat requests");
+  assert.equal((await reopenedContext.cookies(origin)).find(({ name }) => name === "alibaba_session")?.value, "browser-session", "session-only cookies stay in the selected browser profile");
+  closeBrowserLoginSession(callback.id);
+  await until(() => !bridge.registry.busyProfiles.has("alibaba-account"), "callback profile released");
+  standalone = await startBrowserSession("alibaba-account", `${origin}/`);
+  const workspaceContext = await until(() => bridge.registry.browserSessions.get(standalone.id)?.context, "workspace opens saved callback profile");
+  assert.equal((await workspaceContext.cookies(origin)).find(({ name }) => name === "alibaba_session")?.value, "browser-session", "browser workspace can reuse the login profile");
+  closeBrowserSession(standalone.id);
+  await until(() => !bridge.registry.busyProfiles.has("alibaba-account"), "workspace releases callback profile");
+  standalone = null;
   const savedRoot = path.join(dataDir, "saved-profiles");
   await rename(profileRoot, savedRoot);
   await symlink(outside, profileRoot);
@@ -347,12 +375,14 @@ try {
 } finally {
   cancelWebLogin(provider);
   if (standalone) closeBrowserSession(standalone.id);
+  if (callback) closeBrowserLoginSession(callback.id);
   for (const ws of sockets) ws.terminate();
   for (const response of stalled) response.destroy();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   if (session) await until(() => !bridge.registry.busyProfiles.has(session.profile), "final browser cleanup").catch(() => {});
   if (standalone) await until(() => !bridge.registry.busyProfiles.has(standalone.profile), "final workspace cleanup").catch(() => {});
+  if (callback) await until(() => !bridge.registry.busyProfiles.has(callback.profile), "final callback profile cleanup").catch(() => {});
   stopVirtualDisplay();
   delete WEB_LOGIN_CONFIGS[provider];
   await rm(dataDir, { recursive: true, force: true });

@@ -3,6 +3,7 @@ import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/con
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, getAlibabaStudioRegion, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
@@ -97,7 +98,13 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       };
     }
 
-    const connections = await getProviderConnections({ provider: providerId, isActive: true });
+    let connections = await getProviderConnections({ provider: providerId, isActive: true });
+    if (providerId === ALIBABA_STUDIO_PROVIDER) {
+      const regionOf = (c) => getAlibabaStudioRegion(c.providerSpecificData?.region)?.id;
+      const region = options.region || ALIBABA_STUDIO_DEFAULT_REGION;
+      connections = connections.filter((c) => regionOf(c) === region && !validateAlibabaStudioConnection(providerId, c.providerSpecificData, c.apiKey));
+    }
+    if (providerId === "alitp-intl") connections = connections.filter((c) => !validateAlibabaStudioConnection(providerId, c.providerSpecificData, c.apiKey));
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {

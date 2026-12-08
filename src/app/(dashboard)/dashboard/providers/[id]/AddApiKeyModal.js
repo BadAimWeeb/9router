@@ -7,6 +7,8 @@ import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { planBulkAdd } from "@/shared/utils/bulkAdd";
 import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFields";
 import { parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
+import AlibabaStudioRegionFields from "@/shared/components/AlibabaStudioRegionFields";
+import { ALIBABA_STUDIO_PROVIDER, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
@@ -22,6 +24,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
 
   const isAzure = provider === "azure";
   const isCloudflareAi = provider === "cloudflare-ai";
+  const isAlibabaStudio = provider === ALIBABA_STUDIO_PROVIDER;
   // Capability, not identity: gating this on `provider === "bedrock"` left bedrock-xai with no
   // way to enter a profile at all, which is the same mistake as hardcoding the API-key exemption.
   const usesAwsCredentialForm =
@@ -60,6 +63,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     sessionToken: "",
   });
   const [region, setRegion] = useState(defaultRegion);
+  const [workspaceId, setWorkspaceId] = useState("");
   const [plan, setPlan] = useState(defaultPlan);
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
@@ -98,7 +102,11 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [bulkText, setBulkText] = useState("");
   const [bulkResult, setBulkResult] = useState(null); // { success, failed }
 
+  const studioData = { region: region || defaultRegion, workspaceId: workspaceId.trim() };
+  const studioError = isAlibabaStudio ? validateAlibabaStudioConnection(provider, studioData, mode === "single" ? formData.apiKey : undefined) : null;
+
   const buildProviderSpecificData = () => {
+    if (isAlibabaStudio) return studioData;
     if (isOllamaLocal && formData.ollamaHostUrl.trim()) {
       return { baseUrl: formData.ollamaHostUrl.trim() };
     }
@@ -146,6 +154,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   };
 
   const handleValidate = async () => {
+    if (studioError) return;
     setValidating(true);
     try {
       const res = await fetch("/api/providers/validate", {
@@ -163,6 +172,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   };
 
   const handleSubmit = async () => {
+    if (studioError) return;
     if (!provider) return;
     if (!isOllamaLocal && !apiKeySatisfied()) return;
     if (!isOllamaLocal) {
@@ -206,6 +216,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   };
 
   const handleBulkSubmit = async () => {
+    if (studioError) return;
     const lines = bulkText.split("\n");
     if (!lines.length) return;
     // Plan collision-free names against existing connections so a generated
@@ -218,6 +229,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     let success = 0;
     let failed = 0;
     for (const entry of plan) {
+      const providerSpecificData = isAlibabaStudio ? studioData : entry.providerSpecificData;
       try {
         // Validate each key before saving so bulk-added connections get a
         // real status (active/unknown) like single adds, instead of a
@@ -227,7 +239,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           const vres = await fetch("/api/providers/validate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ provider, apiKey: entry.apiKey }),
+            body: JSON.stringify({ provider, apiKey: entry.apiKey, ...(isAlibabaStudio ? { providerSpecificData } : {}) }),
           });
           const vdata = await vres.json().catch(() => ({}));
           isValid = !!vdata.valid;
@@ -243,7 +255,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             name: entry.name,
             priority: 1,
             testStatus: isValid ? "active" : "unknown",
-            ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
+            ...(providerSpecificData ? { providerSpecificData } : {}),
           }),
         });
         if (res.ok) success++;
@@ -270,6 +282,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             <Button size="sm" variant={mode === "bulk" ? "primary" : "ghost"} onClick={() => { setMode("bulk"); setBulkResult(null); }}>Bulk Add</Button>
           </div>
         )}
+        {isAlibabaStudio && <AlibabaStudioRegionFields region={studioData.region} workspaceId={workspaceId} disabled={saving || validating}
+          onRegionChange={(value) => { setRegion(value); setValidationResult(null); }}
+          onWorkspaceChange={(value) => { setWorkspaceId(value); setValidationResult(null); }} />}
+        {studioError && <p role="alert" className="text-sm text-red-500">{studioError}</p>}
 
         {mode === "bulk" && (
           <div className="flex flex-col gap-3">
@@ -293,7 +309,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               </div>
             )}
             <div className="flex gap-2">
-              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim()}>
+              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim() || !!studioError}>
                 {saving ? "Adding..." : "Add All Keys"}
               </Button>
               <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
@@ -347,12 +363,12 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               label={credentialLabel}
               type={isCookie ? "text" : "password"}
               value={formData.apiKey}
-              onChange={(e) => setFormData({ ...formData, apiKey: e.target.value })}
+              onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); if (isAlibabaStudio) setValidationResult(null); }}
               placeholder={credentialPlaceholder}
               className="flex-1"
             />
             <div className="pt-6">
-              <Button onClick={handleValidate} disabled={!apiKeySatisfied() || validating || saving} variant="secondary">
+              <Button onClick={handleValidate} disabled={!apiKeySatisfied() || validating || saving || !!studioError} variant="secondary">
                 {validating ? "Checking..." : "Check"}
               </Button>
             </div>
@@ -376,7 +392,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             )}
           </p>
         )}
-        {providerRegions && (
+        {providerRegions && !isAlibabaStudio && (
           <Select
             label="Region"
             value={region}
@@ -537,7 +553,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         </p>
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization || (azureData.deploymentMode === "pool" && !azurePool.length))) || (isCloudflareAi && !cloudflareData.accountId)}>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || !!studioError || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization || (azureData.deploymentMode === "pool" && !azurePool.length))) || (isCloudflareAi && !cloudflareData.accountId)}>
             {saving ? "Saving..." : "Save"}
           </Button>
           <Button onClick={onClose} variant="ghost" fullWidth>

@@ -1,9 +1,15 @@
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "open-sse/config/alibabaStudio.js";
 import { resolveAlibabaModels } from "./alibabaModels.js";
 import { decryptAlibabaQuotaToken, getAlibabaQuotaSession, removeAlibabaQuotaSession, saveAlibabaQuotaSession } from "./db/repos/alibabaQuotaSessionsRepo.js";
 
 const sessions = globalThis._alibabaQuotaSessions ||= new Map();
+
+export function supportsAlibabaQuota(connection) {
+  return ALIBABA_CATALOG_PROVIDERS.includes(connection?.provider)
+    && (connection.provider !== ALIBABA_STUDIO_PROVIDER || supportsAlibabaStudioConsole(connection.providerSpecificData));
+}
 
 export function getAlibabaConsoleOrigin(provider) {
   return provider === "alicode" ? "https://bailian.console.aliyun.com" : "https://modelstudio.console.alibabacloud.com";
@@ -84,8 +90,29 @@ async function fetchQuota(connection, token) {
     : { message: studio || coding ? "Alibaba did not report quota for this account." : "Alibaba did not report Personal Token Plan quota for this account. Team seat balances are not supported by this login." };
 }
 
+export function getAlibabaQuotaPeerProvider(provider) {
+  if (provider === "alitp-intl") return "alims-intl";
+  if (provider === "alims-intl") return "alitp-intl";
+  return null;
+}
+
+export async function reuseAlibabaQuotaSession(connection, source) {
+  if (!supportsAlibabaQuota(connection) || !supportsAlibabaQuota(source) || getAlibabaQuotaPeerProvider(connection.provider) !== source.provider) {
+    throw Object.assign(new Error("Select a connection from the other Alibaba provider."), { status: 400 });
+  }
+  const sealed = await getAlibabaQuotaSession(source);
+  if (!sealed) throw Object.assign(new Error("That connection does not have a saved Alibaba sign-in."), { status: 409 });
+  const token = await decryptAlibabaQuotaToken(source, sealed);
+  const result = await fetchQuota(connection, token);
+  if (result.expired) {
+    throw Object.assign(new Error("Alibaba rejected the saved sign-in. Reconnect the account or sign in directly."), { status: 422 });
+  }
+  const saved = await saveAlibabaQuotaSession(connection, token, undefined, { id: source.id, provider: source.provider, sealed });
+  cacheAlibabaQuota(connection.id, { sealed: saved, result, expiresAt: Date.now() + 60_000 });
+}
+
 export async function hasAlibabaQuotaSession(connection) {
-  return Boolean(await getAlibabaQuotaSession(connection));
+  return supportsAlibabaQuota(connection) && Boolean(await getAlibabaQuotaSession(connection));
 }
 
 export async function disconnectAlibabaQuota(connectionId) {
@@ -94,7 +121,7 @@ export async function disconnectAlibabaQuota(connectionId) {
 }
 
 export async function connectAlibabaQuota(connection, token, isCurrent) {
-  if (!ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) throw new Error("Not an Alibaba connection.");
+  if (!supportsAlibabaQuota(connection)) throw Object.assign(new Error("Alibaba quota tracking is not available for this region."), { status: 400 });
   const result = await fetchQuota(connection, token);
   if (result.expired) throw new Error("Alibaba rejected the console session.");
   const sealed = await saveAlibabaQuotaSession(connection, token, isCurrent);
@@ -107,6 +134,7 @@ function cacheAlibabaQuota(id, entry) {
 }
 
 export async function getAlibabaQuota(connection, { force = false } = {}) {
+  if (!supportsAlibabaQuota(connection)) return { message: "Alibaba quota tracking is not available for this region." };
   const sealed = await getAlibabaQuotaSession(connection);
   if (!sealed) return { message: "Connect an Alibaba account from Edit Connection to enable quota tracking." };
   let entry = sessions.get(connection.id);
