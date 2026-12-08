@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { connectAlibabaQuota, getAlibabaConsoleOrigin } from "./alibabaQuota.js";
+import { connectAlibabaQuota, getAlibabaConsoleOrigin, supportsAlibabaQuota } from "./alibabaQuota.js";
 import { closeBrowserLoginSession, getBrowserLoginSession, startBrowserLoginSession } from "open-sse/services/webLogin.js";
 
 const pending = globalThis._alibabaQuotaLogins ||= new Map();
@@ -93,6 +93,7 @@ async function readCredentials(request, url, includeKey) {
 }
 
 export async function beginAlibabaQuotaLogin(connection, provision) {
+  if (!supportsAlibabaQuota(connection)) throw Object.assign(new Error("Alibaba browser sign-in is not available for this region."), { status: 400 });
   const { id, provider } = connection;
   cancelAlibabaQuotaLogin(id);
   if (pending.size >= 16) throw new Error("Too many pending console logins.");
@@ -138,10 +139,11 @@ export async function beginAlibabaQuotaLogin(connection, provision) {
       }
       attempt.status = "connected";
       response.end(provision ? "Model Studio connection added. Return to 9Router." : "Alibaba quota connected. Return to 9Router.");
-    } catch {
+    } catch (error) {
       if (response.writableEnded) return;
       attempt.status = "failed";
-      if (provision) attempt.error = "Alibaba did not return a usable Model Studio API key. Retry or add a Studio key manually.";
+      if (provision) attempt.error = error.code === "ALIBABA_SUBSCRIPTION_KEY" ? error.message
+        : "Alibaba did not return a usable Model Studio API key. Retry or add a Studio key manually.";
       response.writeHead(400).end(attempt.error || "Could not connect Alibaba quota. Return to 9Router and try again.");
     } finally {
       clearTimeout(verification);

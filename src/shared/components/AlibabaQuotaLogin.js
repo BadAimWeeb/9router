@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import Button from "./Button";
+import Select from "./Select";
 import BrowserProfilePicker from "@/app/(dashboard)/dashboard/providers/components/BrowserProfilePicker";
 import RemoteLoginBrowser from "@/app/(dashboard)/dashboard/providers/components/RemoteLoginBrowser";
 
@@ -17,6 +18,7 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [profile, setProfile] = useState("default");
+  const [reuseFrom, setReuseFrom] = useState("");
   const [profileAvailable, setProfileAvailable] = useState(false);
   const pending = isPending(state?.status);
   const added = state?.added === true;
@@ -51,12 +53,14 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(action === "cancel" ? `${endpoint}?cancel=1` : endpoint, action === "start" ? {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
+      const connect = action === "start" || action === "reuse";
+      const response = await fetch(action === "cancel" ? `${endpoint}?cancel=1` : endpoint, connect ? {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action === "reuse" ? { reuseFrom } : { profile }),
       } : { method: "DELETE" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not update Alibaba quota login.");
       setState((previous) => ({ ...previous, ...data, viewer: data.viewer || null }));
+      if (action === "reuse") setReuseFrom("");
       setRevision((value) => value + 1);
     } catch (error) {
       setError(error.message);
@@ -68,7 +72,7 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
   return (
     <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
       <legend className="px-1 text-sm font-medium">{onboarding ? "Model Studio account" : "Alibaba quota tracking (optional)"}</legend>
-      <p className="text-xs text-text-muted">{onboarding ? "Authorize on Alibaba’s site to create a standard pay-as-you-go Model Studio API key. This does not use Token Plan credits." : "Sign in with 9Router’s embedded browser. Your encrypted quota session survives restarts until Alibaba expires it. Your inference key is unchanged."}</p>
+      <p className="text-xs text-text-muted">{onboarding ? "Authorize on Alibaba’s site to create a standard pay-as-you-go Model Studio API key. This does not use Token Plan credits." : "Sign in with 9Router’s embedded browser. Your encrypted quota session survives restarts until Alibaba expires it. Your inference key is unchanged."} Use the same browser profile to keep your Alibaba sign-in.</p>
       {added ? <p role="status" className="text-xs text-text-muted">Model Studio connection added. {state.connected ? "Quota tracking is connected." : "Quota tracking can be connected separately."}</p>
         : state?.connected && <p role="status" className="text-xs text-text-muted">Alibaba console connected. View reported quota in Quota Tracker.</p>}
       {!pending && error && <p role="alert" className="text-xs text-red-500">{error}</p>}
@@ -79,6 +83,15 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
         <Button variant="secondary" size="sm" loading={busy} disabled={!profileAvailable || pending} onClick={() => update("start")}>{onboarding ? "Authorize Model Studio" : state?.connected ? "Reconnect Alibaba account" : "Connect Alibaba account"}</Button>
         {!onboarding && state?.connected && !pending && <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("disconnect")}>Disconnect quota</Button>}
       </div>
+      {!onboarding && !pending && !state?.connected && state?.reusable?.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select aria-label="Saved Alibaba sign-in" placeholder="Choose a saved Alibaba sign-in" value={reuseFrom} disabled={busy}
+            options={state.reusable.map(({ id, name, provider }) => ({ value: id, label: `${name} (${provider === "alims-intl" ? "Studio" : "Token Plan"})` }))}
+            onChange={(event) => setReuseFrom(event.target.value)} />
+          <Button variant="secondary" size="sm" disabled={busy || !state.reusable.some(({ id }) => id === reuseFrom)} onClick={() => update("reuse")}>Reuse sign-in for this account</Button>
+          <p className="w-full text-xs text-text-muted">Choose a connection that belongs to the same Alibaba account. This links quota only; it does not copy the inference key.</p>
+        </div>
+      )}
       </>
       )}
       {pending && createPortal(

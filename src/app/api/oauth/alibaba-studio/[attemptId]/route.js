@@ -1,5 +1,6 @@
 import { provisionAlibabaStudio } from "@/lib/alibabaStudioOnboarding.js";
 import { cancelAlibabaQuotaLogin, getManagedAlibabaQuotaLogin, startManagedAlibabaQuotaLogin } from "@/lib/alibabaQuotaLogin.js";
+import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "open-sse/config/alibabaStudio.js";
 import remoteLogin from "../../../../../../realtime/web-login-websocket.cjs";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +28,10 @@ export async function POST(request, { params }) {
   const id = await attemptKey(params);
   if (!id) return json({ error: "Invalid sign-in attempt." }, 400);
   try {
-    const { profile = "default" } = await request.json();
-    return json(await startManagedAlibabaQuotaLogin({ id, provider: "alims-intl" }, profile, provisionAlibabaStudio), 202);
+    const { profile = "default", region = ALIBABA_STUDIO_DEFAULT_REGION } = await request.json();
+    const providerSpecificData = { region };
+    if (!supportsAlibabaStudioConsole(providerSpecificData)) return json({ error: "Model Studio browser onboarding is available for Singapore only." }, 400);
+    return json(await startManagedAlibabaQuotaLogin({ id, provider: ALIBABA_STUDIO_PROVIDER, providerSpecificData }, profile, provisionAlibabaStudio), 202);
   } catch (error) {
     return json({ error: error.status ? error.message : "Could not start the Model Studio sign-in browser." }, error instanceof SyntaxError ? 400 : error.status || 503);
   }

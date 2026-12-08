@@ -1,7 +1,8 @@
-import { getProviderConnectionById } from "@/lib/localDb";
+import { getProviderConnectionById } from "@/lib/db/index.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
-import { disconnectAlibabaQuota, hasAlibabaQuotaSession } from "@/lib/alibabaQuota.js";
+import { disconnectAlibabaQuota, getAlibabaQuotaPeerProvider, hasAlibabaQuotaSession, reuseAlibabaQuotaSession, supportsAlibabaQuota } from "@/lib/alibabaQuota.js";
 import { cancelAlibabaQuotaLogin, getManagedAlibabaQuotaLogin, startManagedAlibabaQuotaLogin } from "@/lib/alibabaQuotaLogin.js";
+import { listAlibabaQuotaConnections } from "@/lib/db/repos/alibabaQuotaSessionsRepo.js";
 import remoteLogin from "../../../../../../realtime/web-login-websocket.cjs";
 
 const sameOrigin = (request) => remoteLogin.isSameOrigin(request.headers.get("origin"), request.headers.get("host"));
@@ -21,18 +22,40 @@ async function getConnection(params) {
 export async function GET(_request, { params }) {
   const connection = await getConnection(params);
   if (!connection) return json({ error: "Alibaba connection not found." }, 404);
-  return json({ ...getManagedAlibabaQuotaLogin(connection.id), connected: await hasAlibabaQuotaSession(connection) });
+  if (!supportsAlibabaQuota(connection)) return json({ error: "Alibaba quota tracking is not available for this region." }, 400);
+  const login = getManagedAlibabaQuotaLogin(connection.id);
+  const connected = await hasAlibabaQuotaSession(connection);
+  const peerProvider = getAlibabaQuotaPeerProvider(connection.provider);
+  if (connected || !peerProvider || login.status === "pending" || login.status === "verifying") return json({ ...login, connected });
+  return json({ ...login, connected, reusable: await listAlibabaQuotaConnections(peerProvider) });
 }
 
 export async function POST(request, { params }) {
   if (!sameOrigin(request)) return json({ error: "Same-origin request required." }, 403);
   const connection = await getConnection(params);
   if (!connection) return json({ error: "Alibaba connection not found." }, 404);
+  if (!supportsAlibabaQuota(connection)) return json({ error: "Alibaba quota tracking is not available for this region." }, 400);
+  let reusing = false;
   try {
-    const { profile = "default" } = await request.json();
+    const { profile = "default", reuseFrom } = await request.json();
+    if (reuseFrom !== undefined) {
+      reusing = true;
+      if (typeof reuseFrom !== "string" || !reuseFrom) return json({ error: "Select an Alibaba connection." }, 400);
+      const source = await getProviderConnectionById(reuseFrom);
+      if (!source) return json({ error: "Alibaba connection not found." }, 404);
+      const connected = await hasAlibabaQuotaSession(connection);
+      const { status } = getManagedAlibabaQuotaLogin(connection.id);
+      if (connected || status === "pending" || status === "verifying") {
+        return json({ error: "Cancel the current sign-in or disconnect quota before reusing another account." }, 409);
+      }
+      cancelAlibabaQuotaLogin(connection.id);
+      await reuseAlibabaQuotaSession(connection, source);
+      return json({ status: "idle", connected: true });
+    }
     return json(await startManagedAlibabaQuotaLogin(connection, profile), 202);
   } catch (error) {
-    return json({ error: error.status ? error.message : "Could not start the Alibaba sign-in browser." }, error instanceof SyntaxError ? 400 : error.status || 503);
+    const message = reusing ? "Could not use the saved Alibaba sign-in. Reconnect the account or sign in directly." : "Could not start the Alibaba sign-in browser.";
+    return json({ error: error.status ? error.message : message }, error instanceof SyntaxError ? 400 : error.status || 503);
   }
 }
 

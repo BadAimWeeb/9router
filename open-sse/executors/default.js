@@ -11,6 +11,7 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { ALIBABA_STUDIO_PROVIDER, getAlibabaStudioEndpoints } from "../config/alibabaStudio.js";
 import { claudeTlsFetch, isClaudeTlsReady, isClaudeTlsCertError, disableClaudeTls } from "../services/claudeTlsClient.js";
 
 // wreq-js drives the proxy tunnel itself, so proxyAwareFetch hands it the resolved proxy URL.
@@ -217,6 +218,7 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
+    if (this.provider === ALIBABA_STUDIO_PROVIDER) return getAlibabaStudioEndpoints(credentials?.providerSpecificData).chatUrl;
     const plan = credentials?.providerSpecificData?.plan;
     const planTransport = plan && this.config.plans?.[plan];
     if (planTransport?.baseUrl) {

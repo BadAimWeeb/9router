@@ -227,7 +227,61 @@ it.each([true, false])("only saves a validated standard Studio key (standard=%s)
     connections.push(added[0]);
     expect(status).toMatchObject({ added: true, connected: true });
   } else {
+    expect(status.error).toContain("add a separate Singapore Model Studio pay-as-you-go key");
     expect(added).toEqual([]);
     expect(upstream).not.toHaveBeenCalled();
   }
+});
+
+it.each([["alitp-intl", "alims-intl"], ["alims-intl", "alitp-intl"]])("reuses %s console authorization for %s without sharing inference keys", async (from, to) => {
+  const route = await import("../../src/app/api/oauth/alibaba-quota/[connectionId]/route.js");
+  const create = async (provider) => {
+    const connection = await db.createProviderConnection({ provider, authType: "apikey", name: "Same account", apiKey: `inference-${provider}` });
+    connections.push(connection);
+    return connection;
+  };
+  const source = await create(from);
+  const target = await create(to);
+  const other = await create("alicode-intl");
+  const context = { params: { connectionId: target.id } };
+  const url = `https://dashboard.test/api/oauth/alibaba-quota/${target.id}`;
+  const post = (id, origin = "https://dashboard.test") => route.POST(new Request(url, {
+    method: "POST", headers: { origin, host: "dashboard.test" }, body: JSON.stringify({ reuseFrom: id }),
+  }), context);
+  const status = async () => (await route.GET(new Request(url), context)).json();
+  const token = "same-account-console-token";
+  const report = vi.fn(async (url, options) => {
+    expect(options.headers.Authorization).toBe(`Bearer ${token}`);
+    const api = new URL(url).searchParams.get("api");
+    if (api.endsWith("queryFreeTierQuota")) return gateway({ freeTierQuotas: [{ model: "qwen4-max", quotaStatus: "VALID", quotaInitTotal: 100, quotaTotal: 75 }] });
+    expect(api).toContain("/tokenplan/personal/api/v2/usage");
+    return gateway({ per1MonthPercentage: 0.5 });
+  });
+  vi.stubGlobal("fetch", report);
+  await quota.connectAlibabaQuota(source, token, () => true);
+  expect(await status()).toMatchObject({ connected: false, reusable: [{ id: source.id, provider: from, name: "Same account" }] });
+  expect(JSON.stringify(await status())).not.toMatch(/same-account-console-token|inference-/);
+  expect((await post(source.id, "https://foreign.test")).status).toBe(403);
+  expect((await post(other.id)).status).toBe(400);
+  expect(report).toHaveBeenCalledTimes(1);
+  report.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await post(source.id)).status).toBe(422);
+  expect(await quota.hasAlibabaQuotaSession(target)).toBe(false);
+  report.mockImplementationOnce(async (...args) => {
+    await quota.disconnectAlibabaQuota(source.id);
+    return report(...args);
+  });
+  expect((await post(source.id)).status).toBe(409);
+  expect(await quota.hasAlibabaQuotaSession(target)).toBe(false);
+  await quota.connectAlibabaQuota(source, token, () => true);
+  expect((await post(source.id)).status).toBe(200);
+  expect(await status()).toMatchObject({ connected: true });
+  expect((await post(source.id)).status).toBe(409);
+  expect((await db.getProviderConnectionById(target.id)).apiKey).toBe(`inference-${to}`);
+  expect((await db.getProviderConnectionById(source.id)).apiKey).toBe(`inference-${from}`);
+  await quota.disconnectAlibabaQuota(source.id);
+  expect(await quota.hasAlibabaQuotaSession(source)).toBe(false);
+  expect(await quota.getAlibabaQuota(target, { force: true })).toMatchObject(to === "alims-intl"
+    ? { plan: "Model Studio free tier", quotas: { "qwen4-max": { used: 25 } } }
+    : { plan: "Token Plan Personal", quotas: { "1-month quota": { used: 50 } } });
 });

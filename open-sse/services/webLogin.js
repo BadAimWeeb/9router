@@ -308,15 +308,17 @@ function clearStaleSingletonLocks(dir) {
   }
 }
 
-async function launchLoginBrowser(chromium, dir, executablePath, display) {
+async function launchLoginBrowser(chromium, dir, executablePath, headless, display) {
   const options = {
-    headless: false,
+    headless,
     executablePath,
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: 1,
     timeout: 30000,
     env: { ...process.env, ...(display ? { DISPLAY: display } : {}) },
-    args: ["--disable-blink-features=AutomationControlled"],
+    // Restore session cookies through Chromium's native profile without
+    // replaying previous tabs, especially one-time authorization callbacks.
+    args: ["--disable-blink-features=AutomationControlled", "--restore-last-session", "--app=data:text/html,"],
   };
   try {
     return await chromium.launchPersistentContext(dir, options);
@@ -335,19 +337,24 @@ async function runLogin(session, config) {
     if (session.status !== "running") return;
     const executablePath = resolveSystemChromeExecutable();
     if (!executablePath) throw new Error("No Chrome/Chromium executable found — set CHROME_PATH or install Google Chrome");
-    const display = await ensureVirtualDisplay();
+    const browserMode = process.env.WEB_LOGIN_HEADLESS;
+    const headless = browserMode === "true" || (browserMode !== "false" && session.kind === "callback-login");
+    const display = headless ? undefined : await ensureVirtualDisplay();
     if (session.status !== "running") return;
     dir = profileDir(session.profile);
     if (!directoryExists(dir)) mkdirSync(dir);
-    const context = await launchLoginBrowser(chromium, dir, executablePath, display);
+    const context = await launchLoginBrowser(chromium, dir, executablePath, headless, display);
     session.context = context;
     session.contextClosed = new Promise((resolve) => context.once("close", resolve));
     // A cancelled/expired pending launch still owns its profile until this close finishes.
     if (session.status !== "running") return;
     onClose = () => finishSession(session, config ? "error" : "cancelled", config ? "Login browser closed before login completed" : undefined);
     context.once("close", onClose);
+    const startupPages = context.pages();
+    const page = await context.newPage();
+    await Promise.all(startupPages.map((startupPage) => startupPage.close()));
+    if (session.status !== "running") return;
     attachContext(session, context);
-    const page = context.pages()[0] || (await context.newPage());
     if (session.kind === "callback-login") {
       // Browser permission bubbles are outside the streamed page. Grant only
       // loopback access to the fixed sign-in origin, not to other sites.
