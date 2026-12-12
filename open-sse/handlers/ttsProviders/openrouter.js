@@ -7,6 +7,7 @@ const { voices } = TTS_MODELS_CONFIG.openrouter;
 
 export default {
   supportsUpstreamFormat: true,
+  supportsRawPcm: true,
   async synthesize(text, model, credentials, responseFormat, { options = {}, upstreamFormat } = {}) {
     if (!credentials?.apiKey) throw new Error("No OpenRouter API key configured");
 

@@ -33,6 +33,7 @@ import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/rout
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { USAGE_APIKEY_PROVIDERS, resolveProviderId } from "@/shared/constants/providers";
 import { expandKeyAccessAllow, extractClientApiKey } from "@/sse/services/keyAccess.js";
+import { isKeyExpired } from "@/shared/utils/keyLimits.js";
 import { getModelInfo, getComboModels } from "@/sse/services/model.js";
 import {
   QUOTA_ACCESS_NONE,
@@ -225,7 +226,7 @@ export async function GET(request) {
     const clientKey = extractClientApiKey(request);
     if (clientKey) {
       const keyRecord = await getApiKeyByKey(clientKey);
-      if (!keyRecord || keyRecord.isActive === false) {
+      if (!keyRecord || keyRecord.isActive === false || isKeyExpired(keyRecord)) {
         return Response.json({ error: "Invalid API key" }, { status: 401 });
       }
       if (keyRecord.quotaAccess === QUOTA_ACCESS_NONE) {

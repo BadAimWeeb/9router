@@ -6,7 +6,7 @@ import { mock } from "node:test";
 let request;
 const fetchMock = async (url, options) => {
   request = { url, ...options, body: JSON.parse(options.body) };
-  if (url.endsWith("/audio/speech")) return new Response("audio", { headers: { "Content-Type": "audio/mpeg" } });
+  if (url.endsWith("/audio/speech")) return new Response(new Uint8Array(128), { headers: { "Content-Type": "audio/mpeg" } });
   return Response.json({ choices: [{ message: { content: "Hello" } }] });
 };
 globalThis.fetch = fetchMock;
