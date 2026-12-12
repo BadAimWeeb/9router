@@ -17,6 +17,7 @@ import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
 import { readResponsesJsonChunk, ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
 import { errorResponse } from "../utils/error.js";
 import { FORMATS } from "../translator/formats.js";
+import { hasAstraPersistence, validateCodexAstraPersistence } from "../services/astraPersistence.js";
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -119,7 +120,7 @@ function normalizeCodexTools(body) {
     if (type !== "function") {
       if (CODEX_PASSTHROUGH_TOOL_TYPES.has(type)) return true;
       if (!type || tool.function || typeof tool.name === "string") return false;
-      return CODEX_HOSTED_TOOL_TYPES.has(type);
+      return CODEX_HOSTED_TOOL_TYPES.has(type) || (type === "clock" && hasAstraPersistence(body));
     }
     const fn = tool.function && typeof tool.function === "object" && !Array.isArray(tool.function) ? tool.function : null;
     const rawName = typeof tool.name === "string" ? tool.name : (typeof fn?.name === "string" ? fn.name : "");
@@ -299,7 +300,7 @@ export class CodexExecutor extends BaseExecutor {
    */
   buildHeaders(credentials, stream = true, _url = null, model = null, body = null) {
     const headers = super.buildHeaders(credentials, stream);
-    if (isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
+    if (isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !hasAstraPersistence(body) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
       headers["x-openai-internal-codex-responses-lite"] = "true";
     }
     headers["session_id"] = this._currentSessionId || credentials?.connectionId || "default";
@@ -356,6 +357,11 @@ export class CodexExecutor extends BaseExecutor {
   }
 
   async execute(args) {
+    const persistent = hasAstraPersistence(args.body);
+    if (persistent) {
+      const invalid = validateCodexAstraPersistence(args.body, getModelUpstreamId("cx", args.body.model || args.model));
+      if (invalid) return { response: errorResponse(HTTP_STATUS.BAD_REQUEST, invalid) };
+    }
     const imgCount = Array.isArray(args.body?.input) ? args.body.input.reduce((n, it) => n + (Array.isArray(it.content) ? it.content.filter(c => c.type === "image_url").length : 0), 0) : 0;
     const inputLen = Array.isArray(args.body?.input) ? args.body.input.length : 0;
     dbg("CODEX", `execute start | inputItems=${inputLen} | images=${imgCount} | sessionId=${this._currentSessionId || "pending"}`);
@@ -383,7 +389,7 @@ export class CodexExecutor extends BaseExecutor {
     let attempt = 0;
     let earlyRetries = 0;
     // ponytail: hosted tools may have side effects before output; add retries only with upstream idempotency.
-    const earlyRetry = CODEX_EARLY_RETRY && args.stream && !args.body?._compact && !args.body?.tools?.some(t => CODEX_HOSTED_TOOL_TYPES.has(t.type));
+    const earlyRetry = !persistent && CODEX_EARLY_RETRY && args.stream && !args.body?._compact && !args.body?.tools?.some(t => CODEX_HOSTED_TOOL_TYPES.has(t.type));
     while (true) {
       const timeout = earlyRetry ? new AbortController() : null;
       const timer = timeout && setTimeout(() => timeout.abort(), CODEX_EARLY_RETRY_TIMEOUT_MS);
@@ -597,17 +603,18 @@ export class CodexExecutor extends BaseExecutor {
     const normalized = normalizeResponsesInput(body.input);
     if (normalized) body.input = normalized;
     const upstreamModel = getModelUpstreamId("cx", body.model || model);
+    const persistent = hasAstraPersistence(body);
     // Register hosted search before choosing transport; Lite cannot execute it.
     const autoWebSearch = body._autoCodexWebSearch === true;
     delete body._autoCodexWebSearch;
     if (autoWebSearch && !body.tools?.some?.(tool => tool?.type === "web_search")) {
       body.tools = [...(Array.isArray(body.tools) ? body.tools : []), { type: "web_search" }];
     }
-    // Hosted search cannot run from a Lite input prefix. When switching to
-    // regular Responses, move all prefixed tools without duplicating definitions.
+    // Hosted search and experimental persistence use regular Responses.
+    // Move Lite tool prefixes into top-level tools before switching.
     let convertedLitePrefix = false;
     if (isCodexResponsesLiteModel(upstreamModel) && Array.isArray(body.input)
-      && (body.tools?.some?.(tool => tool?.type === "web_search")
+      && (persistent || body.tools?.some?.(tool => tool?.type === "web_search")
         || body.input.some(item => item?.type === "additional_tools" && item.tools?.some?.(tool => tool?.type === "web_search")))) {
       const tools = Array.isArray(body.tools) ? [...body.tools] : [];
       const seen = new Set(tools.map(tool => `${tool?.type}:${tool?.name || tool?.function?.name || ""}`));
@@ -622,7 +629,7 @@ export class CodexExecutor extends BaseExecutor {
       convertedLitePrefix = body.input.some(item => item?.type === "additional_tools");
       body.input = body.input.filter(item => item?.type !== "additional_tools");
     }
-    const responsesLite = isCodexResponsesLiteModel(upstreamModel)
+    const responsesLite = !persistent && isCodexResponsesLiteModel(upstreamModel)
       && !body.tools?.some?.(tool => tool?.type === "web_search");
 
     // Ensure input is present and non-empty (Codex API rejects empty input)
@@ -692,7 +699,11 @@ export class CodexExecutor extends BaseExecutor {
     }
 
     // Priority: explicit reasoning.effort > reasoning_effort param > model suffix > default (medium)
-    if (!body.reasoning) {
+    if (persistent) {
+      body.reasoning = { ...body.reasoning };
+      delete body.reasoning.effort;
+      delete body.reasoning.context;
+    } else if (!body.reasoning) {
       const effort = normalizeReasoningEffort(body.model, body.reasoning_effort || modelEffort || (responsesLite ? 'medium' : 'low'));
       body.reasoning = responsesLite ? { effort } : { effort, summary: "auto" };
     } else {
@@ -703,7 +714,7 @@ export class CodexExecutor extends BaseExecutor {
     delete body.reasoning_effort;
 
     // Include reasoning encrypted content (required by Codex backend for reasoning models)
-    if (body.reasoning && body.reasoning.effort && body.reasoning.effort !== 'none') {
+    if (persistent || (body.reasoning?.effort && body.reasoning.effort !== 'none')) {
       body.include = ["reasoning.encrypted_content"];
     }
 

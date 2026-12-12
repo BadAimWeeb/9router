@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
+import { getModelUpstreamId } from "open-sse/config/providerModels.js";
 import {
   asyncError, asyncJson, asyncResourceConnection, authenticateAsync, authorizeAsyncSubmission,
   deleteAsyncResource, listAsyncResources, loadAsyncResource, requestAsyncUpstream, saveAsyncResource, selectAsyncConnection,
 } from "../services/asyncProvider.js";
 import { getModelInfo } from "../services/model.js";
-import { ASTRA_PERSISTENT_MODEL, hasAstraPersistence, validateAstraPersistence } from "./astraPersistence.js";
+import { ASTRA_PERSISTENT_MODEL, hasAstraPersistence, validateAstraPersistence, validateCodexAstraPersistence } from "open-sse/services/astraPersistence.js";
 
 const PROVIDER = "openai";
 const KIND = "response";
@@ -335,6 +336,16 @@ async function deliverResponse(upstream, stream, identify, row, provider = row?.
 // Returning null leaves the regular Responses handler in charge.
 export async function maybeCreateAsyncResponse(request, body) {
   const persistent = hasAstraPersistence(body);
+  // Explicit Codex targets use the ordinary OAuth route and key checks.
+  // Bare public Astra keeps its existing routing.
+  const requestedModel = typeof body.model === "string" ? body.model.trim() : null;
+  if (persistent && requestedModel && !DISCOUNTED_MODELS.has(requestedModel)) {
+    const requested = await getModelInfo(requestedModel);
+    if (requested?.provider === "codex") {
+      const invalid = validateCodexAstraPersistence(body, getModelUpstreamId("cx", requested.model)) || validateData(body);
+      return invalid ? asyncError(400, invalid) : null;
+    }
+  }
   const continuation = isLocalId(body.previous_response_id);
   const optionsSet = Object.hasOwn(body, "background_options");
   if (body.background !== true && !persistent && !continuation) {
