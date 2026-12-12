@@ -35,6 +35,8 @@
 
 - Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
+- Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
+- Keep tagged Codex progress text and policy refusals separate from Chat Completions answer text.
 
 - Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
 - Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.

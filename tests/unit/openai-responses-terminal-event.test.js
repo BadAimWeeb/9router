@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { createSSETransformStreamWithLogger } from "../../open-sse/utils/stream.js";
+import { parseSSELine } from "../../open-sse/utils/streamHelpers.js";
 
 async function runTransform(input) {
   const encoder = new TextEncoder();
@@ -67,6 +68,13 @@ describe("OpenAI Responses streaming termination", () => {
     expect(output).toContain("data: [DONE]");
   });
 
+  it("does not append a disconnect error after a content-filter terminal", async () => {
+    const terminal = { type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "content_filter" } } };
+    const output = await runTransform(`event: ${terminal.type}\ndata: ${JSON.stringify(terminal)}\n\n`);
+    expect(output).toContain('"reason":"content_filter"');
+    expect(output).not.toContain("response.failed");
+  });
+
   it("does not add response.failed when a Responses stream sends response.done", async () => {
     const output = await runTransform([
       `event: response.done`,
@@ -93,4 +101,15 @@ describe("OpenAI Responses streaming termination", () => {
     expect(output.match(/data: \[DONE\]/g)).toHaveLength(1);
     expect(output).not.toContain("data: null");
   });
+});
+
+it("logs malformed SSE length without including the payload", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(parseSSELine('data: {"synthetic-secret":')).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/\(20 characters\)$/));
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("synthetic-secret");
+  } finally {
+    warn.mockRestore();
+  }
 });
