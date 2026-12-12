@@ -15,7 +15,7 @@ const ROOTS = new Map([
 const CORS = { "Access-Control-Allow-Origin": "*" };
 
 export function asyncError(status, message) {
-  return errorResponse(status, message, { "Cache-Control": "no-store", "x-should-retry": "false" });
+  return errorResponse(status, message, { "Cache-Control": "no-store", "x-should-retry": "false", "Access-Control-Expose-Headers": "x-should-retry" });
 }
 
 export function asyncJson(data, status = 200) {
@@ -26,7 +26,7 @@ export function asyncOptions(methods) {
   return new Response(null, { status: 204, headers: {
     ...CORS,
     "Access-Control-Allow-Methods": Array.isArray(methods) ? methods.join(", ") : methods,
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-API-Key, X-Goog-API-Key",
+    "Access-Control-Allow-Headers": "Authorization, *",
   } });
 }
 
