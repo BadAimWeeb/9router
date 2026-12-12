@@ -683,11 +683,12 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
       state.error = error;
       state.finishReasonSent = true;
 
-      // Surface the error as an OpenAI-compatible error chunk
+      const isPolicyError = isResponsesPolicyError(error);
+      const message = error.message || (isPolicyError ? "Request blocked." : JSON.stringify(error));
       return buildChunk(
         { id: state.chatId || `chatcmpl-${Date.now()}`, created: state.created || Math.floor(Date.now() / 1000), model: state.model || MODEL_FALLBACK },
-        { content: `[Error] ${error.message || JSON.stringify(error)}` },
-        isResponsesPolicyError(error) ? OPENAI_FINISH.CONTENT_FILTER : OPENAI_FINISH.STOP
+        isPolicyError ? { refusal: message } : { content: `[Error] ${message}` },
+        isPolicyError ? OPENAI_FINISH.CONTENT_FILTER : OPENAI_FINISH.STOP
       );
     }
     return null;

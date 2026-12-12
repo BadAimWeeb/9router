@@ -123,4 +123,18 @@ describe("GOLDEN response stream: OpenAI-Responses (codex) → OpenAI", () => {
   ])("maps a Responses terminal to the Chat finish reason", (event, finishReason) => {
     expect(runStream(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, [event]).at(-1).choices[0].finish_reason).toBe(finishReason);
   });
+
+  it("keeps a policy refusal separate from partial text and emits it once", () => {
+    const error = { code: "invalid_prompt", message: "Request blocked." };
+    const chunks = runStream(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, [
+      { type: "response.output_text.delta", delta: "Partial answer" },
+      { type: "response.failed", response: { error } },
+      { type: "error", error },
+    ]);
+    expect(chunks.map((chunk) => chunk.choices[0].delta)).toEqual([
+      { content: "Partial answer" },
+      { refusal: "Request blocked." },
+    ]);
+    expect(chunks.at(-1).choices[0].finish_reason).toBe("content_filter");
+  });
 });
