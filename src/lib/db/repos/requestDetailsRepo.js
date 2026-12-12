@@ -218,7 +218,7 @@ export async function getRequestDetails(filter = {}) {
     `SELECT data FROM requestDetails ${where} ORDER BY timestamp DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, offset]
   );
-  const details = rows.map((r) => withRetainedPayload(parseJson(r.data, {}), filter.includePayload !== false));
+  const details = rows.map((r) => withRetainedPayload(parseJson(r.data, {}), filter.includePayload === true));
 
   return {
     details,
@@ -232,13 +232,13 @@ export async function getDistinctProviders() {
   return rows.map((r) => r.provider);
 }
 
-export async function getRequestDetailById(id) {
+export async function getRequestDetailById(id, { includePayload = false } = {}) {
   const db = await getAdapter();
   const row = db.get(`SELECT data FROM requestDetails WHERE id = ?`, [id]);
-  return row ? withRetainedPayload(parseJson(row.data, {})) : null;
+  return row ? withRetainedPayload(parseJson(row.data, {}), includePayload === true) : null;
 }
 
-function withRetainedPayload(record, includePayload = true) {
+function withRetainedPayload(record, includePayload) {
   if (!record?.id) return {};
   // Legacy disk records may contain bodies without consent; never return them.
   const { request, providerRequest, providerResponse, response, pxpipe, originalRequest, apiKey, ...metadata } = record;

@@ -54,7 +54,8 @@ export async function handleTtsCore({ provider, model, input, credentials, respo
   if (typeof input !== "string" || !input.trim()) {
     return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
   }
-  if (responseFormat === "pcm") return createErrorResult(400, "PCM output is not supported; request WAV or MP3");
+  const adapter = provider === "codex" ? null : getTtsAdapter(provider);
+  if (responseFormat === "pcm" && !adapter?.supportsRawPcm) return createErrorResult(400, "PCM output is not supported; request WAV or MP3");
   if (upstreamFormat !== undefined && !TTS_UPSTREAM_FORMATS.includes(upstreamFormat)) return createErrorResult(400, "Invalid upstream_response_format");
   const layout = pcmLayout(upstreamFormat);
   const upstreamCodec = layout ? "pcm" : upstreamFormat;
@@ -73,13 +74,12 @@ export async function handleTtsCore({ provider, model, input, credentials, respo
       return createTtsResponse(output.toString("base64"), format, responseFormat);
     }
     // Special-case adapters (google-tts, edge-tts, local-device, elevenlabs, openai, openrouter, gemini, xiaomi-mimo)
-    const adapter = getTtsAdapter(provider);
     if (adapter) {
       if (upstreamFormat && !adapter.supportsUpstreamFormat) return createErrorResult(400, "Upstream codec override is not supported by this adapter");
       const result = await adapter.synthesize(input.trim(), model, credentials, upstreamCodec || responseFormat, { language, style, options, voice, upstreamFormat: upstreamCodec, onUsage, signal, proxyOptions });
       // Adapter may return a full {success, response} (legacy) or {base64, format}
       if (result.success !== undefined) return result;
-      if (result.format === "pcm") {
+      if (result.format === "pcm" && responseFormat !== "pcm") {
         const pcm = Buffer.from(result.base64, "base64");
         const { rate, channels } = layout || pcmLayout("pcm");
         if (!pcm.length || pcm.length % (channels * 2) || pcm.length > 6 * 1024 * 1024) throw new Error("Invalid or oversized PCM audio");

@@ -5,7 +5,8 @@ const { getCredentials, proxyFetch } = vi.hoisted(() => ({
   proxyFetch: vi.fn(),
 }));
 
-vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: false }) }));
+vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: false }), getCustomModels: async () => [] }));
+vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: vi.fn(async () => {}) }));
 vi.mock("@/sse/services/auth.js", () => ({
   extractApiKey: vi.fn(),
   isValidApiKey: vi.fn(),
