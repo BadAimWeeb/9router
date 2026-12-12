@@ -865,9 +865,6 @@ export default function APIPageClient({ machineId }) {
     return fullKey.slice(0, 6) + "•".repeat(fullKey.length - 10) + fullKey.slice(-4);
   };
 
-  // Stable fingerprint of a key's prompt override, used to remount the editor
-  // when the saved value changes (including from another tab).
-  const overrideFingerprint = (o) => (o ? `${o.enabled ? 1 : 0}:${(o.prompt || "").length}` : "global");
 
   const toggleKeyVisibility = (keyId) => {
     setVisibleKeys(prev => {
@@ -1297,7 +1294,6 @@ export default function APIPageClient({ machineId }) {
                     </p>
                   </div>
                   <KeyPromptOverrideControls
-                    key={`${key.id}:${overrideFingerprint(key.customPromptOverride)}`}
                     apiKey={key}
                     onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
                   />

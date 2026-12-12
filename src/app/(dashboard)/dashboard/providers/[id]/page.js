@@ -19,7 +19,6 @@ import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
-import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import OpenRouterUpstreamProvider from "./OpenRouterUpstreamProvider";
 import ConnectionRow from "./ConnectionRow";
@@ -186,9 +185,11 @@ export default function ProviderDetailPage() {
   const supportsReconnect = isOAuth && !RECONNECT_UNSUPPORTED_PROVIDERS.has(providerId);
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
+  const providerAlias = getProviderAlias(providerId);
   const isAlibabaStudio = providerId === ALIBABA_STUDIO_PROVIDER;
   const studioCatalogConnection = isAlibabaStudio
     ? (connections.find((item) => item.id === studioCatalogConnectionId && item.isActive !== false) || connections.find((item) => item.isActive !== false)) : null;
+  const activeConnectionId = (studioCatalogConnection || connections.find((item) => item.isActive !== false))?.id;
   const studioCatalogRegion = studioCatalogConnection && getAlibabaStudioRegion(studioCatalogConnection.providerSpecificData?.region);
   const regionalStudioCatalog = studioCatalogRegion && studioCatalogRegion.id !== ALIBABA_STUDIO_DEFAULT_REGION;
   const studioRouteModel = (id) => studioCatalogRegion ? formatAlibabaStudioModel(studioCatalogRegion.id, id) : id;
@@ -196,13 +197,15 @@ export default function ProviderDetailPage() {
   const studioCatalogKey = studioCatalogConnection ? `${studioCatalogConnection.id}:${studioCatalogConnection.updatedAt}:${studioCatalogRegion?.id}` : null;
   const catalogModels = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels !== null && (!isAlibabaStudio || (studioCatalogKey && studioLiveCatalogKey === studioCatalogKey))
     ? liveModels
-    : regionalStudioCatalog ? [] : applyQoderModelNames(staticModels, customModels, getProviderAlias(providerId));
-  const models = catalogModels.map((model) => ({
-    ...model,
-    displayName: modelDisplayNames[`${providerId}/${studioRouteModel(model.id)}`] || null,
-  }));
-  const providerAlias = getProviderAlias(providerId);
-  
+    : regionalStudioCatalog ? [] : applyQoderModelNames(staticModels, customModels, providerAlias);
+  const models = catalogModels.map((model) => {
+    const routeModel = studioRouteModel(model.id);
+    return {
+      ...model,
+      displayName: modelDisplayNames[`${providerAlias}/${routeModel}`]
+        || modelDisplayNames[`${providerId}/${routeModel}`] || model.displayName || null,
+    };
+  });
   const isOpenAICompatible = isOpenAICompatibleProvider(providerId);
   const isAnthropicCompatible = isAnthropicCompatibleProvider(providerId);
   const isCompatible = isOpenAICompatible || isAnthropicCompatible;
@@ -415,21 +418,16 @@ export default function ProviderDetailPage() {
   }, [providerId, isCompatible]);
 
   const handleUpdateNode = async (formData) => {
-    try {
-      const res = await fetch(`/api/provider-nodes/${providerId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setProviderNode(data.node);
-        await fetchConnections();
-        setShowEditNodeModal(false);
-      }
-    } catch (error) {
-      console.log("Error updating provider node:", error);
-    }
+    const res = await fetch(`/api/provider-nodes/${providerId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(formData),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not update the provider node.");
+    setProviderNode(data.node);
+    await fetchConnections();
+    setShowEditNodeModal(false);
   };
 
   const saveProviderStrategy = async (strategy, stickyLimit) => {
@@ -546,23 +544,23 @@ export default function ProviderDetailPage() {
       return;
     }
 
-    const connection = studioCatalogConnection || connections.find((item) => item.isActive !== false);
-    if (!connection?.id && providerId !== "pollinations") {
+    if (!activeConnectionId && providerId !== "pollinations") {
       setLiveModels(null);
       setLiveModelsError(null);
+      setRefreshingCatalog(false);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     const forceRefresh = forceCatalogRefresh.current;
     forceCatalogRefresh.current = false;
     const showCatalogError = ["zed", "cohere", "pollinations"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
     if (!forceRefresh) setLiveModels(null);
     setLiveModelsError(null);
-    fetch(`/api/providers/${connection?.id || providerId}/models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store" })
+    fetch(`/api/providers/${activeConnectionId || providerId}/models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store", signal: controller.signal })
       .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => null) }))
       .then(({ ok, data }) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (ok && Array.isArray(data?.models) && (data.models.length > 0 || ["cohere", "pollinations"].includes(providerId))) {
           if (isAlibabaStudio) setStudioLiveCatalogKey(studioCatalogKey);
           setLiveModels(data.models);
@@ -576,15 +574,15 @@ export default function ProviderDetailPage() {
         }
       })
       .catch(() => {
-        if (!cancelled && showCatalogError) {
+        if (!controller.signal.aborted && showCatalogError) {
           if (!forceRefresh) setLiveModels(null);
           setLiveModelsError("Failed to reach the model catalog.");
         }
       })
-      .finally(() => { if (!cancelled) setRefreshingCatalog(false); });
+      .finally(() => { if (!controller.signal.aborted) setRefreshingCatalog(false); });
 
-    return () => { cancelled = true; };
-  }, [providerId, connections, catalogRefresh, studioCatalogConnection, studioCatalogKey, isAlibabaStudio]);
+    return () => controller.abort();
+  }, [providerId, activeConnectionId, catalogRefresh, studioCatalogKey, isAlibabaStudio]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
@@ -628,22 +626,17 @@ export default function ProviderDetailPage() {
   // `transport` pins a realtime STT dispatch marker (shared whitelist
   // STT_TRANSPORT_META); the API only honours it on type "stt" records.
   const handleAddCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias, caps, transport, name) => {
-    try {
-      const res = await fetch("/api/models/custom", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(name ? { name } : {}), ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }),
-      });
-      if (res.ok) {
-        await fetchCustomModels();
-        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
-      } else {
-        const data = await res.json();
-        alert(data.error || "Failed to add custom model");
-      }
-    } catch (error) {
-      console.log("Error adding custom model:", error);
+    const res = await fetch("/api/models/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(name ? { name } : {}), ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || "Failed to add custom model");
     }
+    await fetchCustomModels();
+    window.dispatchEvent(new CustomEvent("customModelChanged"));
   };
 
   const handleDeleteCustomModel = async (modelId, type = "llm", providerAliasOverride = providerStorageAlias) => {
@@ -691,7 +684,7 @@ export default function ProviderDetailPage() {
     const response = await fetch("/api/models/display-name", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ providerAlias: providerId, id: modelId, displayName }),
+      body: JSON.stringify({ providerAlias, id: modelId, displayName }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Failed to rename model");
@@ -721,50 +714,23 @@ export default function ProviderDetailPage() {
         return;
       }
 
-      if (providerId === "qoder" || providerId === "qoder-cn") {
-        for (const model of models) {
-          const id = model.id?.replace(/^(qoder-cn|qoder)\//, "");
-          if (!id) continue;
-          const saved = await fetch("/api/models/custom", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ providerAlias: providerStorageAlias, id, type: "llm", name: model.name || id }),
-          });
-          if (!saved.ok) {
-            const error = await saved.json();
-            throw new Error(error.error || "Failed to save model");
-          }
-        }
-        await fetchCustomModels();
-        window.dispatchEvent(new CustomEvent("customModelChanged"));
-        alert(translate("Successfully updated") + ` ${models.length} ` + translate("models"));
-        return;
-      }
-
-      let importedCount = 0;
       for (const model of models) {
-        const modelId = model.id || model.name;
-        if (!modelId) continue;
-        
-        // Qoder model ID format may be "qoder/auto", "qoder-cn/auto" or "auto",
-        // need to remove the provider prefix before storing.
-        const cleanModelId = modelId.replace(/^(qoder-cn|qoder)\//, "");
-        const alreadyExists = customModels.some(
-          (entry) => entry.providerAlias === providerStorageAlias && entry.id === cleanModelId && (entry.kind || entry.type || "llm") === "llm"
-        ) || Object.values(modelAliases).includes(`${providerStorageAlias}/${cleanModelId}`);
-        if (alreadyExists) {
-          continue;
+        const id = model.id?.replace(/^(qoder-cn|qoder)\//, "");
+        if (!id) continue;
+        const saved = await fetch("/api/models/custom", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerAlias: providerStorageAlias, id, type: "llm", name: model.name || id }),
+        });
+        if (!saved.ok) {
+          const error = await saved.json();
+          throw new Error(error.error || "Failed to save model");
         }
+      }
+      await fetchCustomModels();
+      window.dispatchEvent(new CustomEvent("customModelChanged"));
+      alert(translate("Successfully updated") + ` ${models.length} ` + translate("models"));
 
-        await handleAddCustomModel(cleanModelId, "llm", providerStorageAlias);
-        importedCount += 1;
-      }
-      
-      if (importedCount === 0) {
-        alert(translate("All models already exist, no new models added"));
-      } else {
-        alert(translate("Successfully added") + ` ${importedCount} ` + translate("models"));
-      }
     } catch (error) {
       console.log("Error importing Qoder models:", error);
       alert(translate("Error fetching models") + ": " + error.message);
@@ -1309,7 +1275,6 @@ export default function ProviderDetailPage() {
           customModels={customModels}
           copied={copied}
           onCopy={copy}
-          onSetAlias={handleSetAlias}
           onDeleteAlias={handleDeleteAlias}
           onAddCustomModel={(modelId, type, providerAliasOverride, caps, transport, name) => handleAddCustomModel(modelId, type || "llm", providerAliasOverride || providerStorageAlias, caps, transport, name)}
           onEditCustomModel={(modelId, caps) => handleEditCustomModel(modelId, caps)}
@@ -1337,6 +1302,9 @@ export default function ProviderDetailPage() {
       builtInModels: regionalStudioCatalog ? models.map((model) => ({ ...model, id: studioRouteModel(model.id) })) : models,
       type: "llm",
     });
+    const customRecords = new Map(customModels
+      .filter((model) => model.providerAlias === providerStorageAlias && getModelKind(model, "llm") === "llm")
+      .map((model) => [model.id, model]));
 
     const upstreamProvider = (modelId) => providerId === "openrouter" && Object.hasOwn(upstreamProviderDefaults, modelId)
       ? upstreamProviderDefaults[modelId] : undefined;
@@ -1347,7 +1315,7 @@ export default function ProviderDetailPage() {
         {customModelRows.map((model) => (
           <ModelRow
             key={`${model.source}-${model.fullModel}`}
-            model={{ id: model.id, name: model.name, displayName: model.displayName }}
+            model={customRecords.get(model.id) || model}
             fullModel={`${providerDisplayAlias}/${model.id}`}
             onRename={model.source === "custom" ? (displayName) => handleRenameCustomModel(model.id, displayName) : undefined}
             alias={model.alias}
@@ -1385,7 +1353,7 @@ export default function ProviderDetailPage() {
               key={model.id}
               model={model}
               fullModel={`${providerDisplayAlias}/${routeModel}`}
-              onRename={staticModels.some((staticModel) => staticModel.id === model.id) ? (displayName) => handleRenameModel(model.id, displayName) : undefined}
+              onRename={!regionalStudioCatalog && staticModels.some((staticModel) => staticModel.id === model.id) ? (displayName) => handleRenameModel(model.id, displayName) : undefined}
               alias={existingAlias}
               copied={copied}
               onCopy={copy}
@@ -1469,7 +1437,11 @@ export default function ProviderDetailPage() {
                         ...(typeof m.isReasoning === "boolean" ? { reasoning: m.isReasoning } : {}),
                         ...caps,
                       };
-                      await handleAddCustomModel(m.id, "llm", providerStorageAlias, Object.keys(reportedCaps).length ? reportedCaps : undefined, undefined, m.name);
+                      try {
+                        await handleAddCustomModel(m.id, "llm", providerStorageAlias, Object.keys(reportedCaps).length ? reportedCaps : undefined, undefined, m.name);
+                      } catch (error) {
+                        alert(error.message);
+                      }
                     }}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
                     title={`${m.name} · ${(m.contextLength / 1000).toFixed(0)}k ctx`}
@@ -1791,7 +1763,7 @@ export default function ProviderDetailPage() {
                   )}
                 </div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {hasDualAuthModes ? (
                   <>
                     <Button size="sm" icon="lock" variant="secondary" onClick={triggerOAuthConnection}>
@@ -1950,11 +1922,11 @@ export default function ProviderDetailPage() {
       {/* Models */}
       <Card>
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h2 className="flex h-9 items-center text-lg font-semibold">
               {"Available Models"}
             </h2>
-            {studioCatalogConnection && <Select aria-label="Studio model catalog connection" value={studioCatalogConnection.id}
+            {studioCatalogConnection && <Select aria-label="Studio model catalog connection" className="min-w-0 max-w-full" value={studioCatalogConnection.id}
               onChange={(event) => { setLiveModels(null); setStudioCatalogConnectionId(event.target.value); }}
               options={connections.filter((item) => item.isActive !== false).map((item) => ({ value: item.id,
                 label: `${item.name} (${getAlibabaStudioRegion(item.providerSpecificData?.region)?.label || "Unknown region"})` }))} />}
@@ -1986,7 +1958,7 @@ export default function ProviderDetailPage() {
             ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => studioRouteModel(m.id));
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id) && !(regionalStudioCatalog && disabledModelIds.includes(splitAlibabaStudioModel(id).model)));
             return (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {ALIBABA_CATALOG_PROVIDERS.includes(providerId) && connections.some((item) => item.isActive !== false) && (
                   <Button size="sm" variant="secondary" icon="refresh" loading={refreshingCatalog} onClick={() => {
                     forceCatalogRefresh.current = true;
@@ -2153,11 +2125,12 @@ export default function ProviderDetailPage() {
       )}
       {!isCompatible && (
         <AddCustomModelModal
+          key={`${providerId}:${activeConnectionId || ""}`}
           isOpen={showAddCustomModel}
           providerAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
           providerId={providerId}
-          connectionId={studioCatalogConnection?.id || connections.find((connection) => connection.isActive !== false)?.id}
+          connectionId={activeConnectionId}
           modelPrefix={regionalStudioCatalog ? `${studioCatalogRegion.id}/` : ""}
           existingModels={customModels.filter((model) => model.providerAlias === providerStorageAlias && isCurrentStudioModel(model.id)).map((model) => regionalStudioCatalog ? { ...model, id: splitAlibabaStudioModel(model.id).model } : model)}
           onSave={async (modelId, type, caps, transport, metadata) => {

@@ -12,10 +12,14 @@ const resultsPath = process.argv[2];
 if (!resultsPath) { console.error("Missing results.json path"); process.exit(2); }
 
 const r = JSON.parse(readFileSync(resultsPath, "utf8"));
-const nowFails = r.testResults.flatMap(f =>
-  f.assertionResults.filter(a => a.status === "failed")
-    .map(a => f.name.split("/app/")[1] + " :: " + a.fullName)
-);
+const nowFails = r.testResults.flatMap((suite) => {
+  const name = suite.name.replaceAll("\\", "/");
+  const path = name.slice(Math.max(0, name.lastIndexOf("/tests/") + 1));
+  const failures = suite.assertionResults.filter((test) => test.status === "failed")
+    .map((test) => `${path} :: ${test.fullName}`);
+  if (suite.status === "failed" && failures.length === 0) failures.push(`${path} :: <suite failed to load>`);
+  return failures;
+});
 
 // Regression = fails now BUT is not in the known-fails baseline
 const regressions = nowFails.filter(f => !knownFails.has(f));

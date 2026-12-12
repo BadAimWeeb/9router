@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import { cn } from "@/shared/utils/cn";
 import Button from "./Button";
 
+const openDialogs = [];
+
 // Shared dialog behavior: Escape, focus trap/restore and scroll lock.
 export function useDialogBehavior({ isOpen, onClose, panelRef }) {
   const onCloseRef = useRef(onClose);
@@ -16,19 +18,16 @@ export function useDialogBehavior({ isOpen, onClose, panelRef }) {
     if (!isOpen) return;
     const panel = panelRef.current;
     const previouslyFocused = document.activeElement;
-    const bodyOverflow = document.body.style.overflow;
-    const scrollRegion = document.querySelector(".lg-scroll-region");
-    const regionOverflow = scrollRegion?.style.overflow;
-
-    document.body.style.overflow = "hidden";
+    const dialog = { panel, previouslyFocused };
+    openDialogs.push(dialog);
     document.documentElement.classList.add("lg-scroll-locked");
-    if (scrollRegion) scrollRegion.style.overflow = "hidden";
 
-    const selector = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const selector = 'a[href], button, textarea, input, select, [tabindex]';
     const getFocusable = () => Array.from(panel?.querySelectorAll(selector) || [])
-      .filter((el) => el.getClientRects().length > 0);
+      .filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
 
     const focusFirst = () => {
+      if (openDialogs.at(-1) !== dialog || panel?.contains(document.activeElement)) return;
       const first = getFocusable()[0];
       if (first) first.focus();
       else panel?.focus();
@@ -36,6 +35,7 @@ export function useDialogBehavior({ isOpen, onClose, panelRef }) {
     const timer = window.setTimeout(focusFirst, 0);
 
     const handleKeyDown = (event) => {
+      if (openDialogs.at(-1) !== dialog || event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onCloseRef.current?.();
@@ -67,10 +67,19 @@ export function useDialogBehavior({ isOpen, onClose, panelRef }) {
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = bodyOverflow;
-      document.documentElement.classList.remove("lg-scroll-locked");
-      if (scrollRegion) scrollRegion.style.overflow = regionOverflow || "";
-      if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
+      const index = openDialogs.indexOf(dialog);
+      const nextDialog = openDialogs[index + 1];
+      openDialogs.splice(index, 1);
+      if (nextDialog) {
+        if (panel?.contains(nextDialog.previouslyFocused)) nextDialog.previouslyFocused = dialog.previouslyFocused;
+        return;
+      }
+      if (openDialogs.length === 0) document.documentElement.classList.remove("lg-scroll-locked");
+      if (dialog.previouslyFocused instanceof HTMLElement && dialog.previouslyFocused.isConnected) {
+        dialog.previouslyFocused.focus();
+      } else {
+        openDialogs.at(-1)?.panel?.focus();
+      }
     };
   }, [isOpen, panelRef]);
 }
@@ -105,6 +114,7 @@ export default function Modal({
       <div
         className="absolute inset-0 lg-scrim fade-in"
         onClick={closeOnOverlay ? onClose : undefined}
+        aria-hidden="true"
       />
 
       {/* Modal content */}
@@ -169,7 +179,7 @@ export function ConfirmModal({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!loading) onClose(); }}
       title={title}
       size="sm"
       footer={
@@ -185,7 +195,7 @@ export function ConfirmModal({
         </>
       }
     >
-      <p className="text-text-muted">{message}</p>
+      <div className="text-text-muted">{message}</div>
     </Modal>
   );
 }

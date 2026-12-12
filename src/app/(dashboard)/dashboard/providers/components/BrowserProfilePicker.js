@@ -1,13 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { Button } from "@/shared/components";
+import { useEffect, useRef, useState } from "react";
+import { Button, Input, Select } from "@/shared/components";
 
 const iconClass = "h-9 w-9 shrink-0 !p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
-const inputClass = "h-9 min-w-0 rounded-[10px] border border-border bg-surface px-3 text-sm text-text-main outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-50";
 
 export default function BrowserProfilePicker({ value, onChange, disabled = false, onAvailabilityChange }) {
-  const id = useId();
   const [profiles, setProfiles] = useState([]);
   const [action, setAction] = useState("");
   const [name, setName] = useState("");
@@ -98,26 +96,22 @@ export default function BrowserProfilePicker({ value, onChange, disabled = false
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
-        <label htmlFor={id} className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs font-medium text-text-muted">
-          Browser profile
-          <select id={id} value={value} disabled={disabled || pending || !profiles.length} onChange={(event) => onChange(event.target.value)} className={`${inputClass} w-full`}>
-            {!profiles.length && <option value={value}>{value} — profiles unavailable</option>}
-            {profiles.map((profile) => <option key={profile.name} value={profile.name}>{profile.name}{profile.busy ? " — in use" : ""}</option>)}
-          </select>
-        </label>
+        <Select label="Browser profile" className="min-w-0 flex-1" selectClassName="h-9 py-0"
+          value={value} disabled={disabled || pending || !profiles.length} onChange={(event) => onChange(event.target.value)}
+          options={profiles.length ? profiles.map((profile) => ({ value: profile.name, label: `${profile.name}${profile.busy ? " — in use" : ""}` }))
+            : [{ value, label: `${value} — profiles unavailable` }]} />
         <Button type="button" variant="secondary" icon="add" className={iconClass} aria-label="Create browser profile" title="Create browser profile" disabled={disabled || pending} onClick={() => { setAction("create"); setName(""); setError(""); }} />
         <Button type="button" variant="ghost" icon="edit" className={iconClass} aria-label="Rename browser profile" title={value === "default" ? "The default profile cannot be renamed" : selected?.busy ? "Stop the browser before renaming this profile" : "Rename browser profile"} disabled={disabled || pending || protectedProfile} onClick={() => { setAction("rename"); setName(value); setError(""); }} />
         <Button type="button" variant="ghost" icon="delete" className={iconClass} aria-label="Delete browser profile" title={value === "default" ? "The default profile cannot be deleted" : selected?.busy ? "Stop the browser before deleting this profile" : "Delete browser profile"} disabled={disabled || pending || protectedProfile} onClick={() => { setAction("delete"); setError(""); }} />
       </div>
       {action && !disabled && (action === "create" || !selected?.busy) && (
-        <form onSubmit={mutate} className="space-y-3 rounded-[10px] border border-border bg-surface-2 p-3">
+        <form onSubmit={mutate} className="space-y-3 rounded-[14px] p-3 lg-inset">
           {action === "delete" ? <p className="text-sm text-text-main">Delete <strong className="break-all">{value}</strong>? This permanently removes this profile’s signed-in browser data, including cookies and saved sessions. This cannot be undone.</p> : (
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-text-muted">{action === "create" ? "New profile name" : "Rename profile"}
-              <input autoFocus required maxLength={40} pattern="[a-zA-Z0-9_-]+" title="Use 1–40 letters, numbers, hyphens, or underscores" value={name} onChange={(event) => setName(event.target.value)} disabled={pending} className={inputClass} autoComplete="off" />
-              <span className="font-normal">1–40 letters, numbers, hyphens, or underscores.</span>
-            </label>
+            <Input label={action === "create" ? "New profile name" : "Rename profile"} autoFocus required maxLength={40}
+              pattern={"[a-zA-Z0-9_\\-]+"} hint="1–40 letters, numbers, hyphens, or underscores."
+              value={name} onChange={(event) => setName(event.target.value)} disabled={pending} autoComplete="off" />
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="submit" size="sm" variant={action === "delete" ? "danger" : "primary"} loading={pending} disabled={action !== "create" && protectedProfile}>{action === "create" ? "Create profile" : action === "rename" ? "Save name" : "Delete profile permanently"}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setAction("")}>Cancel</Button>
           </div>

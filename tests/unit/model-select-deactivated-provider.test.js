@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import fs from "node:fs";
+import { buildModelGroups } from "@/shared/utils/selectableModels.js";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus.js";
 
 describe("getDeactivatedProviderIds", () => {
@@ -43,24 +43,14 @@ describe("getDeactivatedProviderIds", () => {
   });
 });
 
-describe("ModelSelectModal source verification for deactivated providers", () => {
-  const fileUrl = new URL("../../src/shared/components/ModelSelectModal.js", import.meta.url);
-  const src = fs.readFileSync(fileUrl, "utf-8");
+describe("dashboard model groups hide paused providers", () => {
+  it("hides a paused compatible node even when registered models exist", () => {
+    const id = "openai-compatible-chat-1";
+    const providerNodes = [{ id, prefix: "local" }];
+    const customModels = [{ providerAlias: id, id: "my-model" }];
+    const allConnections = [{ provider: id, isActive: false }];
 
-  it("imports and uses getDeactivatedProviderIds", () => {
-    expect(src).toContain("getDeactivatedProviderIds");
-    expect(src).toContain("deactivatedProviderIds");
-  });
-
-  it("filters compatibleNodeIds by !deactivatedProviderIds.has(alias)", () => {
-    expect(src).toMatch(/!deactivatedProviderIds\.has\(alias\)/);
-  });
-
-  it("filters providerIdsToShow by !deactivatedProviderIds.has(id)", () => {
-    expect(src).toMatch(/!deactivatedProviderIds\.has\(id\)/);
-  });
-
-  it("fetches /api/providers on modal open", () => {
-    expect(src).toContain('fetch("/api/providers")');
+    expect(buildModelGroups({ providerNodes, customModels })[id].models[0].value).toBe("local/my-model");
+    expect(buildModelGroups({ providerNodes, customModels, allConnections })[id]).toBeUndefined();
   });
 });

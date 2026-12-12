@@ -87,7 +87,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 
   // noAuth providers — no credential needed
   if (!CREDENTIALED_PROVIDERS.has(provider)) {
-    const result = await runSpeechInference(handleTtsCore, { provider, model, input: body.input, responseFormat, upstreamFormat, language, style, voice: body.voice, signal }, usageContext);
+    const result = await runSpeechInference(handleTtsCore, { provider, model, input: body.input, responseFormat, upstreamFormat, language, style, options: body, voice: body.voice, signal }, usageContext);
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "TTS failed");
   }
@@ -124,7 +124,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
     let result;
     try {
       if (provider === "codex") credentials = await checkAndRefreshToken(provider, credentials);
-      const proxyOptions = ["codex", "pollinations"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
+      const proxyOptions = ["codex", "pollinations", "xai"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
       const args = { provider, model, input: body.input, credentials, responseFormat, upstreamFormat, language, style, options: body, voice: body.voice, signal, proxyOptions };
       result = await runSpeechInference(handleTtsCore, args, usageContext);
       if (provider === "codex" && result.status === 401 && credentials.refreshToken && !signal.aborted) {
@@ -143,7 +143,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 
     if (result.status === 400) return result.response || errorResponse(result.status, result.error);
 
-    if (provider === "codex" && ([400, 503, 504].includes(result.status) || signal.aborted)) return result.response || errorResponse(result.status, result.error);
+    if (provider === "codex" && ([503, 504].includes(result.status) || signal.aborted)) return result.response || errorResponse(result.status, result.error);
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
     if (shouldFallback) {

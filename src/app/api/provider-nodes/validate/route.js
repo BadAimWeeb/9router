@@ -4,14 +4,7 @@ import { isLocalRequest } from "@/dashboardGuard";
 import { mergeCustomBody } from "open-sse/utils/customBody.js";
 
 // Fetch with timeout wrapper
-const fetchWithTimeout = (url, options, timeout = 10000) => {
-  return Promise.race([
-    fetch(url, options),
-    new Promise((_, reject) => 
-      setTimeout(() => reject(new Error("Request timeout")), timeout)
-    )
-  ]);
-};
+const fetchWithTimeout = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(10000) });
 
 // Validate URL format
 const isValidUrl = (url) => {
@@ -28,7 +21,7 @@ const getErrorMessage = (error) => {
   if (error.cause?.code === "ECONNREFUSED") return "Connection refused - provider node offline or unreachable";
   if (error.cause?.code === "ENOTFOUND") return "DNS lookup failed - invalid domain or network issue";
   if (error.cause?.code === "ETIMEDOUT") return "Connection timeout - provider node too slow";
-  if (error.message.includes("timeout")) return "Request timeout (>10s) - provider node not responding";
+  if (error.name === "TimeoutError") return "Request timeout (>10s) - provider node not responding";
   if (error.cause?.code === "CERT_HAS_EXPIRED") return "SSL certificate expired";
   if (error.cause?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") return "SSL certificate verification failed";
   if (error.cause?.code) return `Network error: ${error.cause.code}`;
@@ -38,25 +31,24 @@ const getErrorMessage = (error) => {
 // Get status-specific error message for /models endpoint
 const getModelsErrorMessage = (status) => {
   if (status === 401 || status === 403) return "API key unauthorized";
-  if (status === 404) return "/models endpoint not found - try chat validation with model ID";
+  if (status === 404) return "/models endpoint not found - enter a model ID to test inference";
   if (status >= 500) return "Server error - try again later";
   return `Unexpected response (${status})`;
 };
 
-// Get status-specific error message for /chat/completions endpoint
-const getChatErrorMessage = (status) => {
+const getInferenceErrorMessage = (status) => {
   if (status === 401 || status === 403) return "API key unauthorized";
   if (status === 400) return "Invalid model or bad request";
-  if (status === 404) return "Chat endpoint not found";
+  if (status === 404) return "Inference endpoint not found";
   if (status >= 500) return "Server error - try again later";
-  return `Chat request failed (${status})`;
+  return `Inference request failed (${status})`;
 };
 
 // POST /api/provider-nodes/validate - Validate API key against base URL
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { baseUrl, apiKey, type, modelId, customBody } = body;
+    const { baseUrl, apiKey, type, apiType, modelId, customBody } = body;
 
     if (customBody !== undefined && (customBody === null || typeof customBody !== "object" || Array.isArray(customBody))) {
       return NextResponse.json({ error: "Custom body must be a JSON object" }, { status: 400 });
@@ -110,97 +102,39 @@ export async function POST(request) {
       });
     }
 
-    // Anthropic Compatible Validation
-    if (type === "anthropic-compatible") {
-      let normalizedBase = baseUrl.trim().replace(/\/$/, "");
-      if (normalizedBase.endsWith("/messages")) {
-        normalizedBase = normalizedBase.slice(0, -9);
-      }
-
-      const modelsUrl = `${normalizedBase}/models`;
-      const res = await fetchWithTimeout(modelsUrl, {
-        method: "GET",
-        headers: {
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-          "Authorization": `Bearer ${apiKey}`
-        }
-      });
-
-      if (res.ok) return NextResponse.json({ valid: true });
-
-      // Auth errors - no point trying chat fallback
-      if (res.status === 401 || res.status === 403) {
-        return NextResponse.json({ valid: false, error: "API key unauthorized" });
-      }
-
-      // Fallback: try chat/completions if modelId provided
-      if (modelId) {
-        const chatRes = await fetchWithTimeout(`${normalizedBase}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": "2023-06-01"
-          },
-          body: JSON.stringify(mergeCustomBody({
-            model: modelId,
-            messages: [{ role: "user", content: "ping" }],
-            max_tokens: 1,
-          }, customBody))
-        });
-        if (chatRes.ok) {
-          return NextResponse.json({ valid: true, method: "chat" });
-        }
-        return NextResponse.json({
-          valid: false,
-          error: getChatErrorMessage(chatRes.status),
-          method: "chat"
-        });
-      }
-
-      return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
+    const isAnthropic = type === "anthropic-compatible";
+    const isResponses = !isAnthropic && apiType === "responses";
+    let normalizedBase = baseUrl.trim().replace(/\/$/, "");
+    if (isAnthropic && normalizedBase.endsWith("/messages")) {
+      normalizedBase = normalizedBase.slice(0, -"/messages".length);
+    }
+    const headers = {
+      Authorization: `Bearer ${apiKey}`,
+      ...(isAnthropic ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : {}),
+    };
+    const model = modelId?.trim();
+    if (!model) {
+      const response = await fetchWithTimeout(`${normalizedBase}/models`, { headers });
+      return NextResponse.json(response.ok
+        ? { valid: true }
+        : { valid: false, error: getModelsErrorMessage(response.status) });
     }
 
-    // OpenAI Compatible Validation (Default)
-    const modelsUrl = `${baseUrl.replace(/\/$/, "")}/models`;
-    const res = await fetchWithTimeout(modelsUrl, {
-      headers: { "Authorization": `Bearer ${apiKey}` },
+    // An explicit model checks the selected inference protocol and the custom body,
+    // even if the upstream also offers a working /models endpoint.
+    const method = isAnthropic ? "messages" : isResponses ? "responses" : "chat";
+    const path = method === "chat" ? "chat/completions" : method;
+    const input = isResponses
+      ? { model, input: "ping" }
+      : { model, messages: [{ role: "user", content: "ping" }], max_tokens: 1 };
+    const response = await fetchWithTimeout(`${normalizedBase}/${path}`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(mergeCustomBody(input, customBody)),
     });
-
-    if (res.ok) return NextResponse.json({ valid: true });
-
-    // Auth errors - no point trying chat fallback
-    if (res.status === 401 || res.status === 403) {
-      return NextResponse.json({ valid: false, error: "API key unauthorized" });
-    }
-
-    // Fallback: try chat/completions if modelId provided
-    if (modelId) {
-      const chatRes = await fetchWithTimeout(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(mergeCustomBody({
-          model: modelId,
-          messages: [{ role: "user", content: "ping" }],
-          max_tokens: 1,
-        }, customBody))
-      });
-      if (chatRes.ok) {
-        return NextResponse.json({ valid: true, method: "chat" });
-      }
-      return NextResponse.json({
-        valid: false,
-        error: getChatErrorMessage(chatRes.status),
-        method: "chat"
-      });
-    }
-
-    return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
+    return NextResponse.json(response.ok
+      ? { valid: true, method }
+      : { valid: false, method, error: getInferenceErrorMessage(response.status) });
   } catch (error) {
     const errorMessage = getErrorMessage(error);
     console.error("Error validating provider node:", {
