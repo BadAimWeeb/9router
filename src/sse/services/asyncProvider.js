@@ -15,7 +15,7 @@ const ROOTS = new Map([
 const CORS = { "Access-Control-Allow-Origin": "*" };
 
 export function asyncError(status, message) {
-  return errorResponse(status, message, { "Cache-Control": "no-store" });
+  return errorResponse(status, message, { "Cache-Control": "no-store", "x-should-retry": "false" });
 }
 
 export function asyncJson(data, status = 200) {
@@ -41,13 +41,13 @@ export async function authenticateAsync(request) {
 export async function authorizeAsyncSubmission(auth, provider, model = null) {
   if (!ROOTS.has(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
   if (auth.key.limit) return asyncError(403, "API keys with a spending or token limit cannot submit asynchronous jobs.");
-  return model === null ? null : enforceKeyAccessResolved(auth.access, `${provider}/${model}`, provider, model);
+  return model === null ? null : enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
 }
 
 export async function selectAsyncConnection(auth, provider, model = null) {
   const denied = await authorizeAsyncSubmission(auth, provider, model);
   if (denied) return denied;
-  const selected = await getProviderCredentials(provider, null, model, { authType: "apikey" });
+  const selected = await getProviderCredentials(provider, null, model, { authType: "apikey", quiet: true });
   if (selected?.allRateLimited) return asyncError(429, `No ${provider} account is currently available.`);
   if (!selected?.apiKey) return asyncError(503, `No active ${provider} API-key connection is configured.`);
   return { ...selected, id: selected.connectionId, provider };
