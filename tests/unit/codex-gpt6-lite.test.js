@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodexExecutor } from "../../open-sse/executors/codex.js";
 import { getModelsByProviderId } from "../../open-sse/config/providerModels.js";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
-import { getPricingForModel } from "../../open-sse/providers/pricing.js";
+import { calculateCostFromTokens, getPricingForModel } from "../../open-sse/providers/pricing.js";
 import { getThinkingLevels } from "../../open-sse/providers/thinkingLevels.js";
 import * as proxyFetchModule from "../../open-sse/utils/proxyFetch.js";
 
 const credentials = { connectionId: "fixture", accessToken: "fixture-token" };
 afterEach(() => vi.restoreAllMocks());
-it.each(["codex", "cx"])("preserves GPT-6.2 suffix capabilities and pricing on %s", (provider) => {
-  for (const [model, contextWindow] of [["gpt-6.2-sol", 500000], ["gpt-6.2-astra", 272000]]) {
+it.each(["codex", "cx"])("preserves GPT-6.2 and 6.3 suffix capabilities and pricing on %s", (provider) => {
+  for (const [model, contextWindow] of [["gpt-6.2-sol", 500000], ["gpt-6.2-astra", 272000], ["gpt-6.3-astra", 272000]]) {
     for (const level of ["low", "medium", "high", "xhigh", "max"]) {
       expect(getCapabilitiesForModel(provider, `${model}(${level})`).contextWindow).toBe(contextWindow);
       expect(getPricingForModel(provider, `${model}(${level})`)).toEqual(getPricingForModel(provider, model));
@@ -18,8 +18,18 @@ it.each(["codex", "cx"])("preserves GPT-6.2 suffix capabilities and pricing on %
   }
 });
 
+it.each([
+  ["gpt-6.2-sol", 2, 4],
+  ["gpt-6.2-astra", 8, 16],
+  ["gpt-6.3-astra", 8, 16],
+])("bills %s at the long-context rate only above 272K input tokens", (model, standard, extended) => {
+  const pricing = getPricingForModel("codex", model);
+  expect(calculateCostFromTokens({ prompt_tokens: 272000 }, pricing)).toBeCloseTo(0.272 * standard);
+  expect(calculateCostFromTokens({ prompt_tokens: 272001 }, pricing)).toBeCloseTo(0.272001 * extended);
+});
+
 describe("Codex GPT-6 Sol/Luna transport", () => {
-  it.each(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"])("lists %s with Codex capabilities", (model) => {
+  it.each(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"])("lists %s with Codex capabilities", (model) => {
     const entry = getModelsByProviderId("codex").find((item) => item.id === model);
     expect(entry?.responsesLite).toBe(true);
     expect(entry?.thinkingLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
@@ -50,7 +60,7 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
     expect(getPricingForModel("codex", "gpt-6.1-terra")).toMatchObject({ input: 1, cached: 0.05, cache_creation: 1.25, output: 5 });
   });
 
-  it.each(["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-sol-1m"])("sends %s with the Lite header and shape", (model) => {
+  it.each(["gpt-6.3-astra", "gpt-6.3-astra-1m", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-sol-1m"])("sends %s with the Lite header and shape", (model) => {
     const executor = new CodexExecutor();
     const body = executor.transformRequest(model, {
       model, input: "hello", reasoning: { effort: "ultra" },
@@ -232,8 +242,8 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
     const body = JSON.parse(options.body);
     expect(url).toBe("https://chatgpt.com/backend-api/codex/responses");
     expect(options.headers["x-openai-internal-codex-responses-lite"]).toBe("true");
-    expect(options.headers.version).toBe("0.167.1");
-    expect(options.headers["User-Agent"]).toBe("codex_cli_rs/0.167.1");
+    expect(options.headers.version).toBe("0.177.1");
+    expect(options.headers["User-Agent"]).toBe("codex_cli_rs/0.177.1");
     expect(body.model).toBe("gpt-6-luna");
     expect(body.instructions).toBe("");
     expect(body.input[0].type).toBe("additional_tools");

@@ -111,8 +111,8 @@
     "format": "openai-responses",
     "headers": {
       "originator": "codex_cli_rs",
-      "User-Agent": "codex_cli_rs/0.167.1",
-      "version": "0.167.1"
+      "User-Agent": "codex_cli_rs/0.177.1",
+      "version": "0.177.1"
     }
   },
   "cohere": {

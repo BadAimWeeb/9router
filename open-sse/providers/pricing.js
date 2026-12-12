@@ -109,6 +109,11 @@ export const MODEL_PRICING = {
   "gpt-6.1-terra":                { input: 1.00,  output: 5.00,  cached: 0.05,  reasoning: 5.00,   cache_creation: 1.25  },
   "gpt-6-sol":                    { input: 2.00,  output: 10.00, cached: 0.20,  reasoning: 10.00,  cache_creation: 2.50  },
   "gpt-6-luna":                   { input: 0.10,  output: 0.50,  cached: 0.01,  reasoning: 0.50,   cache_creation: 0.125 },
+  // GPT-6.2 / 6.3 (developers.openai.com/api/docs/pricing): Standard rates, with the
+  // long-context tier above 272K input tokens.
+  "gpt-6.3-astra":                { input: 8.00,  output: 40.00, cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00, long_context: { threshold: 272000, input: 16.00, output: 60.00, cached: 0.80, reasoning: 60.00, cache_creation: 20.00 } },
+  "gpt-6.2-astra":                { input: 8.00,  output: 40.00, cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00, long_context: { threshold: 272000, input: 16.00, output: 60.00, cached: 0.80, reasoning: 60.00, cache_creation: 20.00 } },
+  "gpt-6.2-sol":                  { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50,  long_context: { threshold: 272000, input: 4.00,  output: 15.00, cached: 0.20, reasoning: 15.00, cache_creation: 5.00 } },
   "o1":                           { input: 15.00, output: 60.00, cached: 7.50,  reasoning: 90.00,  cache_creation: 15.00 },
   "o1-mini":                      { input: 3.00,  output: 12.00, cached: 1.50,  reasoning: 18.00,  cache_creation: 3.00  },
 
@@ -219,12 +224,14 @@ const minimaxApiPricing = {
 export const PROVIDER_PRICING = {
   minimax: minimaxApiPricing,
   "minimax-cn": minimaxApiPricing,
-  // https://developers.openai.com/api/docs/pricing — Standard, <=272K input,
-  // USD/1M tokens; cache_creation is the 30m write rate. Long-context, Batch,
-  // Fast and Ultrafast rates differ. These are not Codex OAuth prices.
   openai: {
-    "gpt-6.2-sol": { input: 2.00, output: 10.00, cached: 0.10, reasoning: 10.00, cache_creation: 2.50 },
-    "gpt-6.2-astra": { input: 8.00, output: 40.00, cached: 0.40, reasoning: 40.00, cache_creation: 10.00 },
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+  },
+  codex: {
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+    "gpt-6.3-astra": MODEL_PRICING["gpt-6.3-astra"],
   },
   // GitHub Copilot (gh) — explicit override, matches canonical gpt-5.3-codex rate
   gh: {
@@ -475,7 +482,7 @@ export function getPricingForModel(provider, model) {
     if (upstreamModelId) {
       return getPricingForModel("codex", upstreamModelId) ?? getPricingForModel("openai", upstreamModelId);
     }
-    const normalized = baseModel.replace(/^(gpt-6\.2-(?:sol|astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
+    const normalized = baseModel.replace(/^(gpt-6\.(?:2-(?:sol|astra)|3-astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
     if (normalized !== baseModel && MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
   }
 

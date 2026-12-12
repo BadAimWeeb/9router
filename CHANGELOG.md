@@ -1,6 +1,15 @@
 # Unreleased
 
-Next local beta: version set by the next release commit.
+- Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
+- Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.
+- Apply Standard and long-context pricing for GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra.
+- Keep queued Codex requests eligible for account failover even when the queue sends keep-alive events.
+- Add regional Alibaba Model Studio connections, console sign-in for quotas, and optional read-only Studio balance tracking.
+- Add System One routing preferences, improved Antigravity search snippets, and model display names and prices in `/v1/models`.
+- Refresh compatible-provider context sizes on reimport without overriding manual limits.
+- Prefer published model rates and distinguish upstream costs from estimates in usage reporting. Show cache-weighted OpenRouter input pricing and leave upstream selection automatic.
+- Refresh Alibaba chat model catalogs automatically, with a manual refresh option and a bundled fallback.
+- Fix saving per-key system prompts and show prices for Codex extended-context variants.
 
 ## Features
 - **Per-key token savers & system prompt**: the API Endpoint page gains two more per-key controls — a token-saver mode ("Follow global settings" or "Always off for this key": `tokenSaverOverride`, which disables RTK, headroom, caveman and ponytail for that key's requests regardless of global settings or the client `x-9router-token-saver` header) and a custom system prompt override (`customPromptOverride`, `{ enabled, prompt }` replaces the global custom prompt for that key; null follows global). Both persist in the apiKeys table (schema v5), round-trip through database backups, and are validated on `PUT /api/keys/[id]`.
