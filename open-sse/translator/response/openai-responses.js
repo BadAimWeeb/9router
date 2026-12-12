@@ -8,7 +8,8 @@ import { buildChunk } from "../concerns/chunk.js";
 import { buildUsage } from "../concerns/usage.js";
 import { fallbackToolCallId } from "../concerns/toolCall.js";
 import { reasoningDelta, extractReasoningText } from "../concerns/reasoning.js";
-import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
+import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, RESPONSES_MESSAGE_PHASE, RESPONSES_EVENT, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
+import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
 
 /**
  * Translate OpenAI chunk to Responses API events
@@ -551,14 +552,19 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     state.respToolArgsEmitted ??= new Set();
   }
 
-  // Text content delta
-  if (eventType === "response.output_text.delta") {
+  // A Chat Completions answer has no message phase. Keep explicit progress
+  // narration in the existing thinking lane, not mixed into answer text.
+  if (eventType === RESPONSES_EVENT.OUTPUT_ITEM_ADDED && data.item?.type === RESPONSES_ITEM.MESSAGE &&
+      data.item.phase === RESPONSES_MESSAGE_PHASE.COMMENTARY && data.item.id) {
+    (state.respCommentaryIds ??= new Set()).add(data.item.id);
+  }
+  if (eventType === RESPONSES_EVENT.OUTPUT_TEXT_DELTA) {
     const delta = data.delta || "";
     if (!delta) return null;
 
     return buildChunk(
       { id: state.chatId, created: state.created, model: state.model || MODEL_FALLBACK },
-      { content: delta }
+      state.respCommentaryIds?.has(data.item_id) ? reasoningDelta(delta) : { content: delta }
     );
   }
 
@@ -635,7 +641,7 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
   }
 
   // Response completed
-  if (eventType === "response.completed" || eventType === "response.done") {
+  if (eventType === "response.completed" || eventType === "response.done" || eventType === "response.incomplete") {
     // Extract usage from response.completed event
     const responseUsage = data.response?.usage;
     if (responseUsage && typeof responseUsage === "object") {
@@ -649,7 +655,9 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     }
     
     if (!state.finishReasonSent) {
-      const finishReason = computeFinishReason(state);
+      const reason = data.response?.incomplete_details?.reason;
+      const finishReason = reason === "content_filter" ? OPENAI_FINISH.CONTENT_FILTER
+        : reason === "max_output_tokens" ? OPENAI_FINISH.LENGTH : computeFinishReason(state);
 
       state.finishReasonSent = true;
       state.finishReason = finishReason; // Mark for usage injection in stream.js
@@ -680,11 +688,12 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
       state.error = error;
       state.finishReasonSent = true;
 
-      // Surface the error as an OpenAI-compatible error chunk
+      const isPolicyError = isResponsesPolicyError(error);
+      const message = error.message || (isPolicyError ? "Request blocked." : JSON.stringify(error));
       return buildChunk(
         { id: state.chatId || `chatcmpl-${Date.now()}`, created: state.created || Math.floor(Date.now() / 1000), model: state.model || MODEL_FALLBACK },
-        { content: `[Error] ${error.message || JSON.stringify(error)}` },
-        OPENAI_FINISH.STOP
+        isPolicyError ? { refusal: message } : { content: `[Error] ${message}` },
+        isPolicyError ? OPENAI_FINISH.CONTENT_FILTER : OPENAI_FINISH.STOP
       );
     }
     return null;

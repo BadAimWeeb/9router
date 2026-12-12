@@ -20,6 +20,7 @@ import { CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { CLAUDE_EVENT, CLAUDE_DELTA, RESPONSES_EVENT, RESPONSES_EVENT_PREFIX } from "../translator/schema/streamEvents.js";
 import { toOpenAIFinish } from "../translator/concerns/finishReason.js";
 import { FORMATS } from "../translator/formats.js";
+import { isResponsesPolicyError } from "../utils/responsesStreamHelpers.js";
 import { EMPTY_PEEK_DEADLINE_MS } from "../config/runtimeConfig.js";
 import { parseSSELine } from "../utils/streamHelpers.js";
 
@@ -72,7 +73,7 @@ function inspectClaudeEvent(obj) {
 
 // OpenAI Responses event. Tool calls are function_call / custom_tool_call output items or
 // their argument deltas. Terminal events: completed → stop; incomplete → content_filter
-// (no-retry) or length by incomplete_details.reason; failed → "failed" (retryable).
+// (no-retry) or length by incomplete_details.reason; non-policy failures may retry.
 const RESPONSES_TOOL_ITEMS = new Set([RESPONSES_ITEM.FUNCTION_CALL, RESPONSES_ITEM.CUSTOM_TOOL_CALL]);
 const RESPONSES_INCOMPLETE_FINISH = {
   [RESPONSES_INCOMPLETE_REASON.CONTENT_FILTER]: OPENAI_FINISH.CONTENT_FILTER,
@@ -100,7 +101,7 @@ function inspectResponsesEvent(obj) {
       finishReason = RESPONSES_INCOMPLETE_FINISH[obj.response?.incomplete_details?.reason] || RESPONSES_STATUS.INCOMPLETE;
       break;
     case RESPONSES_EVENT.FAILED:
-      finishReason = RESPONSES_STATUS.FAILED;
+      finishReason = isResponsesPolicyError(obj.response?.error || obj.error) ? OPENAI_FINISH.CONTENT_FILTER : RESPONSES_STATUS.FAILED;
       break;
   }
   return { content, finishReason };
