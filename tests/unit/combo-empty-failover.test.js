@@ -272,6 +272,13 @@ describe("inspectSSELine — OpenAI Responses client format", () => {
     expect(r).toMatchObject({ content: false, finishReason: "failed" });
     expect(isNoRetryFinish(r.finishReason)).toBe(false);
   });
+
+  it("does not rotate a blocked Responses request to another combo member", () => {
+    const event = { type: "response.failed", response: { error: { code: "misalignment_policy_violation" } } };
+    const { finishReason } = inspectSSELine(ev(event));
+    expect(finishReason).toBe("content_filter");
+    expect(isNoRetryFinish(finishReason)).toBe(true);
+  });
 });
 
 // Combos through the real combo.js, each member's Response built by the real streaming

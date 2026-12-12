@@ -393,6 +393,7 @@ export function isZeroContentResponse(data) {
     const hasReasoning = typeof msg?.reasoning_content === "string" ? msg.reasoning_content.trim().length > 0 : false;
 
     const finish = choice.finish_reason;
+    if (isNoRetryFinish(finish)) return false;
     const isNormalFinish = finish === "stop" || finish === "length" || finish === "tool_calls" || finish === "function_call";
 
     if (!hasContent && !hasToolCalls && !hasReasoning && (!isNormalFinish || finish === "in_progress" || finish === "incomplete")) {

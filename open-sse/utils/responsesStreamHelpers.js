@@ -7,6 +7,7 @@ const OPENAI_RESPONSES_TERMINAL_EVENTS = new Set([
   "response.completed",
   "response.done",
   "response.failed",
+  "response.incomplete",
   "error"
 ]);
 
@@ -20,7 +21,15 @@ export function isOpenAIResponsesTerminalEvent(eventName, chunk) {
   const type = getOpenAIResponsesEventName(eventName, chunk);
   if (OPENAI_RESPONSES_TERMINAL_EVENTS.has(type)) return true;
   const status = chunk?.response?.status;
-  return status === "completed" || status === "failed";
+  return status === "completed" || status === "failed" || status === "incomplete";
+}
+
+const RESPONSES_POLICY_CODES = new Set([
+  "content_filter", "content_policy_violation", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "cyber_policy",
+]);
+
+export function isResponsesPolicyError(error) {
+  return RESPONSES_POLICY_CODES.has(error?.code) || RESPONSES_POLICY_CODES.has(error?.type);
 }
 
 const sharedEncoder = new TextEncoder();
