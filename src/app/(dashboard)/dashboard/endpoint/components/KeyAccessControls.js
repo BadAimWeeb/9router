@@ -9,13 +9,12 @@ import { Toggle, ModelSelectModal } from "@/shared/components";
 export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict, inline = false }) {
   const access = apiKey.access || { restricted: false, allow: [] };
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [activeProviders, setActiveProviders] = useState([]);
   const [modelAliases, setModelAliases] = useState({});
   const [groups, setGroups] = useState([]);
   const [groupError, setGroupError] = useState("");
   const [groupBusy, setGroupBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => { loadGroups(); }, [apiKey.id]);
 
   const loadGroups = async () => {
     setGroupBusy(true);
@@ -31,6 +30,8 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
       setGroupBusy(false);
     }
   };
+
+  useEffect(() => { void loadGroups(); }, [apiKey.id]);
 
 
   const updateGroupLink = async (token, expand = false) => {
@@ -70,20 +71,24 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
   const openPicker = async (kind = "llm") => {
     setPickerOpen(kind);
     loadGroups();
-    // Same sources the combo editor feeds the picker with.
     try {
-      const [providersRes, aliasRes] = await Promise.all([fetch("/api/providers"), fetch("/api/models/alias")]);
-      if (providersRes.ok) setActiveProviders((await providersRes.json()).connections || []);
-      if (aliasRes.ok) setModelAliases((await aliasRes.json()).aliases || {});
+      const response = await fetch("/api/models/alias");
+      if (response.ok) setModelAliases((await response.json()).aliases || {});
     } catch (error) {
       console.log("Error loading picker data:", error);
     }
   };
 
   const setAllow = async (allow) => {
+    if (saving) return;
+    setSaving(true);
     setGroupError("");
-    const error = await onChange({ restricted: true, allow });
-    if (error) setGroupError(error);
+    try {
+      const error = await onChange({ restricted: true, allow });
+      if (error) setGroupError(error);
+    } finally {
+      setSaving(false);
+    }
   };
   const add = (model) => {
     const value = model?.value;
@@ -110,6 +115,7 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
         size="sm"
         checked={access.restricted}
         label="Restrict access"
+        disabled={saving || groupBusy}
         onChange={(checked) => (checked ? onRequestRestrict() : onChange({ restricted: false, allow: access.allow }))}
       />
       {access.restricted && (
@@ -124,10 +130,10 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
               <span key={entry} className="flex items-center gap-1 rounded-xl border border-brand-500/30 bg-brand-500/10 px-2 py-0.5 text-xs text-text-main">
                 {isGroup ? `Group: ${group?.name || entry}` : entry}
                 {isGroup && group && <span className="text-text-muted">({group.allow.length ? group.allow.join(", ") : "No entries"})</span>}
-                {isGroup && <button type="button" disabled={groupBusy || !group} onClick={() => updateGroupLink(entry, true)} className="text-primary" aria-label={`Expand ${group?.name || entry}`}>Expand</button>}
+                {isGroup && <button type="button" disabled={saving || groupBusy || !group} onClick={() => updateGroupLink(entry, true)} className="text-primary" aria-label={`Expand ${group?.name || entry}`}>Expand</button>}
                 <button
                   type="button"
-                  disabled={isGroup && groupBusy}
+                  disabled={saving || groupBusy}
                   onClick={() => isGroup ? updateGroupLink(entry) : remove(entry)}
                   className="rounded text-text-muted hover:text-red-500"
                   title={`${isGroup ? "Detach" : "Remove"} ${group?.name || entry}`}
@@ -163,13 +169,12 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
       {groupError && <p className="mt-1 text-xs text-red-500" role="alert">{groupError}</p>}
       {pickerOpen && (
         <ModelSelectModal
-          isOpen={pickerOpen}
+          isOpen
           onClose={() => setPickerOpen(false)}
           onSelect={add}
           onDeselect={(model) => remove(access.allow.find((e) => e.toLowerCase() === String(model?.value).toLowerCase()))}
           onSelectBatch={addBatch}
           onDeselectBatch={removeBatch}
-          activeProviders={activeProviders}
           modelAliases={modelAliases}
           title={`Allowed for "${apiKey.name}"`}
           kindFilter={pickerOpen === "realtime" ? "realtime" : null}
@@ -177,7 +182,8 @@ export default function KeyAccessControls({ apiKey, onChange, onRequestRestrict,
           modelGroups={pickerOpen === "realtime" ? [] : groups}
           modelGroupsError={groupError}
           closeOnSelect={false}
-          allowProviderWildcard
+          allowProviderWildcard={pickerOpen !== "realtime"}
+          caseInsensitive
         />
       )}
     </div>

@@ -53,7 +53,7 @@ export default function AlibabaStudioBalanceSettings({ connectionId, onChanged }
     <p className="text-xs text-text-muted">Use a read-only RAM AccessKey for the same Alibaba Cloud account. This balance is shared across cloud services. Browser sign-in still handles free quotas separately.</p>
     {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
     {configured && <p role="status" className="text-xs text-text-muted">Billing credentials configured. View the balance in Quota Tracker.</p>}
-    {!editing && configured !== null && <div className="flex gap-2">
+    {!editing && configured !== null && <div className="flex flex-wrap gap-2">
       <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setError(""); setEditing(true); }}>{configured ? "Replace billing credentials" : "Add billing credentials"}</Button>
       {configured && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => update("DELETE")}>Remove billing credentials</Button>}
     </div>}
@@ -64,7 +64,7 @@ export default function AlibabaStudioBalanceSettings({ connectionId, onChanged }
         <Input key={field} label={label} aria-label={label} type="password" autoComplete="off" disabled={busy} value={draft[field]}
           onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} />
       ))}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="secondary" loading={busy} disabled={!draft.accessKeyId.trim() || !draft.accessKeySecret.trim()} onClick={() => update("PUT")}>Verify and save billing credentials</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setDraft(initial); setError(""); }}>Cancel billing setup</Button>
       </div>

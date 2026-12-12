@@ -1,5 +1,8 @@
 # Unreleased
 
+- Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
+- Restore document, audio, and video filtering in the Vision Adapter model pickers.
+
 - Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
 - Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.
 - Apply Standard and long-context pricing for GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra.

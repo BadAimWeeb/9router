@@ -257,11 +257,13 @@ export default function GenericCliToolCard({
       }
     };
 
-    const [providersData, aliasData, customData, disabledData] = await Promise.all([
+    const [providersData, aliasData, customData, disabledData, nodesData, displayNamesData] = await Promise.all([
       readJson("/api/providers"),
       readJson("/api/models/alias"),
       readJson("/api/models/custom"),
       readJson("/api/models/disabled"),
+      readJson("/api/provider-nodes"),
+      readJson("/api/models/display-name"),
     ]);
 
     const allConnections = providersData?.connections ?? activeProviders ?? [];
@@ -283,6 +285,8 @@ export default function GenericCliToolCard({
       allConnections,
       modelAliases: aliasData?.aliases || {},
       customModels: customData?.models || [],
+      providerNodes: nodesData?.nodes || [],
+      modelDisplayNames: displayNamesData?.names || {},
       disabledModels: disabledData?.disabled || {},
       liveModels,
     });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useId, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import Link from "next/link";
@@ -13,7 +13,6 @@ import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
-// const VISIBLE_MEDIA_KINDS = ["embedding", "image", "imageToText", "tts", "stt", "webSearch", "webFetch", "video", "music"];
 const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "realtime", "systemone"];
 // Combined entry: webSearch + webFetch share one page at /dashboard/media-providers/web
 const COMBINED_WEB_ITEM = { id: "web", label: "Web Fetch & Search", icon: "travel_explore", href: "/dashboard/media-providers/web" };
@@ -44,25 +43,22 @@ const systemItems = [
 
 export default function Sidebar({ onClose }) {
   const pathname = usePathname();
+  const mediaSubnavId = useId();
   const [mediaOpen, setMediaOpen] = useState(false);
   const [isDisconnected, setIsDisconnected] = useState(false);
   const [updateInfo, setUpdateInfo] = useState(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [shutdownCountdown, setShutdownCountdown] = useState(0);
-  const [enableTranslator, setEnableTranslator] = useState(false);
-  const [show9Remote, setShow9Remote] = useState(true);
-  const [show9English, setShow9English] = useState(true);
+  const enableTranslator = useSettingsStore((state) => state.settings?.enableTranslator === true);
+  const show9Remote = useSettingsStore((state) => state.settings?.show9Remote === true);
+  const show9English = useSettingsStore((state) => state.settings?.show9English === true);
   const { copied, copy } = useCopyToClipboard(2000);
 
   const INSTALL_CMD = UPDATER_CONFIG.installCmdLatest;
 
   useEffect(() => {
-    useSettingsStore.getState().fetchSettings().then((data) => {
-      if (data?.enableTranslator) setEnableTranslator(true);
-      if (data?.show9Remote === false) setShow9Remote(false);
-      if (data?.show9English === false) setShow9English(false);
-    });
+    useSettingsStore.getState().fetchSettings();
   }, []);
 
   // Lazy check for new npm version in background after initial render
@@ -77,10 +73,7 @@ export default function Sidebar({ onClose }) {
   }, []);
 
   const isActive = (href) => {
-    if (href === "/dashboard/endpoint") {
-      return pathname === "/dashboard" || pathname.startsWith("/dashboard/endpoint");
-    }
-    return pathname.startsWith(href);
+    return pathname === href || pathname.startsWith(`${href}/`) || (href === "/dashboard/endpoint" && pathname === "/dashboard");
   };
 
   // Open manual update panel (no countdown yet — user must click Copy to trigger shutdown)
@@ -202,7 +195,7 @@ export default function Sidebar({ onClose }) {
             <button
               type="button"
               aria-expanded={mediaOpen}
-              aria-controls="media-providers-subnav"
+              aria-controls={mediaOpen ? mediaSubnavId : undefined}
               onClick={() => setMediaOpen((v) => !v)}
               className={cn(
                 "w-full lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group",
@@ -218,11 +211,12 @@ export default function Sidebar({ onClose }) {
               </span>
             </button>
             {mediaOpen && (
-              <div id="media-providers-subnav" className="pl-3">
+              <div id={mediaSubnavId} className="pl-3">
                 {MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id)).map((kind) => (
                   <Link
                     key={kind.id}
                     href={`/dashboard/media-providers/${kind.id}`}
+                    aria-current={isActive(`/dashboard/media-providers/${kind.id}`) ? "page" : undefined}
                     onClick={onClose}
                     className={cn(
                       "lg-nav-item flex items-center gap-2 px-3.5 py-1 rounded-full transition-all group",
@@ -238,6 +232,7 @@ export default function Sidebar({ onClose }) {
                 <Link
                   key={COMBINED_WEB_ITEM.id}
                   href={COMBINED_WEB_ITEM.href}
+                  aria-current={isActive(COMBINED_WEB_ITEM.href) ? "page" : undefined}
                   onClick={onClose}
                   className={cn(
                     "lg-nav-item flex items-center gap-2 px-3.5 py-1 rounded-full transition-all group",

@@ -1,13 +1,6 @@
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { applyQoderModelNames } from "@/shared/utils/providerCustomModels";
-// Model-set resolution for dashboard callers that need "the models a user can
-// currently route to". The rules mirror ModelSelectModal's picker memo (kept in
-// sync by hand for now — adopting this module there is the follow-up that would
-// make it a single source). Promoting them out of the CLI tool card is what
-// stops "Add All Active Models" from drifting away from the picker: anything
-// the picker knows from runtime data (no-auth free providers, user aliases,
-// registered custom models, live per-account catalogs, disabled models) used to
-// be invisible to other callers.
+// Shared dashboard catalog for the model picker and CLI model actions.
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import {
   OAUTH_PROVIDERS,
@@ -35,12 +28,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
   .filter((id) => AI_PROVIDERS[id].noAuth && !AI_PROVIDERS[id].hidden);
 
 // Providers with per-account live catalogs via /api/providers/[id]/models.
-// Static registry stays as fallback when live fetch fails or is empty.
-// zed added in #4244: its backend customResolver already returns live models
-// but the frontend omitted it, hiding Zed entirely from the Combo picker.
-// Providers with per-account live catalogs via /api/providers/[id]/models.
-// Single source of truth: ModelSelectModal and the CLI-tool cards import this, so a
-// provider supported by that route cannot be missing from just one picker.
+// The static registry remains the fallback when discovery fails or is empty.
 export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", ...ALIBABA_CATALOG_PROVIDERS];
 
 /**
@@ -96,7 +84,7 @@ export function buildStandardProviderModels({ alias, hardcodedModels, customMode
 
   const merged = [
     ...applyQoderModelNames(catalog, customModels, alias).map((m) => ({
-      id: m.id, name: modelDisplayNames?.[`${alias}/${m.id}`] || m.name, value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m),
+      id: m.id, name: modelDisplayNames?.[`${alias}/${m.id}`] || m.name || m.id, value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m),
     })),
     ...aliasModels,
     ...registeredModels,
@@ -121,7 +109,7 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
  * Build the grouped, ordered, filtered model list shown by the pickers.
  *
  * @param {object} input
- * @param {Array} [input.connections]     Active connections, already filtered by kind (optional).
+ * @param {Array} [input.connections]     Connections eligible for selection (optional).
  * @param {Array} [input.allConnections]  Every connection, used to resolve custom-provider display names.
  * @param {string|null} [input.kindFilter]  e.g. "image" | "webSearch"; null/undefined = LLM picker.
  * @param {object} [input.modelAliases]   aliasName -> "providerAlias/modelId"
@@ -138,14 +126,23 @@ export function buildModelGroups({
   modelAliases = {},
   providerNodes = [],
   customModels = [],
+  modelDisplayNames = {},
   disabledModels = {},
   liveModels = {},
   providers = ALL_PROVIDERS,
 } = {}) {
-  const filteredActiveProviders = asArray(connections);
   const effectiveConnections = asArray(allConnections ?? connections);
   const providerNodesSafe = asArray(providerNodes);
   const customModelsSafe = asArray(customModels);
+  const typedAliases = TYPED_KINDS.has(kindFilter)
+    ? new Set(customModelsSafe.filter((model) => getModelKind(model) === kindFilter).map((model) => model.providerAlias))
+    : null;
+  const filteredActiveProviders = asArray(connections ?? allConnections).filter((connection) => (
+    connection?.provider && connection.isActive !== false && (
+      !kindFilter || (AI_PROVIDERS[connection.provider]?.serviceKinds || ["llm"]).includes(kindFilter) ||
+      typedAliases?.has(getProviderAlias(connection.provider))
+    )
+  ));
   const modelAliasesSafe = modelAliases || {};
   const disabledModelsSafe = disabledModels || {};
   const allProviders = providers || ALL_PROVIDERS;
@@ -153,6 +150,7 @@ export function buildModelGroups({
   // with no connection row at all stay, e.g. keyless local endpoints.
   const deactivatedProviderIds = getDeactivatedProviderIds(effectiveConnections);
   const live = liveModels || {};
+  const builtInName = (alias, model) => modelDisplayNames[`${alias}/${model.id}`] || model.name || model.id;
 
   const groups = {};
 
@@ -228,7 +226,7 @@ export function buildModelGroups({
         .filter((m) => m.providerAlias === alias)
         .map((m) => ({
           id: m.id,
-          name: m.name || m.id,
+          name: m.displayName || m.name || m.id,
           value: `${alias}/${m.id}`,
           kind: getModelKind(m),
           isCustom: true,
@@ -242,7 +240,7 @@ export function buildModelGroups({
           ...registeredTyped,
           ...getModelsByProviderId(providerId)
           .filter((m) => getModelKind(m) === kindFilter)
-          .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
+          .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
           .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
         ];
         // Fallback: provider-as-model when no hardcoded models match (tts/image/webFetch only)
@@ -259,7 +257,7 @@ export function buildModelGroups({
         const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
         const hardcoded = (liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId))
           .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
-          .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m) }))
+          .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m) }))
           .filter((m) => !seen.has(m.value));
         combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
       }
@@ -301,7 +299,7 @@ export function buildModelGroups({
         .filter((m) => m.providerAlias === providerId)
         .map((m) => ({
           id: m.id,
-          name: m.name || m.id,
+          name: m.displayName || m.name || m.id,
           value: `${nodePrefix}/${m.id}`,
           isCustom: true,
         }));
@@ -331,7 +329,7 @@ export function buildModelGroups({
         ? liveModels
         : getModelsByProviderId(providerId);
       let allModels = buildStandardProviderModels({
-        alias, hardcodedModels, customModels: customModelsSafe, modelAliases: modelAliasesSafe, kindFilter,
+        alias, hardcodedModels, customModels: customModelsSafe, modelAliases: modelAliasesSafe, kindFilter, modelDisplayNames,
       });
 
       // Provider-as-model fallback: providers that support the kind but have no hardcoded models
