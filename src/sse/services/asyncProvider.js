@@ -1,0 +1,123 @@
+import { createHash } from "node:crypto";
+import { getApiKeyByKey, getProviderConnectionById } from "@/lib/db/index.js";
+import { insertAsyncResource, readAsyncResource, readAsyncResources, removeAsyncResource } from "@/lib/db/repos/asyncResourcesRepo.js";
+import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
+import { isKeyExpired } from "@/shared/utils/keyLimits.js";
+import { errorResponse } from "open-sse/utils/error.js";
+import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
+import { getProviderCredentials } from "./auth.js";
+import { buildKeyAccessContext, enforceKeyAccessResolved, extractClientApiKey } from "./keyAccess.js";
+
+const ROOTS = new Map([
+  ["openai", "https://api.openai.com/v1"],
+  ["openrouter", "https://openrouter.ai/api/v1"],
+]);
+const CORS = { "Access-Control-Allow-Origin": "*" };
+
+export function asyncError(status, message) {
+  return errorResponse(status, message, { "Cache-Control": "no-store" });
+}
+
+export function asyncJson(data, status = 200) {
+  return Response.json(data, { status, headers: { ...CORS, "Cache-Control": "no-store" } });
+}
+
+export function asyncOptions(methods) {
+  return new Response(null, { status: 204, headers: {
+    ...CORS,
+    "Access-Control-Allow-Methods": Array.isArray(methods) ? methods.join(", ") : methods,
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-API-Key, X-Goog-API-Key",
+  } });
+}
+
+export async function authenticateAsync(request) {
+  const key = await getApiKeyByKey(extractClientApiKey(request));
+  if (!key?.isActive || isKeyExpired(key)) return asyncError(401, "An active 9Router API key is required.");
+  // Access checks for submission are independent of read/cancel. Capped keys
+  // cannot submit because downstream billing is not settled by this gateway.
+  return { key, access: await buildKeyAccessContext({ ...key, limit: null }) };
+}
+
+export async function authorizeAsyncSubmission(auth, provider, model = null) {
+  if (!ROOTS.has(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
+  if (auth.key.limit) return asyncError(403, "API keys with a spending or token limit cannot submit asynchronous jobs.");
+  return model === null ? null : enforceKeyAccessResolved(auth.access, `${provider}/${model}`, provider, model);
+}
+
+export async function selectAsyncConnection(auth, provider, model = null) {
+  const denied = await authorizeAsyncSubmission(auth, provider, model);
+  if (denied) return denied;
+  const selected = await getProviderCredentials(provider, null, model, { authType: "apikey" });
+  if (selected?.allRateLimited) return asyncError(429, `No ${provider} account is currently available.`);
+  if (!selected?.apiKey) return asyncError(503, `No active ${provider} API-key connection is configured.`);
+  return { ...selected, id: selected.connectionId, provider };
+}
+
+function projectHeaders({ provider, providerSpecificData }) {
+  if (provider !== "openai") return {};
+  const { organization, project } = providerSpecificData || {};
+  return {
+    ...(organization && { "OpenAI-Organization": organization }),
+    ...(project && { "OpenAI-Project": project }),
+  };
+}
+
+function credentialDigest(connection) {
+  return createHash("sha256").update(JSON.stringify([connection.apiKey, projectHeaders(connection)])).digest("hex");
+}
+
+export async function asyncResourceConnection(resource) {
+  const connection = await getProviderConnectionById(resource.connectionId);
+  if (!connection?.isActive || connection.provider !== resource.provider || connection.authType !== "apikey" ||
+      !connection.apiKey || credentialDigest(connection) !== resource.credentialDigest) {
+    return asyncError(409, "The upstream connection for this resource is no longer available with its original credentials.");
+  }
+  return connection;
+}
+
+export async function loadAsyncResource(auth, kind, id) {
+  return await readAsyncResource(auth.key.id, kind, id) || asyncError(404, "Resource not found.");
+}
+
+export function saveAsyncResource(auth, kind, connection, upstreamId, metadata = {}) {
+  return insertAsyncResource({ keyId: auth.key.id, kind, provider: connection.provider, connectionId: connection.id,
+    credentialDigest: credentialDigest(connection), upstreamId, metadata });
+}
+
+export function listAsyncResources(auth, kind) {
+  return readAsyncResources(auth.key.id, kind);
+}
+
+export function deleteAsyncResource(auth, kind, id) {
+  return removeAsyncResource(auth.key.id, kind, id);
+}
+
+export async function requestAsyncUpstream(request, connection, path, { method = "GET", body, headers } = {}) {
+  const root = ROOTS.get(connection.provider);
+  if (!root || typeof path !== "string" || !path.startsWith("/")) return asyncError(400, "Unsupported asynchronous endpoint.");
+  const url = new URL(root + path);
+  if (!url.href.startsWith(root + "/")) return asyncError(400, "Unsupported asynchronous endpoint.");
+  try {
+    const upstreamHeaders = new Headers({ Authorization: `Bearer ${connection.apiKey}`, ...projectHeaders(connection) });
+    const suppliedHeaders = new Headers(headers);
+    for (const name of ["accept", "content-type"]) {
+      const value = suppliedHeaders.get(name);
+      if (value) upstreamHeaders.set(name, value);
+    }
+    if (body != null && !(body instanceof FormData) && typeof body !== "string" && !(body instanceof Uint8Array) && !(body instanceof ReadableStream)) {
+      body = JSON.stringify(body);
+      upstreamHeaders.set("Content-Type", "application/json");
+    }
+    const proxy = await resolveConnectionProxyConfig(connection.providerSpecificData);
+    const response = await proxyAwareFetch(url.href, {
+      method, headers: upstreamHeaders, body, signal: request.signal, redirect: "error", noReplay: true,
+      ...(body instanceof ReadableStream && { duplex: "half" }),
+    }, proxy);
+    if (response.ok) return response;
+    const status = response.status;
+    await response.body?.cancel();
+    return asyncError(status >= 400 && status <= 599 ? status : 502, `The upstream provider rejected the asynchronous request (${status}).`);
+  } catch {
+    return asyncError(502, "The upstream asynchronous request could not be completed.");
+  }
+}
