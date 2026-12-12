@@ -115,4 +115,12 @@ describe("GOLDEN response stream: OpenAI-Responses (codex) → OpenAI", () => {
     ];
     expect(runStream(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, events)).toMatchSnapshot();
   });
+
+  it.each([
+    [{ type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" } } }, "length"],
+    [{ type: "response.incomplete", response: { incomplete_details: { reason: "content_filter" } } }, "content_filter"],
+    [{ type: "response.failed", response: { error: { code: "misalignment_policy_violation", message: "Refine your prompt" } } }, "content_filter"],
+  ])("maps a Responses terminal to the Chat finish reason", (event, finishReason) => {
+    expect(runStream(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, [event]).at(-1).choices[0].finish_reason).toBe(finishReason);
+  });
 });

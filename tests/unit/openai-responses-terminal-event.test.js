@@ -67,6 +67,13 @@ describe("OpenAI Responses streaming termination", () => {
     expect(output).toContain("data: [DONE]");
   });
 
+  it("does not append a disconnect error after a content-filter terminal", async () => {
+    const terminal = { type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "content_filter" } } };
+    const output = await runTransform(`event: ${terminal.type}\ndata: ${JSON.stringify(terminal)}\n\n`);
+    expect(output).toContain('"reason":"content_filter"');
+    expect(output).not.toContain("response.failed");
+  });
+
   it("does not add response.failed when a Responses stream sends response.done", async () => {
     const output = await runTransform([
       `event: response.done`,

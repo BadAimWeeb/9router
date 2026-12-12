@@ -9,6 +9,7 @@ import { buildUsage } from "../concerns/usage.js";
 import { fallbackToolCallId } from "../concerns/toolCall.js";
 import { reasoningDelta, extractReasoningText } from "../concerns/reasoning.js";
 import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
+import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
 
 /**
  * Translate OpenAI chunk to Responses API events
@@ -635,7 +636,7 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
   }
 
   // Response completed
-  if (eventType === "response.completed" || eventType === "response.done") {
+  if (eventType === "response.completed" || eventType === "response.done" || eventType === "response.incomplete") {
     // Extract usage from response.completed event
     const responseUsage = data.response?.usage;
     if (responseUsage && typeof responseUsage === "object") {
@@ -649,7 +650,9 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     }
     
     if (!state.finishReasonSent) {
-      const finishReason = computeFinishReason(state);
+      const reason = data.response?.incomplete_details?.reason;
+      const finishReason = reason === "content_filter" ? OPENAI_FINISH.CONTENT_FILTER
+        : reason === "max_output_tokens" ? OPENAI_FINISH.LENGTH : computeFinishReason(state);
 
       state.finishReasonSent = true;
       state.finishReason = finishReason; // Mark for usage injection in stream.js
@@ -684,7 +687,7 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
       return buildChunk(
         { id: state.chatId || `chatcmpl-${Date.now()}`, created: state.created || Math.floor(Date.now() / 1000), model: state.model || MODEL_FALLBACK },
         { content: `[Error] ${error.message || JSON.stringify(error)}` },
-        OPENAI_FINISH.STOP
+        isResponsesPolicyError(error) ? OPENAI_FINISH.CONTENT_FILTER : OPENAI_FINISH.STOP
       );
     }
     return null;

@@ -162,3 +162,11 @@ describe("forced-SSE JSON path for a Responses-API client behind a chat upstream
     expect(json.choices[0].message.tool_calls[0].function.name).toBe("shell");
   });
 });
+
+it("preserves a Codex policy failure in buffered Responses JSON", async () => {
+  const error = { code: "misalignment_policy_violation", message: "Refine your prompt" };
+  const response = { id: "resp_blocked", status: "failed", error };
+  const event = { type: "response.failed", response };
+  const result = await convertResponsesStreamToJson(new Response(`data: ${JSON.stringify(event)}\n\n`).body);
+  expect(result).toMatchObject(response);
+});

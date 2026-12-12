@@ -10,6 +10,7 @@ import { buildRequestDetail, extractRequestConfig, resolveUsageCost, saveUsageSt
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
+import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
@@ -287,8 +288,12 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
       } else {
         const message = { role: "assistant", content: textContent || (hasToolCalls ? null : "") };
         if (hasToolCalls) message.tool_calls = toolCalls;
-        const responseDone = jsonResponse.status === "completed" || jsonResponse.status === "done";
-        const finishReason = hasToolCalls ? "tool_calls" : (responseDone ? "stop" : (jsonResponse.status || "stop"));
+        const reason = jsonResponse.incomplete_details?.reason;
+        const finishReason = isResponsesPolicyError(jsonResponse.error) || reason === "content_filter" ? "content_filter"
+          : reason === "max_output_tokens" ? "length"
+          : hasToolCalls ? "tool_calls"
+          : jsonResponse.status === "completed" || jsonResponse.status === "done" ? "stop" : (jsonResponse.status || "stop");
+        if (finishReason === "content_filter" && jsonResponse.error?.message) message.refusal = jsonResponse.error.message;
         finalResp = {
           id: jsonResponse.id || `chatcmpl-${Date.now()}`,
           object: "chat.completion",
