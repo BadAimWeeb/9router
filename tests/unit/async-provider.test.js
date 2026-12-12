@@ -69,3 +69,14 @@ it("uses the fixed provider endpoint once and never returns failed upstream cont
   expect((await api.requestAsyncUpstream(request(), connection, "/../other")).status).toBe(400);
   expect(upstream).toHaveBeenCalledTimes(1);
 });
+
+
+it("only sends compatible credentials to the configured Responses subtree", async () => {
+  const connection = { provider: "openai-compatible-responses-test", apiKey: "synthetic", providerSpecificData: {
+    baseUrl: "https://compatible.example/v1", apiType: "responses",
+  } };
+  for (const endpoint of ["/batches", "/responses/../files", "/responses-other"]) {
+    expect((await api.requestAsyncUpstream(request(), connection, endpoint)).status).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+});

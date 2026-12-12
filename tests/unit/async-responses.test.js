@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fx = vi.hoisted(() => ({
   fetch: vi.fn(), getCredentials: vi.fn(), regularChat: vi.fn(), insert: vi.fn(),
-  rows: new Map(), keys: new Map(), connections: new Map(),
+  rows: new Map(), keys: new Map(), connections: new Map(), nodes: [],
 }));
 
 vi.mock("@/lib/db/index.js", () => ({
@@ -26,7 +26,7 @@ vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({ getApiKeyByKey: async (key) =>
 vi.mock("@/lib/localDb", () => ({
   getModelAliases: async () => ({}),
   getComboByName: async () => null,
-  getProviderNodes: async () => [],
+  getProviderNodes: async ({ type } = {}) => fx.nodes.filter((node) => !type || node.type === type),
   getProviderConnections: async () => [],
 }));
 vi.mock("@/lib/network/connectionProxy.js", () => ({ resolveConnectionProxyConfig: async () => null }));
@@ -69,6 +69,7 @@ beforeEach(() => {
   fx.rows.clear();
   fx.connections.clear();
   fx.connections.set(CONNECTION.id, { ...CONNECTION });
+  fx.nodes.length = 0;
   fx.keys.clear();
   fx.keys.set("owner", { id: "key-a", isActive: true });
   fx.keys.set("other", { id: "key-b", isActive: true });
@@ -135,6 +136,49 @@ describe("native Responses routing", () => {
     expect(fx.fetch.mock.calls[0][1].headers.get("Authorization")).toBe(`Bearer ${CONNECTION.apiKey}`);
     expect(sentBody()).toMatchObject({ model: ASTRA, background: true });
     expect(fx.rows.get(value.id).metadata).toEqual({ model: ASTRA });
+  });
+
+  it("supports provider-defined tiers and windows, and keeps compatible jobs on the original endpoint", async () => {
+    const provider = "openai-compatible-responses-demo";
+    const baseUrl = "https://compatible.example/custom/v1/";
+    const root = `${baseUrl}responses`;
+    const connection = { ...CONNECTION, provider, providerSpecificData: {
+      apiType: "responses", baseUrl, customBody: { service_tier: "background-queue", model: "not-authorized" },
+    } };
+    fx.nodes.push({ id: provider, prefix: "compatible", type: "openai-compatible" });
+    fx.connections.set(connection.id, connection);
+    fx.getCredentials.mockResolvedValue({ ...connection, connectionId: connection.id });
+    const nativeId = "compatible-job-1";
+    fx.fetch.mockImplementation(async () => upstreamJson({ id: nativeId }));
+    const job = { model: "compatible/team/model", background: true, background_options: { completion_window: "overnight" } };
+    const owner = fx.keys.get("owner");
+    owner.access = { restricted: true, allow: ["openai/gpt-4o"] };
+    expect((await create(post(job))).status).toBe(403);
+    expect(fx.fetch).not.toHaveBeenCalled();
+    owner.access.allow.push(job.model);
+
+    const response = await create(post(job));
+    expect(response.status).toBe(200);
+    const { id } = await response.json();
+    expect(id).toMatch(/^resp_9r_/);
+    expect(fx.fetch.mock.calls[0][0]).toBe(root);
+    expect(sentBody()).toEqual({ ...job, model: "team/model", service_tier: "background-queue" });
+    await create(post({ ...job, service_tier: "another-queue" }));
+    expect(sentBody(1).service_tier).toBe("another-queue");
+
+    expect((await retrieve(resource(id, { key: "other" }), ctx(id))).status).toBe(404);
+    expect((await retrieve(resource(id), ctx(id))).status).toBe(200);
+    expect(fx.fetch.mock.calls[2][0]).toBe(`${root}/${nativeId}`);
+    expect((await create(post({ previous_response_id: id, model: MODEL }))).status).toBe(400);
+    expect((await create(post({ previous_response_id: id }))).status).toBe(200);
+    expect(sentBody(3)).toEqual({ model: "team/model", previous_response_id: nativeId });
+
+    connection.providerSpecificData.baseUrl = "https://replacement.example/v1";
+    expect((await cancel(resource(id, { method: "POST" }), ctx(id))).status).toBe(409);
+    expect((await retrieve(resource(id), ctx(id))).status).toBe(409);
+    connection.providerSpecificData.apiType = "chat";
+    expect((await create(post(job))).status).toBe(400);
+    expect(fx.fetch).toHaveBeenCalledTimes(4);
   });
 
   it("only permits the owner to retrieve, cancel, or delete and pins all operations to the original credentials", async () => {

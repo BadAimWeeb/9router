@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
+import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
+import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import {
   asyncError, asyncJson, asyncResourceConnection, authenticateAsync, authorizeAsyncSubmission,
   deleteAsyncResource, listAsyncResources, loadAsyncResource, requestAsyncUpstream, saveAsyncResource, selectAsyncConnection,
@@ -34,7 +36,8 @@ const RESPONSE_STATUS = new Set(["queued", "in_progress", "completed", "failed",
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isLocalId = (value) => typeof value === "string" && value.startsWith(LOCAL_ID_PREFIX);
-const isNativeId = (value) => typeof value === "string" && /^resp_[A-Za-z0-9_-]+$/.test(value) && !isLocalId(value);
+const isNativeId = (value, provider) => typeof value === "string" && !isLocalId(value) &&
+  (isOpenAICompatibleProvider(provider) ? /^[A-Za-z0-9_-]+$/ : /^resp_[A-Za-z0-9_-]+$/).test(value);
 const hasOnly = (value, fields) => isObject(value) && Object.keys(value).every((key) => fields.includes(key));
 
 function isMediaUrl(value, type) {
@@ -137,16 +140,20 @@ function validateData(body) {
   return null;
 }
 
-function parseBackgroundOptions(body, model, auth) {
+function parseBackgroundOptions(body, provider, model, auth) {
   if (!Object.hasOwn(body, "background_options")) return null;
   const options = body.background_options;
   if (body.background !== true || !hasOnly(options, ["completion_window", "continuation_id"])) {
     return "background_options requires background: true and supports only completion_window and continuation_id.";
   }
-  if (Object.hasOwn(options, "completion_window") && !["soonest", "2h", "8h"].includes(options.completion_window)) {
+  const window = options.completion_window;
+  if (Object.hasOwn(options, "completion_window") && (typeof window !== "string" || !window.trim())) {
+    return "background_options.completion_window must be a non-empty string.";
+  }
+  if (provider === PROVIDER && window !== undefined && !["soonest", "2h", "8h"].includes(window)) {
     return 'background_options.completion_window must be "soonest", "2h", or "8h".';
   }
-  if (options.completion_window === "2h" || options.completion_window === "8h") {
+  if (provider === PROVIDER && (window === "2h" || window === "8h")) {
     if (!DISCOUNTED_MODELS.has(model)) return "This OpenAI model does not support discounted background completion windows.";
     if (body.stream === true || (body.service_tier != null && !["default", "auto"].includes(body.service_tier))) {
       return "Discounted completion windows require non-streaming Standard processing (service_tier: default or auto).";
@@ -162,12 +169,12 @@ function parseBackgroundOptions(body, model, auth) {
   return null;
 }
 
-function isNativeResponse(result) {
-  return result?.object === "response" && isNativeId(result.id) && RESPONSE_STATUS.has(result.status);
+function isNativeResponse(result, provider) {
+  return result?.object === "response" && isNativeId(result.id, provider) && RESPONSE_STATUS.has(result.status);
 }
 
 function rewriteResponse(result, row) {
-  if (!isNativeResponse(result) || result.id !== row.upstreamId) return false;
+  if (!isNativeResponse(result, row.provider) || result.id !== row.upstreamId) return false;
   result.id = row.id;
   if (result.previous_response_id != null) result.previous_response_id = row.metadata.previousId ?? null;
   if (isObject(result.background_options)) delete result.background_options.continuation_id;
@@ -214,7 +221,7 @@ async function* readEventLines(reader) {
 
 const STREAM_ERROR = 'event: error\ndata: {"type":"error","code":"server_error","message":"The upstream response stream failed."}\n\n';
 
-async function* rewriteEvents(reader, identify, row) {
+async function* rewriteEvents(reader, identify, row, provider) {
   let type = "";
   let id = "";
   let retry = "";
@@ -247,7 +254,7 @@ async function* rewriteEvents(reader, identify, row) {
         }
         if (event.response != null) {
           if (!row) {
-            if (!isNativeResponse(event.response)) {
+            if (!isNativeResponse(event.response, provider)) {
               throw new Error(INVALID_UPSTREAM);
             }
             row = await identify(event.response.id);
@@ -273,9 +280,9 @@ async function* rewriteEvents(reader, identify, row) {
   if (!row) throw new Error(INVALID_UPSTREAM);
 }
 
-function streamResponse(upstream, identify, row) {
+function streamResponse(upstream, identify, row, provider) {
   const reader = upstream.body.getReader();
-  const events = rewriteEvents(reader, identify, row);
+  const events = rewriteEvents(reader, identify, row, provider);
   const encoder = new TextEncoder();
   const abort = () => reader.cancel().catch(() => {});
   let canceled = false;
@@ -304,18 +311,18 @@ function streamResponse(upstream, identify, row) {
   return new Response(stream, { status: upstream.status, headers: STREAM_HEADERS });
 }
 
-async function deliverResponse(upstream, stream, identify, row) {
+async function deliverResponse(upstream, stream, identify, row, provider = row?.provider) {
   if (!upstream.ok) return upstream;
   if (stream) {
     if (upstream.body && /^text\/event-stream(?:\s*;|$)/i.test(upstream.headers.get("content-type") || "")) {
-      return streamResponse(upstream, identify, row);
+      return streamResponse(upstream, identify, row, provider);
     }
     await upstream.body?.cancel();
     return asyncError(502, INVALID_UPSTREAM);
   }
   const result = await upstreamJson(upstream);
   if (!row) {
-    if (!isNativeResponse(result)) return asyncError(502, INVALID_UPSTREAM);
+    if (!isNativeResponse(result, provider)) return asyncError(502, INVALID_UPSTREAM);
     try {
       row = await identify(result.id);
     } catch {
@@ -345,27 +352,30 @@ export async function maybeCreateAsyncResponse(request, body) {
   const previous = continuation ? await loadAsyncResource(auth, KIND, body.previous_response_id) : null;
   if (previous instanceof Response) return previous;
   if (body.model !== undefined && (typeof body.model !== "string" || !body.model.trim())) {
-    return asyncError(400, "An OpenAI model is required.");
+    return asyncError(400, "A Responses model is required.");
   }
   const requested = body.model?.trim();
-  if (!requested && !previous) return asyncError(400, "An OpenAI model is required.");
+  if (!requested && !previous) return asyncError(400, "A Responses model is required.");
   // Bare models documented for the public background API may normally resolve to Codex.
   const { provider, model } = !requested
-    ? { provider: PROVIDER, model: previous.metadata.model }
+    ? { provider: previous.provider, model: previous.metadata.model }
     : DISCOUNTED_MODELS.has(requested)
       ? { provider: PROVIDER, model: requested }
       : await getModelInfo(requested);
-  if (provider !== PROVIDER || !model) return asyncError(400, "This operation requires a public OpenAI API model.");
+  const compatible = isOpenAICompatibleProvider(provider);
+  if ((!compatible && provider !== PROVIDER) || !model) return asyncError(400, "This operation requires OpenAI or an OpenAI-compatible Responses provider.");
+  if (previous && previous.provider !== provider) return asyncError(400, "The previous response belongs to a different provider.");
   if (persistent) {
+    if (provider !== PROVIDER) return asyncError(400, "Astra persistent reasoning requires the public OpenAI API.");
     const invalidPersistence = validateAstraPersistence(body, model);
     if (invalidPersistence) return asyncError(400, invalidPersistence);
     if (!Object.hasOwn(body, "background")) body.background = true;
   }
-  const invalidOptions = parseBackgroundOptions(body, model, auth);
+  const invalidOptions = parseBackgroundOptions(body, provider, model, auth);
   if (invalidOptions) return asyncError(400, invalidOptions);
   const group = body.background_options?.continuation_id;
   const groupRecord = group && (await listAsyncResources(auth, KIND)).find((item) =>
-    item.metadata.group === group && item.metadata.model === model);
+    item.provider === provider && item.metadata.group === group && item.metadata.model === model);
   if (previous && groupRecord && (previous.connectionId !== groupRecord.connectionId ||
       previous.credentialDigest !== groupRecord.credentialDigest)) {
     return asyncError(409, "The previous response and background continuation group use different upstream connections.");
@@ -374,13 +384,22 @@ export async function maybeCreateAsyncResponse(request, body) {
   const pinned = previous || groupRecord;
   let connection;
   if (pinned) {
-    const denied = await authorizeAsyncSubmission(auth, PROVIDER, model);
+    const denied = await authorizeAsyncSubmission(auth, provider, model);
     if (denied) return denied;
     connection = await asyncResourceConnection(pinned);
   } else {
-    connection = await selectAsyncConnection(auth, PROVIDER, model);
+    connection = await selectAsyncConnection(auth, provider, model);
   }
   if (connection instanceof Response) return connection;
+  if (compatible) {
+    if (resolveOpenAICompatibleApiType(provider, connection) !== "responses") {
+      return asyncError(400, "Configure the OpenAI-compatible provider to use the Responses API.");
+    }
+    const defaultTier = connection.providerSpecificData?.customBody?.service_tier;
+    if (body.background === true && !Object.hasOwn(body, "service_tier") && typeof defaultTier === "string" && defaultTier.trim()) {
+      body.service_tier = defaultTier;
+    }
+  }
   body.model = model;
   if (previous) body.previous_response_id = previous.upstreamId;
 
@@ -391,7 +410,7 @@ export async function maybeCreateAsyncResponse(request, body) {
   const identify = (id) => saveAsyncResource(auth, KIND, connection, id, {
     model, ...(previous && { previousId: previous.id }), ...(group && { group }),
   });
-  return deliverResponse(upstream, stream, identify);
+  return deliverResponse(upstream, stream, identify, null, provider);
 }
 
 function parseRetrieveQuery(request) {

@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { getApiKeyByKey, getProviderConnectionById } from "@/lib/db/index.js";
 import { insertAsyncResource, readAsyncResource, readAsyncResources, removeAsyncResource } from "@/lib/db/repos/asyncResourcesRepo.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
+import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { isKeyExpired } from "@/shared/utils/keyLimits.js";
 import { errorResponse } from "open-sse/utils/error.js";
+import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { getProviderCredentials } from "./auth.js";
 import { buildKeyAccessContext, enforceKeyAccessResolved, extractClientApiKey } from "./keyAccess.js";
@@ -39,7 +41,7 @@ export async function authenticateAsync(request) {
 }
 
 export async function authorizeAsyncSubmission(auth, provider, model = null) {
-  if (!ROOTS.has(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
+  if (!ROOTS.has(provider) && !isOpenAICompatibleProvider(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
   if (auth.key.limit) return asyncError(403, "API keys with a spending or token limit cannot submit asynchronous jobs.");
   return model === null ? null : enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
 }
@@ -62,8 +64,19 @@ function projectHeaders({ provider, providerSpecificData }) {
   };
 }
 
+function compatibleResponsesRoot(connection) {
+  if (!isOpenAICompatibleProvider(connection.provider) || resolveOpenAICompatibleApiType(connection.provider, connection) !== "responses") return null;
+  const baseUrl = connection.providerSpecificData?.baseUrl;
+  if (typeof baseUrl !== "string" || !URL.canParse(baseUrl)) return null;
+  const url = new URL(baseUrl);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+  return url.href.replace(/\/+$/, "");
+}
+
 function credentialDigest(connection) {
-  return createHash("sha256").update(JSON.stringify([connection.apiKey, projectHeaders(connection)])).digest("hex");
+  const scope = [connection.apiKey, projectHeaders(connection)];
+  if (isOpenAICompatibleProvider(connection.provider)) scope.push(compatibleResponsesRoot(connection));
+  return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
 export async function asyncResourceConnection(resource) {
@@ -93,10 +106,16 @@ export function deleteAsyncResource(auth, kind, id) {
 }
 
 export async function requestAsyncUpstream(request, connection, path, { method = "GET", body, headers } = {}) {
-  const root = ROOTS.get(connection.provider);
-  if (!root || typeof path !== "string" || !path.startsWith("/")) return asyncError(400, "Unsupported asynchronous endpoint.");
+  if (typeof path !== "string" || !path.startsWith("/")) return asyncError(400, "Unsupported asynchronous endpoint.");
+  const fixedRoot = ROOTS.get(connection.provider);
+  const root = fixedRoot ?? compatibleResponsesRoot(connection);
+  if (!root || !URL.canParse(root + path)) return asyncError(400, "Unsupported asynchronous endpoint.");
   const url = new URL(root + path);
-  if (!url.href.startsWith(root + "/")) return asyncError(400, "Unsupported asynchronous endpoint.");
+  const scope = fixedRoot ? root + "/" : root + "/responses";
+  const target = fixedRoot ? url.href : url.origin + url.pathname;
+  if (fixedRoot ? !target.startsWith(scope) : target !== scope && !target.startsWith(scope + "/")) {
+    return asyncError(400, "Unsupported asynchronous endpoint.");
+  }
   try {
     const upstreamHeaders = new Headers({ Authorization: `Bearer ${connection.apiKey}`, ...projectHeaders(connection) });
     const suppliedHeaders = new Headers(headers);

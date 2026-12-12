@@ -5,6 +5,7 @@
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
 - Keep tagged Codex progress text and policy refusals separate from Chat Completions answer text.
 - Use `/v1/responses` with a public OpenAI API-key connection to create, retrieve, and cancel background responses, including eligible `2h` and `8h` completion windows.
+- Use background Responses with OpenAI-compatible providers configured for the Responses API. Pass `service_tier` on each request, or set a default in the provider’s Custom Body JSON. Supported tiers and completion windows are determined by the upstream.
 - Use GPT-6.3 Astra persistent reasoning through public OpenAI Responses with `reasoning.experimental.persistent.deadline: "24h"` and the hosted `clock` tool. Leave reasoning effort unset.
 - Use `/v1/files` and `/v1/batches` for OpenAI JSONL batches, or submit OpenRouter inline batches to `/v1/batches`. Async resources require an active 9Router key and are only available to their owner. Keys with spending or token limits cannot submit async work; upstream retention and billing apply.
 
