@@ -7,9 +7,10 @@ import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
 import { PROVIDERS } from "../../config/providers.js";
 import { buildRequestDetail, extractRequestConfig, resolveUsageCost, saveUsageStats, formatDoneLine } from "./requestDetail.js";
-import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
+import { ROLE, RESPONSES_ITEM, RESPONSES_MESSAGE_PHASE } from "../../translator/schema/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
+import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
@@ -30,7 +31,7 @@ function textFromResponsesMessageItem(item) {
  */
 function pickAssistantMessageForChatCompletion(output) {
   if (!Array.isArray(output)) return { msgItem: null, textContent: null };
-  const messages = output.filter((item) => item?.type === "message");
+  const messages = output.filter((item) => item?.type === RESPONSES_ITEM.MESSAGE && item.phase !== RESPONSES_MESSAGE_PHASE.COMMENTARY);
   if (messages.length === 0) return { msgItem: null, textContent: null };
   for (let i = messages.length - 1; i >= 0; i--) {
     const text = textFromResponsesMessageItem(messages[i]);
@@ -190,7 +191,8 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
  * Handle case: provider forced streaming but client wants JSON.
  * Supports both Codex/Responses API SSE and standard Chat Completions SSE.
  */
-export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, appendLog, reqTag, log, promptRetentionContext }) {
+export async function handleForcedSSEToJson(options) {
+  const { providerResponse, provider } = options;
   const contentType = providerResponse.headers.get("content-type") || "";
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
   if (!isSSE) return null; // not handled here
@@ -198,8 +200,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
   return readForcedSSE(options).finally(options.trackDone);
 }
 
-async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, appendLog, reqTag, log }) {
-
+async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, appendLog, reqTag, log, promptRetentionContext }) {
   const ctx = {
     provider, model, connectionId, promptRetentionContext, apiKey,
     request: extractRequestConfig(body, stream),
@@ -290,8 +291,12 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
       } else {
         const message = { role: "assistant", content: textContent || (hasToolCalls ? null : "") };
         if (hasToolCalls) message.tool_calls = toolCalls;
-        const responseDone = jsonResponse.status === "completed" || jsonResponse.status === "done";
-        const finishReason = hasToolCalls ? "tool_calls" : (responseDone ? "stop" : (jsonResponse.status || "stop"));
+        const reason = jsonResponse.incomplete_details?.reason;
+        const finishReason = isResponsesPolicyError(jsonResponse.error) || reason === "content_filter" ? "content_filter"
+          : reason === "max_output_tokens" ? "length"
+          : hasToolCalls ? "tool_calls"
+          : jsonResponse.status === "completed" || jsonResponse.status === "done" ? "stop" : (jsonResponse.status || "stop");
+        if (finishReason === "content_filter" && jsonResponse.error?.message) message.refusal = jsonResponse.error.message;
         finalResp = {
           id: jsonResponse.id || `chatcmpl-${Date.now()}`,
           object: "chat.completion",
