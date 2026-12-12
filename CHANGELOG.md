@@ -1,6 +1,18 @@
-# Unreleased
+# v0.6.2-beta.1 (2026-12-11)
 
-Next local beta: version set by the next release commit.
+- Sync with upstream v0.6.1 while retaining downstream provider, routing, and dashboard features.
+- Apply per-key restrictions and usage limits to realtime requests and reject expired keys when reading quotas.
+- Select an Alibaba Model Studio region per connection. Existing connections still use Singapore, and validation, model discovery, and inference stay in the selected region.
+- Sign in to Alibaba to create a Model Studio API key or track Studio and Token Plan quotas. Studio browser onboarding and quota tracking remain Singapore-only. Console sessions persist in the selected browser profile, and sign-in runs headlessly by default.
+- Track Model Studio account balances with separate, read-only billing credentials.
+- Add combo-wide routing instructions and per-model hints to System One without changing switch thresholds.
+- Refresh Alibaba chat model catalogs automatically, with a manual refresh option and a bundled fallback.
+- Have Antigravity web search return ranked, cited snippets up to `max_results`, while keeping the full answer in `answer.text`.
+- Expose model and combo display names and estimated combo prices in `/v1/models` without changing routing IDs. Oh My Pi configs can discover the models and prices.
+- Refresh reported context sizes on compatible-provider reimport without overriding manual limits.
+- Prefer published model rates over name-based estimates and distinguish upstream costs from estimates in usage reporting.
+- Refresh OpenRouter model labels, default to automatic upstream selection, and show cache-weighted effective input pricing.
+- Add pricing for Codex extended-context variants and fix saving per-key system prompts.
 
 ## Features
 - **Per-key token savers & system prompt**: the API Endpoint page gains two more per-key controls — a token-saver mode ("Follow global settings" or "Always off for this key": `tokenSaverOverride`, which disables RTK, headroom, caveman and ponytail for that key's requests regardless of global settings or the client `x-9router-token-saver` header) and a custom system prompt override (`customPromptOverride`, `{ enabled, prompt }` replaces the global custom prompt for that key; null follows global). Both persist in the apiKeys table (schema v5), round-trip through database backups, and are validated on `PUT /api/keys/[id]`.
