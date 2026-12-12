@@ -1,4 +1,5 @@
 import { getAdapter } from "./db/driver.js";
+import { isKeyExpired } from "../shared/utils/keyLimits.js";
 
 const RETENTION_MS = 60 * 60 * 1000;
 const RETENTION_EVENT_LIMIT = 200;
@@ -45,8 +46,8 @@ export function purgeRetainedPrompts(keyId) {
 }
 
 function permitted(db, keyId) {
-  const row = db.get("SELECT isActive, promptRetentionEnabled FROM apiKeys WHERE id = ?", [keyId]);
-  return (row?.isActive === 1 || row?.isActive === true)
+  const row = db.get("SELECT isActive, promptRetentionEnabled, expiresAt FROM apiKeys WHERE id = ?", [keyId]);
+  return (row?.isActive === 1 || row?.isActive === true) && !isKeyExpired(row)
     && (row.promptRetentionEnabled === 1 || row.promptRetentionEnabled === true);
 }
 

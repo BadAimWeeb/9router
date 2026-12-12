@@ -6,24 +6,23 @@ import Modal from "./Modal";
 import ProviderIcon from "./ProviderIcon";
 import CapacityBadges from "./CapacityBadges";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
-import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
-import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias } from "@/shared/constants/providers";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
-import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { translate } from "@/i18n/runtime";
-import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
-// Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
-const PROVIDER_ORDER = [
-  ...Object.keys(OAUTH_PROVIDERS),
-  ...Object.keys(FREE_PROVIDERS),
-  ...Object.keys(FREE_TIER_PROVIDERS),
-  ...Object.keys(APIKEY_PROVIDERS),
-];
+import { buildModelGroups, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
 
-// Providers with per-account live catalogs live in selectableModels so the Combo
-// picker, the CLI-tool cards and /api/providers/[id]/models cannot drift apart
-// (commandcode models were unreachable from the cards for exactly that reason).
-// Static registry stays as fallback when live fetch fails or is empty.
+const EMPTY_LIST = [];
+const EMPTY_MAP = {};
+
+async function loadPickerData(path, signal) {
+  try {
+    const response = await fetch(path, { cache: "no-store", signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    if (!signal.aborted) console.error(`Could not load model picker data from ${path}:`, error);
+    return null;
+  }
+}
 
 // Fetch a provider's account-scoped catalog for every active connection and merge
 // the results. Entries collapse by model id on purpose: two connections of the
@@ -34,28 +33,21 @@ function useLiveProviderModels(isOpen, connectionIdsByProvider) {
   const [models, setModels] = useState({});
 
   useEffect(() => {
-    if (!isOpen) {
-      setModels({});
-      return;
-    }
-    let cancelled = false;
+    if (!isOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     Promise.all(Object.entries(connectionIdsByProvider).filter(([, ids]) => ids.length).map(async ([providerId, ids]) => {
       const lists = await Promise.all(ids.map(async (id) => {
-        try {
-          const response = await fetch(`/api/providers/${id}/models`, { cache: "no-store" });
-          const data = response.ok ? await response.json() : null;
-          return Array.isArray(data?.models) ? data.models : [];
-        } catch {
-          return [];
-        }
+        const data = await loadPickerData(`/api/providers/${id}/models`, signal);
+        return Array.isArray(data?.models) ? data.models : EMPTY_LIST;
       }));
       const unique = new Map();
       for (const list of lists) {
         for (const model of list) if (model?.id && !unique.has(model.id)) unique.set(model.id, model);
       }
       return [providerId, [...unique.values()]];
-    })).then((entries) => { if (!cancelled) setModels(Object.fromEntries(entries)); });
-    return () => { cancelled = true; };
+    })).then((entries) => { if (!signal.aborted) setModels(Object.fromEntries(entries)); });
+    return () => controller.abort();
   }, [isOpen, connectionIdsByProvider]);
 
   return models;
@@ -69,56 +61,24 @@ export default function ModelSelectModal({
   onSelectBatch,
   onDeselectBatch,
   selectedModel,
-  activeProviders = [],
+  activeProviders = EMPTY_LIST,
   title = "Select Model",
   size = "lg",
-  modelAliases = {},
+  modelAliases = EMPTY_MAP,
   kindFilter = null,
   capFilter = null,
-  addedModelValues = [],
+  addedModelValues = EMPTY_LIST,
   closeOnSelect = true,
   allowProviderWildcard = false,
-  modelGroups = [],
+  caseInsensitive = false,
+  modelGroups = EMPTY_LIST,
   modelGroupsError = "",
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
 
-  const fetchConnections = async () => {
-    try {
-      const res = await fetch("/api/providers");
-      if (!res.ok) throw new Error(`Failed to fetch providers: ${res.status}`);
-      const data = await res.json();
-      setFetchedConnections(data.connections || []);
-    } catch (error) {
-      console.error("Error fetching providers in ModelSelectModal:", error);
-      setFetchedConnections([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchConnections();
-  }, [isOpen]);
-
-  const effectiveConnections = useMemo(() => {
-    return fetchedConnections !== null ? fetchedConnections : (activeProviders || []);
-  }, [fetchedConnections, activeProviders]);
-
-  // Filter effectiveConnections by active state and serviceKinds when kindFilter set (e.g. "webSearch", "webFetch")
-  const filteredActiveProviders = useMemo(() => {
-    const activeOnly = effectiveConnections.filter((p) => p && p.isActive !== false);
-    if (!kindFilter) return activeOnly;
-    return activeOnly.filter((p) => {
-      const info = AI_PROVIDERS[p.provider];
-      const kinds = info?.serviceKinds || ["llm"];
-      return kinds.includes(kindFilter);
-    });
-  }, [effectiveConnections, kindFilter]);
-
-  // Set of provider IDs that have connections configured, but ALL of them are deactivated (isActive === false)
-  const deactivatedProviderIds = useMemo(() => {
-    return getDeactivatedProviderIds(effectiveConnections);
-  }, [effectiveConnections]);
+  const effectiveConnections = fetchedConnections ?? activeProviders;
+  const activeConnections = useMemo(() => effectiveConnections.filter((connection) => connection && connection.isActive !== false), [effectiveConnections]);
 
   const { getCaps } = useModelCaps();
   const [searchQuery, setSearchQuery] = useState("");
@@ -134,330 +94,42 @@ export default function ModelSelectModal({
   // activeProviders itself changes.
   const liveConnectionIdsByProvider = useMemo(() => {
     const map = Object.fromEntries(LIVE_CATALOG_PROVIDERS.map((id) => [id, []]));
-    for (const p of filteredActiveProviders) {
+    for (const p of activeConnections) {
       if (p?.id && Object.prototype.hasOwnProperty.call(map, p.provider)) map[p.provider].push(p.id);
     }
     return map;
-  }, [filteredActiveProviders]);
+  }, [activeConnections]);
   const liveModelsByProvider = useLiveProviderModels(isOpen, liveConnectionIdsByProvider);
 
-  const fetchCombos = async () => {
-    try {
-      const res = await fetch("/api/combos");
-      if (!res.ok) throw new Error(`Failed to fetch combos: ${res.status}`);
-      const data = await res.json();
-      setCombos(data.combos || []);
-    } catch (error) {
-      console.error("Error fetching combos:", error);
-      setCombos([]);
-    }
-  };
-
   useEffect(() => {
-    if (isOpen) fetchCombos();
-  }, [isOpen]);
+    if (!isOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = (path, apply) => {
+      void loadPickerData(path, signal).then((data) => {
+        if (!signal.aborted) apply(data);
+      });
+    };
+    load("/api/providers", (data) => setFetchedConnections(data?.connections ?? null));
+    if (!kindFilter && !capFilter) load("/api/combos", (data) => setCombos(data?.combos ?? EMPTY_LIST));
+    load("/api/provider-nodes", (data) => setProviderNodes(data?.nodes ?? EMPTY_LIST));
+    load("/api/models/custom", (data) => setCustomModels(data?.models ?? EMPTY_LIST));
+    load("/api/models/display-name", (data) => setModelDisplayNames(data?.names ?? EMPTY_MAP));
+    load("/api/models/disabled", (data) => setDisabledModels(data?.disabled ?? EMPTY_MAP));
+    return () => controller.abort();
+  }, [isOpen, kindFilter, capFilter]);
 
-  const fetchProviderNodes = async () => {
-    try {
-      const res = await fetch("/api/provider-nodes");
-      if (!res.ok) throw new Error(`Failed to fetch provider nodes: ${res.status}`);
-      const data = await res.json();
-      setProviderNodes(data.nodes || []);
-    } catch (error) {
-      console.error("Error fetching provider nodes:", error);
-      setProviderNodes([]);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchProviderNodes();
-  }, [isOpen]);
-
-  const fetchCustomModels = async () => {
-    try {
-      const res = await fetch("/api/models/custom");
-      if (!res.ok) throw new Error(`Failed to fetch custom models: ${res.status}`);
-      const data = await res.json();
-      setCustomModels(data.models || []);
-    } catch (error) {
-      console.error("Error fetching custom models:", error);
-      setCustomModels([]);
-    }
-  };
-
-  const fetchModelDisplayNames = async () => {
-    try {
-      const res = await fetch("/api/models/display-name", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Failed to fetch model display names: ${res.status}`);
-      const data = await res.json();
-      setModelDisplayNames(data.names || {});
-    } catch (error) {
-      console.error("Error fetching model display names:", error);
-      setModelDisplayNames({});
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) {
-      fetchCustomModels();
-      fetchModelDisplayNames();
-    }
-  }, [isOpen]);
-
-  const fetchDisabledModels = async () => {
-    try {
-      const res = await fetch("/api/models/disabled");
-      if (!res.ok) throw new Error(`Failed to fetch disabled models: ${res.status}`);
-      const data = await res.json();
-      setDisabledModels(data.disabled || {});
-    } catch (error) {
-      console.error("Error fetching disabled models:", error);
-      setDisabledModels({});
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchDisabledModels();
-  }, [isOpen]);
-
-  const allProviders = useMemo(() => ({ ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS }), []);
-
-  // Group models by provider with priority order
-  const groupedModels = useMemo(() => {
-    const groups = {};
-    const builtInName = (providerAlias, model) => modelDisplayNames[`${providerAlias}/${model.id}`] || model.name;
-
-    // Kinds where the provider IS the model (no per-model selection needed)
-    const PROVIDER_AS_MODEL_KINDS = new Set(["webSearch", "webFetch"]);
-    // For these kinds, providers without hardcoded models can still be picked (provider-as-model fallback)
-    const ALLOW_PROVIDER_FALLBACK_KINDS = new Set(["tts", "image", "webFetch"]);
-
-    // Get all active provider IDs from connections (filtered by kindFilter if set)
-    const activeConnectionIds = filteredActiveProviders.map(p => p.provider);
-
-    // No-auth providers: filter by kindFilter as well
-    const noAuthIds = (kindFilter
-      ? NO_AUTH_PROVIDER_IDS.filter((id) => (AI_PROVIDERS[id]?.serviceKinds || ["llm"]).includes(kindFilter))
-      : NO_AUTH_PROVIDER_IDS).filter((id) => !deactivatedProviderIds.has(id));
-
-    // Compatible nodes (OpenAI/Anthropic Compatible) that already have user-added
-    // custom models should be selectable even without an API-key connection. Local /
-    // self-hosted endpoints (Ollama, internal relays, etc.) don't always need a stored
-    // key, so gating on connections hides models the user already added. These nodes
-    // are LLM-only, so only surface them when no kind filter is active.
-    // See #4177, #2113, #2119, #1988.
-    const existingNodeIds = new Set((providerNodes || []).map((n) => n?.id).filter(Boolean));
-    const compatibleNodeIds = kindFilter
-      ? []
-      : customModels
-          .map((m) => m.providerAlias)
-          .filter((alias) =>
-            (isOpenAICompatibleProvider(alias) || isAnthropicCompatibleProvider(alias)) &&
-            existingNodeIds.has(alias) &&
-            !deactivatedProviderIds.has(alias)
-          );
-
-    // Only show connected providers (including both standard and custom)
-    const providerIdsToShow = new Set([
-      ...activeConnectionIds,  // Only connected providers
-      ...noAuthIds,            // No-auth providers (kind-filtered)
-      ...compatibleNodeIds,    // Compatible nodes with user-added models
-    ].filter((id) => !deactivatedProviderIds.has(id)));
-
-    // Sort by PROVIDER_ORDER
-    const sortedProviderIds = [...providerIdsToShow].sort((a, b) => {
-      const indexA = PROVIDER_ORDER.indexOf(a);
-      const indexB = PROVIDER_ORDER.indexOf(b);
-      return (indexA === -1 ? 999 : indexA) - (indexB === -1 ? 999 : indexB);
-    });
-
-    sortedProviderIds.forEach((providerId) => {
-      const alias = getProviderAlias(providerId);
-      const providerInfo = allProviders[providerId] || { name: providerId, color: "#666" };
-      const isCustomProvider = isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
-
-      // For provider-as-model kinds (webSearch/webFetch): emit a single entry where value === providerId
-      if (kindFilter && PROVIDER_AS_MODEL_KINDS.has(kindFilter)) {
-        groups[providerId] = {
-          name: providerInfo.name,
-          alias,
-          color: providerInfo.color,
-          models: [{ id: providerId, name: providerInfo.name, value: providerId }],
-        };
-        return;
-      }
-
-      if (providerInfo.passthroughModels && !["cohere", "pollinations"].includes(providerId)) {
-        const aliasModels = Object.entries(modelAliases)
-          .filter(([, fullModel]) => fullModel.startsWith(`${alias}/`))
-          .map(([aliasName, fullModel]) => ({
-            id: fullModel.replace(`${alias}/`, ""),
-            name: aliasName,
-            value: fullModel,
-          }));
-        const customRegisteredModels = customModels
-          .filter((m) => m.providerAlias === alias)
-          .map((m) => ({
-            id: m.id,
-            name: m.displayName || m.name || m.id,
-            value: `${alias}/${m.id}`,
-            kind: getModelKind(m),
-            isCustom: true,
-          }));
-
-        // For typed kinds, only include hardcoded typed models (aliases are typically LLM-only and lack type info)
-        let combined = aliasModels;
-        if (kindFilter && TYPED_KINDS.has(kindFilter)) {
-          const registeredTyped = customRegisteredModels.filter((m) => getModelKind(m) === kindFilter);
-          combined = [
-            ...registeredTyped,
-            ...getModelsByProviderId(providerId)
-            .filter((m) => getModelKind(m) === kindFilter)
-            .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
-            .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
-          ];
-          // Fallback: provider-as-model when no hardcoded models match (tts/image/webFetch only)
-          if (combined.length === 0 && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
-            const supports = (providerInfo.serviceKinds || ["llm"]).includes(kindFilter);
-            if (supports) combined = [{ id: providerId, name: providerInfo.name, value: alias }];
-          }
-        } else {
-          // LLM/null kind: merge hardcoded models (e.g. mimo-free → mimo-auto) with user-added models
-          const registeredLlms = customRegisteredModels.filter((m) => !getModelKind(m) || getModelKind(m) === "llm");
-          const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
-          const hardcoded = getModelsByProviderId(providerId)
-            .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
-            .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
-            .filter((m) => !seen.has(m.value));
-          combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
-        }
-
-        if (combined.length > 0) {
-          // Check for custom name from providerNodes (for compatible providers)
-          const matchedNode = providerNodes.find(node => node.id === providerId);
-          const displayName = matchedNode?.name || providerInfo.name;
-
-          groups[providerId] = {
-            name: displayName,
-            alias: alias,
-            color: providerInfo.color,
-            models: combined,
-          };
-        }
-      } else if (isCustomProvider) {
-        // Custom (openai/anthropic-compatible) providers are LLM-only — skip for typed media kinds
-        if (kindFilter && TYPED_KINDS.has(kindFilter)) return;
-        // Find connection object to get prefix synchronously without waiting for providerNodes fetch
-        const connection = filteredActiveProviders.find(p => p.provider === providerId) || effectiveConnections.find(p => p.provider === providerId);
-        const matchedNode = providerNodes.find(node => node.id === providerId);
-        const displayName = matchedNode?.name || connection?.name || providerInfo.name;
-        const nodePrefix = connection?.providerSpecificData?.prefix || matchedNode?.prefix || providerId;
-
-        // Aliases are stored using the raw providerId as key (e.g. "openai-compatible-chat-<uuid>/glm-4.7"),
-        // so we must filter by providerId, not by the display prefix.
-        const nodeModels = Object.entries(modelAliases)
-          .filter(([, fullModel]) => fullModel.startsWith(`${providerId}/`))
-          .map(([aliasName, fullModel]) => ({
-            id: fullModel.replace(`${providerId}/`, ""),
-            name: aliasName,
-            value: `${nodePrefix}/${fullModel.replace(`${providerId}/`, "")}`,
-          }));
-
-        // Merge custom models registered via /api/models/custom for this provider
-        // providerAlias in DB uses the raw providerId, not the display prefix
-        const registeredCustom = customModels
-          .filter((m) => m.providerAlias === providerId)
-          .map((m) => ({
-            id: m.id,
-            name: m.displayName || m.name || m.id,
-            value: `${nodePrefix}/${m.id}`,
-            isCustom: true,
-          }));
-        const seen = new Set(nodeModels.map((m) => m.value));
-        const mergedModels = [...nodeModels, ...registeredCustom.filter((m) => !seen.has(m.value))];
-
-        // Always show compatible providers that are connected, even with no aliases.
-        // When no aliases exist, show a placeholder so users know it's available.
-        const modelsToShow = mergedModels.length > 0 ? mergedModels : [{
-          id: `__placeholder__${providerId}`,
-          name: `${nodePrefix}/model-id`,
-          value: `${nodePrefix}/model-id`,
-          isPlaceholder: true,
-        }];
-
-        groups[providerId] = {
-          name: displayName,
-          alias: nodePrefix,
-          color: providerInfo.color,
-          models: modelsToShow,
-          isCustom: true,
-          hasModels: mergedModels.length > 0,
-        };
-      } else {
-        const liveModels = liveModelsByProvider[providerId] || [];
-        const hardcodedModels = liveModels.length > 0
-          ? liveModels
-          : getModelsByProviderId(providerId);
-        let allModels = buildStandardProviderModels({
-          alias, hardcodedModels, customModels, modelAliases, kindFilter, modelDisplayNames,
-        });
-
-        // Provider-as-model fallback: providers that support the kind but have no hardcoded models
-        // can still be picked (value = providerAlias). Skips embedding (always needs model).
-        if (allModels.length === 0 && kindFilter && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
-          const supports = (providerInfo.serviceKinds || ["llm"]).includes(kindFilter);
-          if (supports) {
-            allModels = [{ id: providerId, name: providerInfo.name, value: alias }];
-          }
-        }
-
-        if (allModels.length > 0) {
-          groups[providerId] = {
-            name: providerInfo.name,
-            alias: alias,
-            color: providerInfo.color,
-            models: allModels,
-          };
-        }
-      }
-    });
-
-    // Filter out disabled models per provider (disabled keyed by storage alias OR providerId)
-    Object.entries(groups).forEach(([providerId, group]) => {
-      const aliasKey = getProviderAlias(providerId);
-      const disabledIds = new Set([
-        ...(disabledModels[aliasKey] || []),
-        ...(disabledModels[providerId] || []),
-      ]);
-      if (disabledIds.size === 0) return;
-      group.models = group.models.filter((m) => !disabledIds.has(m.id));
-      if (group.models.length === 0) delete groups[providerId];
-    });
-
-    // Filter by enabledModels if explicitly configured on any active connection for this provider
-    Object.entries(groups).forEach(([providerId, group]) => {
-      const providerConns = filteredActiveProviders.filter((p) => p.provider === providerId);
-      const explicitEnabled = [];
-      for (const conn of providerConns) {
-        if (Array.isArray(conn.providerSpecificData?.enabledModels) && conn.providerSpecificData.enabledModels.length > 0) {
-          explicitEnabled.push(...conn.providerSpecificData.enabledModels);
-        }
-      }
-      if (explicitEnabled.length > 0) {
-        const enabledSet = new Set(explicitEnabled);
-        const alias = group.alias || getProviderAlias(providerId) || providerId;
-        group.models = group.models.filter((m) =>
-          enabledSet.has(m.id) ||
-          enabledSet.has(m.value) ||
-          enabledSet.has(`${alias}/${m.id}`) ||
-          (m.value && enabledSet.has(m.value.replace(`${alias}/`, "")))
-        );
-        if (group.models.length === 0) delete groups[providerId];
-      }
-    });
-
-    return groups;
-  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, modelDisplayNames, disabledModels, kindFilter, effectiveConnections, deactivatedProviderIds, liveModelsByProvider]);
+  const groupedModels = useMemo(() => isOpen ? buildModelGroups({
+    connections: activeConnections,
+    allConnections: effectiveConnections,
+    kindFilter,
+    modelAliases,
+    providerNodes,
+    customModels,
+    modelDisplayNames,
+    disabledModels,
+    liveModels: liveModelsByProvider,
+  }) : EMPTY_MAP, [isOpen, activeConnections, effectiveConnections, kindFilter, modelAliases, providerNodes, customModels, modelDisplayNames, disabledModels, liveModelsByProvider]);
 
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);
@@ -472,14 +144,9 @@ export default function ModelSelectModal({
   const filteredModelGroups = useMemo(() => modelGroups
     .filter((group) => parsedQuery.isEmpty || matchesSearch(group.name, parsedQuery))
     .map((group) => ({ value: `@group/${group.id}`, name: group.name })), [modelGroups, parsedQuery]);
-  const isGroupAdded = (value) => addedModelValues.some((entry) => entry.toLowerCase() === value.toLowerCase());
-
-  // Sort models alphabetically, with added models floated to top
-  const sortModels = (models) => {
-    const added = models.filter(m => addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    const rest = models.filter(m => !addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    return [...added, ...rest];
-  };
+  const selectionKey = useMemo(() => caseInsensitive ? (value) => value.toLowerCase() : (value) => value, [caseInsensitive]);
+  const selectedValues = useMemo(() => new Set(addedModelValues.map(selectionKey)), [addedModelValues, selectionKey]);
+  const isGroupAdded = (value) => selectedValues.has(selectionKey(value));
 
   // Filter models by search query (supports substring, regex, and negation !token / -token)
   const filteredGroups = useMemo(() => {
@@ -515,33 +182,27 @@ export default function ModelSelectModal({
       }
       filtered[providerId] = {
         ...group,
-        models: sortModels(models),
+        models: [...models].sort((a, b) => Number(selectedValues.has(selectionKey(b.value))) - Number(selectedValues.has(selectionKey(a.value))) || a.name.localeCompare(b.name)),
       };
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, capFilter, getCaps]);
+  }, [groupedModels, parsedQuery, selectedValues, selectionKey, allowProviderWildcard, capFilter, getCaps]);
 
   // Visible models available for batch actions (excluding placeholders)
-  const visibleModels = useMemo(() => {
-    const list = [];
-    Object.values(filteredGroups).forEach((group) => {
-      group.models.forEach((m) => {
-        if (!m.isPlaceholder) {
-          list.push(m);
-        }
-      });
-    });
-    return [...list, ...filteredModelGroups];
-  }, [filteredGroups, filteredModelGroups]);
+  const visibleModels = useMemo(() => [
+    ...Object.values(filteredGroups).flatMap(({ models }) => models.filter((model) => !model.isPlaceholder)),
+    ...filteredCombos.map((combo) => ({ id: combo.name, name: combo.displayName || combo.name, value: combo.name })),
+    ...filteredModelGroups,
+  ], [filteredGroups, filteredCombos, filteredModelGroups]);
 
   const visibleUnadded = useMemo(() => {
-    return visibleModels.filter((m) => m.value.startsWith("@group/") ? !isGroupAdded(m.value) : !addedModelValues.includes(m.value));
-  }, [visibleModels, addedModelValues]);
+    return visibleModels.filter((model) => !selectedValues.has(selectionKey(model.value)));
+  }, [visibleModels, selectedValues, selectionKey]);
 
   const visibleAdded = useMemo(() => {
-    return visibleModels.filter((m) => m.value.startsWith("@group/") ? isGroupAdded(m.value) : addedModelValues.includes(m.value));
-  }, [visibleModels, addedModelValues]);
+    return visibleModels.filter((model) => selectedValues.has(selectionKey(model.value)));
+  }, [visibleModels, selectedValues, selectionKey]);
 
   const handleSelectAllVisible = () => {
     if (visibleUnadded.length === 0) return;
@@ -563,7 +224,7 @@ export default function ModelSelectModal({
 
   const handleSelect = (model) => {
     const value = model?.value || model?.name || model;
-    const isAdded = typeof value === "string" && value.toLowerCase().startsWith("@group/") ? isGroupAdded(value) : addedModelValues.includes(value);
+    const isAdded = typeof value === "string" && selectedValues.has(selectionKey(value));
 
     if (isAdded && onDeselect) {
       onDeselect(model);
@@ -714,19 +375,20 @@ export default function ModelSelectModal({
                 return (
                   <button
                     key={combo.id}
+                    type="button"
                     onClick={() => handleSelect({ id: combo.name, name: combo.displayName || combo.name, value: combo.name })}
                     title={`Routing ID: ${combo.name}`}
                     className={`
                       px-2 py-1 rounded-xl text-xs font-medium transition-all border hover:cursor-pointer flex items-center gap-1
                       ${isSelected
                         ? "bg-brand-500/10 text-primary border-brand-500/40"
-                        : addedModelValues.includes(combo.name)
+                        : selectedValues.has(selectionKey(combo.name))
                           ? "bg-brand-500/10 border-brand-500/40 text-primary hover:bg-brand-500/15"
                           : "bg-surface border-border text-text-main hover:border-brand-500/50 hover:bg-brand-500/5"
                       }
                     `}
                   >
-                    {addedModelValues.includes(combo.name) && (
+                    {selectedValues.has(selectionKey(combo.name)) && (
                       <span className="material-symbols-outlined leading-none" style={{ fontSize: "10px" }}>check</span>
                     )}
                     <span>{combo.displayName || combo.name}</span>
@@ -741,7 +403,7 @@ export default function ModelSelectModal({
         {/* Provider models */}
         {Object.entries(filteredGroups).map(([providerId, group]) => {
           const wildcardValue = `${group.alias || providerId}/*`;
-          const isWildcardAdded = allowProviderWildcard && addedModelValues.includes(wildcardValue);
+          const isWildcardAdded = allowProviderWildcard && selectedValues.has(selectionKey(wildcardValue));
 
           return (
             <div key={providerId}>
@@ -787,9 +449,11 @@ export default function ModelSelectModal({
               {group.models.map((model) => {
                 const isSelected = selectedModel === model.value;
                 const isPlaceholder = model.isPlaceholder;
+                const isAdded = selectedValues.has(selectionKey(model.value));
                 return (
                   <button
                     key={model.value}
+                    type="button"
                     onClick={() => handleSelect(model)}
                     title={isPlaceholder ? "Select to pre-fill, then edit model ID in the input" : `Routing ID: ${model.value}`}
                     className={`
@@ -798,14 +462,14 @@ export default function ModelSelectModal({
                         ? "border-dashed border-border text-text-muted hover:border-brand-500/50 hover:text-primary bg-surface italic"
                         : isSelected
                           ? "bg-brand-500/10 text-primary border-brand-500/40"
-                          : addedModelValues.includes(model.value)
+                          : isAdded
                             ? "bg-brand-500/10 border-brand-500/40 text-primary hover:bg-brand-500/15"
                             : "bg-surface border-border text-text-main hover:border-brand-500/50 hover:bg-brand-500/5"
                       }
                     `}
                   >
                     <span className="flex items-center gap-1">
-                      {addedModelValues.includes(model.value) && !isPlaceholder && (
+                      {isAdded && !isPlaceholder && (
                         <span className="material-symbols-outlined leading-none" style={{ fontSize: "10px" }}>check</span>
                       )}
                       {isPlaceholder ? (
@@ -817,12 +481,12 @@ export default function ModelSelectModal({
                         <>
                           {model.name}
                           <span className="text-[9px] opacity-60 font-normal">custom</span>
-                          <CapacityBadges caps={getCaps(model.value)} />
+                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
                         </>
                       ) : (
                         <>
                           {model.name}
-                          <CapacityBadges caps={getCaps(model.value)} />
+                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
                         </>
                       )}
                       {!isPlaceholder && model.name !== model.value && (
@@ -867,9 +531,11 @@ ModelSelectModal.propTypes = {
   size: PropTypes.string,
   modelAliases: PropTypes.object,
   kindFilter: PropTypes.string,
+  capFilter: PropTypes.string,
   addedModelValues: PropTypes.arrayOf(PropTypes.string),
   closeOnSelect: PropTypes.bool,
   allowProviderWildcard: PropTypes.bool,
+  caseInsensitive: PropTypes.bool,
   modelGroups: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string.isRequired, name: PropTypes.string.isRequired })),
   modelGroupsError: PropTypes.string,
 };

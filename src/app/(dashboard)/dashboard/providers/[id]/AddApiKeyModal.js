@@ -83,6 +83,15 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     setFormData((prev) => ({ ...prev, name: nextConnectionName(providerName || provider, names) }));
   }, [isOpen, providerName, provider, existingNamesKey]);
 
+  useEffect(() => {
+    if (isOpen) return;
+    setFormData((prev) => ({ ...prev, apiKey: "" }));
+    setBulkText("");
+    setBulkResult(null);
+    setValidationResult(null);
+    setBedrockData((prev) => ({ ...prev, sessionToken: "" }));
+  }, [isOpen]);
+
   const handleCommandCodeAutoImport = async () => {
     setCliDetecting(true);
     setCliDetectError(null);
@@ -145,11 +154,8 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
       if (bedrockData.sessionToken.trim()) data.sessionToken = bedrockData.sessionToken.trim();
       return Object.keys(data).length ? data : undefined;
     }
-    if (providerRegions && region) {
-      return { region };
-    }
-    if (providerPlans && plan) {
-      return { plan };
+    if (providerRegions || providerPlans) {
+      return { ...(providerRegions && region ? { region } : {}), ...(providerPlans && plan ? { plan } : {}) };
     }
     return undefined;
   };
@@ -228,7 +234,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   };
 
   const handleBulkSubmit = async () => {
-    if (studioError) return;
+    if (studioError || (isCompatible && !formData.defaultModel.trim())) return;
     const lines = bulkText.split("\n");
     if (!lines.length) return;
     // Plan collision-free names against existing connections so a generated
@@ -236,12 +242,13 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     // overwrite instead of inserting). See bulkAdd.js for the full rationale.
     const plan = planBulkAdd(lines, existingNames, { isCloudflareAi });
     if (!plan.length) return;
+    const sharedProviderData = buildProviderSpecificData();
     setSaving(true);
     setBulkResult(null);
     let success = 0;
     let failed = 0;
     for (const entry of plan) {
-      const providerSpecificData = isAlibabaStudio ? studioData : entry.providerSpecificData;
+      const providerSpecificData = entry.providerSpecificData ? { ...sharedProviderData, ...entry.providerSpecificData } : sharedProviderData;
       try {
         // Validate each key before saving so bulk-added connections get a
         // real status (active/unknown) like single adds, instead of a
@@ -251,7 +258,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           const vres = await fetch("/api/providers/validate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ provider, apiKey: entry.apiKey, ...(isAlibabaStudio ? { providerSpecificData } : {}) }),
+            body: JSON.stringify({ provider, apiKey: entry.apiKey, providerSpecificData }),
           });
           const vdata = await vres.json().catch(() => ({}));
           isValid = !!vdata.valid;
@@ -266,8 +273,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             apiKey: entry.apiKey,
             name: entry.name,
             priority: 1,
+            defaultModel: isCompatible ? formData.defaultModel.trim() : undefined,
+            proxyPoolId: formData.proxyPoolId === NONE_PROXY_POOL_VALUE ? null : formData.proxyPoolId,
             testStatus: isValid ? "active" : "unknown",
-            ...(providerSpecificData ? { providerSpecificData } : {}),
+            providerSpecificData,
           }),
         });
         if (res.ok) success++;
@@ -284,20 +293,38 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   if (!provider) return null;
 
   return (
-    <Modal isOpen={isOpen} title={`Add ${providerName || provider} ${credentialLabel}`} onClose={onClose}>
+    <Modal isOpen={isOpen} title={`Add ${providerName || provider} ${credentialLabel}`} onClose={() => { if (!saving && !validating && !cliDetecting) onClose(); }}>
       <div className="flex flex-col gap-4">
         {/* Mode switcher. Hidden for AWS credentials: bulk lines carry only a key, so a
             Bedrock entry would be saved with no access key id or profile and never work. */}
         {!usesAwsCredentialForm && (
           <div className="flex gap-2">
-            <Button size="sm" variant={mode === "single" ? "primary" : "ghost"} onClick={() => { setMode("single"); setBulkResult(null); }}>Single</Button>
-            <Button size="sm" variant={mode === "bulk" ? "primary" : "ghost"} onClick={() => { setMode("bulk"); setBulkResult(null); }}>Bulk Add</Button>
+            <Button size="sm" variant={mode === "single" ? "primary" : "ghost"} disabled={saving || validating || cliDetecting} onClick={() => { setMode("single"); setBulkResult(null); }}>Single</Button>
+            <Button size="sm" variant={mode === "bulk" ? "primary" : "ghost"} disabled={saving || validating || cliDetecting} onClick={() => { setMode("bulk"); setBulkResult(null); }}>Bulk Add</Button>
           </div>
         )}
         {isAlibabaStudio && <AlibabaStudioRegionFields region={studioData.region} workspaceId={workspaceId} disabled={saving || validating}
           onRegionChange={(value) => { setRegion(value); setValidationResult(null); }}
           onWorkspaceChange={(value) => { setWorkspaceId(value); setValidationResult(null); }} />}
         {studioError && <p role="alert" className="text-sm text-red-500">{studioError}</p>}
+        {providerRegions && !isAlibabaStudio && (
+          <Select label="Region" value={region} disabled={saving || validating}
+            onChange={(e) => { setRegion(e.target.value); setValidationResult(null); }}
+            options={providerRegions.map((r) => ({ value: r.id, label: r.label }))} />
+        )}
+        {availablePlans && (
+          <Select label="Plan" value={plan} disabled={saving || validating}
+            onChange={(e) => { setPlan(e.target.value); setValidationResult(null); }}
+            options={availablePlans.map((item) => ({ value: item.id, label: item.label }))} />
+        )}
+        {isCompatible && (
+          <Input label="Default Model" value={formData.defaultModel} disabled={saving || validating}
+            onChange={(e) => setFormData({ ...formData, defaultModel: e.target.value })}
+            placeholder={isAnthropic ? "claude-3-5-sonnet-latest" : "gpt-4o-mini"} />
+        )}
+        <Select label="Proxy Pool" value={formData.proxyPoolId} disabled={saving || validating}
+          onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
+          options={[{ value: NONE_PROXY_POOL_VALUE, label: "None" }, ...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name }))]} />
 
         {mode === "bulk" && (
           <div className="flex flex-col gap-3">
@@ -310,9 +337,13 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               }
             </p>
             <textarea
-              className="w-full rounded border border-accent/30 bg-sidebar p-2 text-sm font-mono resize-y min-h-[140px] focus:outline-none focus:ring-1 focus:ring-primary"
+              className="min-h-[140px] w-full resize-y rounded-[14px] p-3 font-mono text-base lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 sm:text-sm"
               placeholder={bulkPlaceholder}
               value={bulkText}
+              aria-label="Connection credentials, one per line"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={saving}
               onChange={(e) => setBulkText(e.target.value)}
             />
             {bulkResult && (
@@ -321,10 +352,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               </div>
             )}
             <div className="flex gap-2">
-              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim() || !!studioError}>
+              <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim() || !!studioError || (isCompatible && !formData.defaultModel.trim())}>
                 {saving ? "Adding..." : "Add All Keys"}
               </Button>
-              <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
+              <Button onClick={onClose} variant="ghost" fullWidth disabled={saving}>Cancel</Button>
             </div>
           </div>
         )}
@@ -373,9 +404,11 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           <div className="flex gap-2">
             <Input
               label={credentialLabel}
-              type={isCookie ? "text" : "password"}
+              type="password"
+              autoComplete="off"
+              disabled={saving || validating || cliDetecting}
               value={formData.apiKey}
-              onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); if (isAlibabaStudio) setValidationResult(null); }}
+              onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); setValidationResult(null); }}
               placeholder={credentialPlaceholder}
               className="flex-1"
             />
@@ -403,30 +436,6 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               </>
             )}
           </p>
-        )}
-        {providerRegions && !isAlibabaStudio && (
-          <Select
-            label="Region"
-            value={region}
-            onChange={(e) => setRegion(e.target.value)}
-            options={providerRegions.map((r) => ({ value: r.id, label: r.label }))}
-          />
-        )}
-        {availablePlans && (
-          <Select
-            label="Plan"
-            value={plan}
-            onChange={(e) => setPlan(e.target.value)}
-            options={availablePlans.map((item) => ({ value: item.id, label: item.label }))}
-          />
-        )}
-        {isCompatible && (
-          <Input
-            label="Default Model"
-            value={formData.defaultModel}
-            onChange={(e) => setFormData({ ...formData, defaultModel: e.target.value })}
-            placeholder={isAnthropic ? "claude-3-5-sonnet-latest" : "gpt-4o-mini"}
-          />
         )}
         {isOllamaLocal && (
           <p className="text-xs text-text-muted">
@@ -543,32 +552,11 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value) || 1 })}
         />
 
-        <Select
-          label="Proxy Pool"
-          value={formData.proxyPoolId}
-          onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
-          options={[
-            { value: NONE_PROXY_POOL_VALUE, label: "None" },
-            ...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name })),
-          ]}
-          placeholder="None"
-        />
-
-        {(proxyPools || []).length === 0 && (
-          <p className="text-xs text-text-muted">
-            No active proxy pools available. Create one in Proxy Pools page first.
-          </p>
-        )}
-
-        <p className="text-xs text-text-muted">
-          Legacy manual proxy fields are still accepted by API for backward compatibility.
-        </p>
-
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || !!studioError || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization || (azureData.deploymentMode === "pool" && !azurePool.length))) || (isCloudflareAi && !cloudflareData.accountId)}>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || validating || cliDetecting || !!studioError || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization || (azureData.deploymentMode === "pool" && !azurePool.length))) || (isCloudflareAi && !cloudflareData.accountId)}>
             {saving ? "Saving..." : "Save"}
           </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>
+          <Button onClick={onClose} variant="ghost" fullWidth disabled={saving || validating || cliDetecting}>
             Cancel
           </Button>
         </div>

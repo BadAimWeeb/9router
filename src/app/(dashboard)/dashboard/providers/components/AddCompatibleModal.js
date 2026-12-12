@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { Badge, Button, Input, Modal, Select } from "@/shared/components";
 
@@ -13,7 +13,6 @@ const VARIANT_CONFIG = {
     prefixPlaceholder: "oc-prod",
     baseUrlHint: "Use the base URL (ending in /v1) for your OpenAI-compatible API.",
     modelIdPlaceholder: "e.g. gpt-4, claude-3-opus",
-    errorLabel: "OpenAI Compatible",
     hasApiType: true,
   },
   anthropic: {
@@ -24,7 +23,6 @@ const VARIANT_CONFIG = {
     prefixPlaceholder: "ac-prod",
     baseUrlHint: "Use the base URL (ending in /v1) for your Anthropic-compatible API. The system will append /messages.",
     modelIdPlaceholder: "e.g. claude-3-opus",
-    errorLabel: "Anthropic Compatible",
     hasApiType: false,
   },
 };
@@ -46,6 +44,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
 
   const [formData, setFormData] = useState(initialFormData);
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [checkKey, setCheckKey] = useState("");
   const [checkModelId, setCheckModelId] = useState("");
   const [validating, setValidating] = useState(false);
@@ -62,21 +61,24 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
     customBodyError = "Enter a valid JSON object.";
   }
 
-  // openai: reset baseUrl when apiType changes; anthropic: reset checks when opened
-  useEffect(() => {
-    if (config.hasApiType) {
-      setFormData((prev) => ({ ...prev, baseUrl: config.defaultBaseUrl }));
-    } else if (isOpen) {
-      setValidationResult(null);
-      setCheckKey("");
-      setCheckModelId("");
-    }
-  }, [config.hasApiType ? formData.apiType : isOpen]);
+  const resetCheck = () => {
+    setCheckKey("");
+    setCheckModelId("");
+    setValidationResult(null);
+  };
+
+  const handleClose = () => {
+    if (submitting || validating) return;
+    resetCheck();
+    setSaveError("");
+    onClose();
+  };
 
   const handleSubmit = async () => {
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
     if (customBodyError) return;
     setSubmitting(true);
+    setSaveError("");
     try {
       const res = await fetch("/api/provider-nodes", {
         method: "POST",
@@ -91,14 +93,12 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
         }),
       });
       const data = await res.json();
-      if (res.ok) {
-        onCreated(data.node);
-        setFormData(initialFormData());
-        setCheckKey("");
-        setValidationResult(null);
-      }
+      if (!res.ok) throw new Error(data.error || "Could not create the provider node.");
+      setFormData(initialFormData());
+      resetCheck();
+      onCreated(data.node);
     } catch (error) {
-      console.log(`Error creating ${config.errorLabel} node:`, error);
+      setSaveError(error.message || "Could not create the provider node.");
     } finally {
       setSubmitting(false);
     }
@@ -115,6 +115,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: config.type,
+          apiType: formData.apiType,
           modelId: checkModelId.trim() || undefined,
           customBody,
         }),
@@ -135,7 +136,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
       return (
         <>
           <Badge variant="success">Valid</Badge>
-          {method === "chat" && (
+          {method && (
             <span className="text-sm text-text-muted">(via inference test)</span>
           )}
         </>
@@ -150,7 +151,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
   };
 
   return (
-    <Modal isOpen={isOpen} title={config.title} onClose={onClose}>
+    <Modal isOpen={isOpen} title={config.title} onClose={handleClose}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="add-compatible-custom-body" className="text-sm font-medium text-text-main">
@@ -190,7 +191,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
             label="API Type"
             options={API_TYPE_OPTIONS}
             value={formData.apiType}
-            onChange={(e) => setFormData({ ...formData, apiType: e.target.value })}
+            onChange={(e) => { setFormData({ ...formData, apiType: e.target.value }); setValidationResult(null); }}
           />
         )}
         <Input
@@ -211,12 +212,12 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           value={checkModelId}
           onChange={(e) => setCheckModelId(e.target.value)}
           placeholder={config.modelIdPlaceholder}
-          hint="If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead."
+          hint="Enter a model ID to test inference and custom body overrides. Leave blank to check /models."
         />
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <Button
             onClick={handleValidate}
-            disabled={!checkKey || validating || !formData.baseUrl.trim()}
+            disabled={!checkKey || validating || submitting || !!customBodyError || !formData.baseUrl.trim()}
             variant="secondary"
             className="w-full sm:w-auto"
           >
@@ -224,6 +225,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           </Button>
           {renderValidationResult()}
         </div>
+        {saveError && <p role="alert" className="text-sm text-red-500">{saveError}</p>}
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button
             onClick={handleSubmit}
@@ -232,12 +234,12 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
               !formData.name.trim() ||
               !formData.prefix.trim() ||
               !formData.baseUrl.trim() ||
-              submitting
+              !!customBodyError || validating || submitting
             }
           >
             {submitting ? "Creating..." : "Create"}
           </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>
+          <Button onClick={handleClose} variant="ghost" fullWidth disabled={submitting || validating}>
             Cancel
           </Button>
         </div>

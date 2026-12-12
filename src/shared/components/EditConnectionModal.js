@@ -45,6 +45,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [saving, setSaving] = useState(false);
   const [codexQuota, setCodexQuota] = useState(DEFAULT_CODEX_QUOTA);
   const [quotaError, setQuotaError] = useState("");
+  const [quotaSignInPending, setQuotaSignInPending] = useState(false);
 
   useEffect(() => {
     if (connection) {
@@ -92,10 +93,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       setValidationResult(null);
       setCodexQuota({ ...DEFAULT_CODEX_QUOTA, ...connection.providerSpecificData?.codexQuota });
       setQuotaError("");
+      setQuotaSignInPending(false);
     }
   }, [connection, isOpen]);
 
   const isOAuth = connection?.authType === "oauth";
+  const isCookie = connection?.authType === "cookie";
   const isAzure = connection?.provider === "azure";
   const isCloudflareAi = connection?.provider === "cloudflare-ai";
   const isAlibabaStudio = connection?.provider === ALIBABA_STUDIO_PROVIDER;
@@ -114,7 +117,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   // Build providerSpecificData for region-aware providers
   const buildRegionSpecificData = () => {
     if (isAlibabaStudio) return studioData;
-    if (providerRegions && region) return { ...((connection?.providerSpecificData) || {}), region };
+    if (providerRegions && region) return { region };
     return undefined;
   };
 
@@ -143,7 +146,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   };
 
   const handleValidate = async () => {
-    if (!connection?.provider || !formData.apiKey || studioError) return;
+    if (!connection?.provider || !formData.apiKey || studioError) return false;
     setValidating(true);
     setValidationResult(null);
     try {
@@ -160,9 +163,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         }),
       });
       const data = await res.json();
-      setValidationResult(data.valid ? "success" : "failed");
+      const valid = res.ok && data.valid === true;
+      setValidationResult(valid ? "success" : "failed");
+      return valid;
     } catch {
       setValidationResult("failed");
+      return false;
     } finally {
       setValidating(false);
     }
@@ -183,36 +189,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       };
       if (!isOAuth && formData.apiKey) {
         updates.apiKey = formData.apiKey;
-        let isValid = validationResult === "success";
-        if (!isValid) {
-          try {
-            setValidating(true);
-            setValidationResult(null);
-            const res = await fetch("/api/providers/validate", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                provider: connection.provider,
-                apiKey: formData.apiKey,
-                ...(isAzure ? { providerSpecificData: azureData } : {}),
-                ...(isCloudflareAi ? { providerSpecificData: cloudflareData } : {}),
-                ...(usesAwsCredentialForm ? { providerSpecificData: buildAwsSpecificData() } : {}),
-                ...(providerRegions ? { providerSpecificData: buildRegionSpecificData() } : {}),
-              }),
-            });
-            const data = await res.json();
-            isValid = !!data.valid;
-            setValidationResult(isValid ? "success" : "failed");
-          } catch {
-            setValidationResult("failed");
-          } finally {
-            setValidating(false);
-          }
-        }
-        if (isValid) {
+        if (await handleValidate()) {
           updates.testStatus = "active";
           updates.lastError = null;
           updates.lastErrorAt = null;
+        } else {
+          updates.testStatus = "unknown";
         }
       }
       
@@ -240,7 +222,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         updates.providerSpecificData = buildRegionSpecificData();
       }
       if (providerPlans && plan) {
-        updates.providerSpecificData = { ...(connection.providerSpecificData || {}), plan };
+        updates.providerSpecificData = { ...updates.providerSpecificData, plan };
       }
       if (connection.provider === "codex") {
         updates.providerSpecificData = { codexQuota };
@@ -257,7 +239,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   if (!connection) return null;
 
   return (
-    <Modal isOpen={isOpen} title="Edit Connection" onClose={onClose}>
+    <Modal isOpen={isOpen} title="Edit Connection" onClose={() => { if (!quotaSignInPending && !saving && !validating) onClose(); }}>
       <div className="flex flex-col gap-4">
         <Input
           label="Name"
@@ -277,7 +259,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value, 10) || 1 })}
         />
-        {isAlibabaStudio && <AlibabaStudioRegionFields region={studioData.region} workspaceId={workspaceId} disabled={saving || validating}
+        {isAlibabaStudio && <AlibabaStudioRegionFields region={studioData.region} workspaceId={workspaceId} disabled={saving || validating || quotaSignInPending}
           onRegionChange={(value) => { setRegion(value); setValidationResult(null); setTestResult(null); }}
           onWorkspaceChange={(value) => { setWorkspaceId(value); setValidationResult(null); setTestResult(null); }} />}
 
@@ -325,7 +307,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
         {quotaError && <p role="alert" className="text-sm text-red-500">{quotaError}</p>}
         {isOpen && ALIBABA_CATALOG_PROVIDERS.includes(connection.provider) && (!isAlibabaStudio || (supportsAlibabaStudioConsole(connection.providerSpecificData) && supportsAlibabaStudioConsole(studioData))) && (
-          <AlibabaQuotaLogin key={connection.id} connectionId={connection.id} />
+          <AlibabaQuotaLogin key={connection.id} connectionId={connection.id} onPendingChange={setQuotaSignInPending} />
         )}
         {isOpen && isAlibabaStudio && <AlibabaStudioBalanceSettings key={`billing:${connection.id}`} connectionId={connection.id} onChanged={onBillingChanged} />}
 
@@ -333,12 +315,14 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           <>
             <div className="flex gap-2">
               <Input
-                label="API Key"
+                label={isCookie ? "Cookie Value" : "API Key"}
                 type="password"
+                disabled={saving || validating}
                 value={formData.apiKey}
-                onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); if (isAlibabaStudio) setValidationResult(null); }}
-                placeholder="Enter new API key"
-                hint={studioEndpointChanged ? "Enter a key for the new Model Studio endpoint." : "Leave blank to keep the current API key."}
+                autoComplete="off"
+                onChange={(e) => { setFormData({ ...formData, apiKey: e.target.value }); setValidationResult(null); }}
+                placeholder={isCookie ? "Enter new cookie value" : "Enter new API key"}
+                hint={studioEndpointChanged ? "Enter a key for the new Model Studio endpoint." : isCookie ? "Leave blank to keep the current cookie." : "Leave blank to keep the current API key."}
                 className="flex-1"
               />
               <div className="pt-6">
@@ -478,8 +462,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving || !!studioError || studioNeedsKey || (isAzure && azureData.deploymentMode === "pool" && !azurePool.length)}>{saving ? "Saving..." : "Save"}</Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
+          <Button onClick={handleSubmit} fullWidth disabled={saving || validating || quotaSignInPending || !!studioError || studioNeedsKey || (isAzure && azureData.deploymentMode === "pool" && !azurePool.length)}>{saving ? "Saving..." : "Save"}</Button>
+          <Button onClick={onClose} variant="ghost" fullWidth disabled={saving || validating || quotaSignInPending}>Cancel</Button>
         </div>
       </div>
     </Modal>

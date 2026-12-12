@@ -55,11 +55,14 @@ for (const [id, name, input, output, cached, cacheCreation] of [
     assert.equal(neighbor.reasoning_effort, "none");
   });
 
-  test(`${id}: Standard API pricing is provider scoped`, () => {
+  test(`${id}: Standard rates apply on OpenAI and Codex, including a long-context tier`, () => {
     const expected = { input, output, cached, reasoning: output, cache_creation: cacheCreation };
-    assert.deepEqual(getPricingForModel("openai", id), expected);
-    assert.notDeepEqual(getPricingForModel("codex", id), expected);
-    assert.notDeepEqual(getPricingForModel("cx", id), expected);
+    for (const provider of ["openai", "codex", "cx"]) {
+      const { long_context, ...standard } = getPricingForModel(provider, id);
+      assert.deepEqual(standard, expected);
+      assert.equal(long_context.threshold, 272000);
+      assert.equal(long_context.input, input * 2);
+    }
   });
 
   test(`${id}: explicit Codex selection forwards the upstream ID without changing bare routing`, async () => {

@@ -10,10 +10,7 @@ vi.mock("../../src/lib/db/repos/apiKeysRepo.js", () => ({
     isActive: true,
     access: { restricted: false, allow: [] },
   } : null),
-}));
-
-vi.mock("../../src/sse/services/keyAccess.js", () => ({
-  enforceKeyAccessResolved: vi.fn(async () => null),
+  getApiKeyPeriodUsage: vi.fn(async () => ({ tokens: 1 })),
 }));
 
 vi.mock("../../src/lib/localDb.js", () => ({
@@ -39,6 +36,7 @@ vi.mock("../../open-sse/services/pollinationsModels.js", () => ({
   resolvePollinationsModels: vi.fn(async () => ({ models: [{ id: "openai/gpt-realtime-2.1", kind: "realtime" }] })),
 }));
 const { POST } = await import("../../src/app/api/internal/realtime-credentials/route.js");
+const { getApiKeyByKey } = await import("../../src/lib/db/repos/apiKeysRepo.js");
 const { resolveConnectionProxyConfig } = await import("../../src/lib/network/connectionProxy.js");
 const { getProviderConnections, updateProviderConnection } = await import("../../src/lib/localDb.js");
 const { proxy: dashboardProxy } = await import("../../src/dashboardGuard.js");
@@ -55,6 +53,17 @@ function request(headers = {}, body = { model: "gpt-realtime" }) {
 }
 
 describe("internal realtime credential route", () => {
+  it.each([
+    [{ access: { restricted: true, allow: [] } }, 403],
+    [{ expiresAt: "2000-01-01T00:00:00.000Z" }, 401],
+    [{ limit: { type: "tokens", value: 1, reset: "never" } }, 429],
+  ])("denies a restricted, expired or over-limit key before serving credentials: %s", async (fields, status) => {
+    globalThis[Symbol.for("9router.realtime.internal-secret")] = "process-secret";
+    vi.mocked(getApiKeyByKey).mockResolvedValueOnce({ id: "key-id", isActive: true, ...fields });
+    const headers = { "x-9r-realtime-secret": "process-secret", "x-9r-real-ip": "127.0.0.1", authorization: "Bearer client-key" };
+    expect((await POST(request(headers))).status).toBe(status);
+  });
+
   it("revokes sessions when the pinned account, credential, or proxy policy changes", async () => {
     globalThis[Symbol.for("9router.realtime.internal-secret")] = "process-secret";
     const headers = { "x-9r-realtime-secret": "process-secret", "x-9r-real-ip": "127.0.0.1", authorization: "Bearer client-key" };

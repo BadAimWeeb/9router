@@ -20,11 +20,7 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
   const [showManualConfigModal, setShowManualConfigModal] = useState(false);
   const [selectedModels, setSelectedModels] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
-  const selectedModelsRef = useRef([]);
-
-  useEffect(() => {
-    selectedModelsRef.current = selectedModels;
-  }, [selectedModels]);
+  const pickerDraft = useRef(null);
 
   useEffect(() => {
     if (apiKeys?.length > 0 && !selectedApiKey) {
@@ -63,18 +59,41 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
     }
   };
 
-  const saveModels = async (models) => {
+  const openModelPicker = () => {
+    pickerDraft.current = { initial: selectedModels, models: selectedModels };
+    setModalOpen(true);
+  };
+
+  const updatePickerModels = (entries, add) => {
+    const draft = pickerDraft.current;
+    const values = new Set(entries.map(({ value }) => value));
+    draft.models = add ? [...new Set([...draft.models, ...values])] : draft.models.filter((id) => !values.has(id));
+    setSelectedModels(draft.models);
+  };
+
+  const closeModelPicker = async () => {
+    const draft = pickerDraft.current;
+    if (!draft) return;
+    pickerDraft.current = null;
+    setModalOpen(false);
+    const { initial, models } = draft;
+    if (initial.length === models.length && initial.every((id, i) => id === models[i])) return;
+    setApplying(true);
+    setMessage(null);
     try {
-      const keyToUse = (selectedApiKey && selectedApiKey.trim())
-        ? selectedApiKey
-        : (!cloudEnabled ? "sk_9router" : selectedApiKey);
-      await fetch("/api/cli-tools/copilot-settings", {
+      const url = "/api/cli-tools/copilot-settings";
+      const res = await fetch(url, models.length ? {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseUrl: getEffectiveBaseUrl(), apiKey: keyToUse, models }),
-      });
+        body: JSON.stringify({ baseUrl: getEffectiveBaseUrl(), apiKey: selectedApiKey.trim() || (!cloudEnabled ? "sk_9router" : ""), models }),
+      } : { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json()).error || "Failed to save models");
+      await checkStatus();
     } catch (error) {
-      console.log("Error saving models:", error);
+      setSelectedModels(initial);
+      setMessage({ type: "error", text: error.message });
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -258,7 +277,7 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
                         selectedModels.map((model) => (
                           <span key={model} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-black/5 dark:bg-white/5 text-text-muted border border-transparent hover:border-border">
                             {model}
-                            <button onClick={(e) => { e.stopPropagation(); removeModel(model); }} className="ml-0.5 hover:text-red-500">
+                            <button onClick={(e) => { e.stopPropagation(); removeModel(model); }} disabled={applying || restoring} aria-label={`Remove ${model}`} className="ml-0.5 hover:text-red-500">
                               <span className="material-symbols-outlined text-[12px]">close</span>
                             </button>
                           </span>
@@ -266,7 +285,7 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
                       )}
                     </div>
                     <div>
-                      <button onClick={() => setModalOpen(true)} disabled={!activeProviders?.length} className={`h-9 rounded-full px-3 border text-xs transition-colors ${activeProviders?.length ? "lg-inset text-text-main hover:border-brand-500 cursor-pointer" : "opacity-50 cursor-not-allowed border-border"}`}>Add Model</button>
+                      <Button variant="secondary" size="sm" icon="add" onClick={openModelPicker} disabled={applying || restoring}>Add Model</Button>
                     </div>
                   </div>
                 </div>
@@ -283,7 +302,7 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
                 <Button variant="primary" size="md" onClick={handleApply} disabled={selectedModels.length === 0} loading={applying}>
                   <span className="material-symbols-outlined text-[14px] mr-1">save</span>Apply
                 </Button>
-                <Button variant="secondary" size="md" onClick={handleReset} disabled={!status?.has9Router} loading={restoring}>
+                <Button variant="secondary" size="md" onClick={handleReset} disabled={applying || !status?.has9Router} loading={restoring}>
                   <span className="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
                 </Button>
                 <Button variant="ghost" size="md" onClick={() => setShowManualConfigModal(true)} disabled={selectedModels.length === 0}>
@@ -298,18 +317,11 @@ export default function CopilotToolCard({ tool, isExpanded, onToggle, baseUrl, a
       {modalOpen && (
         <ModelSelectModal
           isOpen={modalOpen}
-          onClose={() => {
-            setModalOpen(false);
-            saveModels(selectedModelsRef.current);
-          }}
-          onSelect={(model) => {
-            if (!selectedModels.includes(model.value)) {
-              setSelectedModels([...selectedModels, model.value]);
-            }
-          }}
-          onDeselect={(model) => {
-            setSelectedModels(selectedModels.filter(m => m !== model.value));
-          }}
+          onClose={closeModelPicker}
+          onSelect={(model) => updatePickerModels([model], true)}
+          onDeselect={(model) => updatePickerModels([model], false)}
+          onSelectBatch={(models) => updatePickerModels(models, true)}
+          onDeselectBatch={(models) => updatePickerModels(models, false)}
           selectedModel={null}
           activeProviders={activeProviders}
           modelAliases={modelAliases}

@@ -20,14 +20,17 @@ export function accessPatch(original, draft) {
   return unchanged ? {} : { access };
 }
 
+export function keyBudgetChanged(original, draft) {
+  return draft?.type !== original?.type || draft?.reset !== original?.reset ||
+    Number(draft?.value ?? 0) !== (original?.value ?? 0) || (draft?.mode ?? "weighted") !== (original?.mode ?? "weighted");
+}
+
 export function keyEditPatch(key, { name, note, access, limit, expiresAt }) {
   // A model-only edit must not reset a budget changed in another tab.
   const patch = accessPatch(key.access, access);
   if (name !== (key.name || "")) patch.name = name.trim();
   if (note !== (key.note || "")) patch.note = note.trim();
-  if (limit?.type !== key.limit?.type || limit?.value !== key.limit?.value || limit?.reset !== key.limit?.reset) {
-    patch.limit = limit;
-  }
+  if (limit !== undefined && keyBudgetChanged(key.limit, limit)) patch.limit = limit;
   if (expiresAt !== (key.expiresAt || null)) patch.expiresAt = expiresAt;
   return patch;
 }

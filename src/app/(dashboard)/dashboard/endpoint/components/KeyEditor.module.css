@@ -63,11 +63,7 @@
   }
 
   .details {
-    grid-template-columns: 1fr 1fr 1.25fr;
-  }
-
-  .dateOnly {
-    grid-column: 2;
+    grid-template-columns: 1.25fr 1fr 1fr;
   }
 }
 
