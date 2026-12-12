@@ -72,23 +72,18 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
   });
 
   it("sends experimental Astra persistence over regular Responses with no ordinary effort", async () => {
-    vi.stubEnv("CODEX_EXPERIMENTAL_PERSISTENT_REASONING", "true");
-    try {
-      const upstream = vi.spyOn(proxyFetchModule, "proxyAwareFetch").mockResolvedValue(new Response(null));
-      const model = "gpt-6.3-astra-1m";
-      const experimental = { persistent: { deadline: "24h" } };
-      await new CodexExecutor().execute({ model, stream: true, credentials, body: {
-        model, input: "synthetic", reasoning: { experimental, effort: null }, tools: [{ type: "clock" }],
-      } });
-      const [, options] = upstream.mock.calls[0];
-      expect(options.headers["x-openai-internal-codex-responses-lite"]).toBeUndefined();
-      const body = JSON.parse(options.body);
-      expect(body).toMatchObject({ model: "gpt-6.3-astra", stream: true, store: false, tools: [{ type: "clock" }] });
-      expect(body.reasoning).toEqual({ experimental });
-      expect(body.input.some((item) => item.type === "additional_tools")).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const upstream = vi.spyOn(proxyFetchModule, "proxyAwareFetch").mockResolvedValue(new Response(null));
+    const model = "gpt-6.3-astra-1m";
+    const experimental = { persistent: { deadline: "24h" } };
+    await new CodexExecutor().execute({ model, stream: true, credentials, body: {
+      model, input: "synthetic", reasoning: { experimental, effort: null }, tools: [{ type: "clock" }],
+    } });
+    const [, options] = upstream.mock.calls[0];
+    expect(options.headers["x-openai-internal-codex-responses-lite"]).toBeUndefined();
+    const body = JSON.parse(options.body);
+    expect(body).toMatchObject({ model: "gpt-6.3-astra", stream: true, store: false, tools: [{ type: "clock" }] });
+    expect(body.reasoning).toEqual({ experimental });
+    expect(body.input.some((item) => item.type === "additional_tools")).toBe(false);
   });
 
   it("uses official OpenAI Standard pricing for GPT-6", () => {

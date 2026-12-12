@@ -352,27 +352,22 @@ describe("Astra persistent reasoning", () => {
     expect(sentBody(1)).toEqual({ ...explicit, model: ASTRA });
   });
 
-  it("routes enabled Codex Astra persistence through the ordinary OAuth handler only", async () => {
-    vi.stubEnv("CODEX_EXPERIMENTAL_PERSISTENT_REASONING", "true");
-    try {
-      fx.regularChat.mockResolvedValue(new Response(null, { status: 204 }));
-      for (const model of [`cx/${ASTRA}`, `codex/${ASTRA}-1m`]) {
-        const job = persistent({ model, stream: true });
-        expect((await create(post(job))).status).toBe(204);
-        expect(fx.regularChat.mock.calls.at(-1)[2]).toEqual(job);
-      }
-      expect((await create(post(persistent({ model: `cx/${ASTRA}`, background: true })))).status).toBe(400);
-      expect((await create(post(persistent({ model: "cx/gpt-6.2-sol" })))).status).toBe(400);
-      expect((await create(post(persistent({ model: `cx/${ASTRA}`, conversation: "conv_other" })))).status).toBe(400);
-      expect(fx.regularChat).toHaveBeenCalledTimes(2);
-      expect(fx.fetch).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
+  it("routes Codex Astra persistence through the ordinary OAuth handler only", async () => {
+    fx.regularChat.mockResolvedValue(new Response(null, { status: 204 }));
+    for (const model of [`cx/${ASTRA}`, `codex/${ASTRA}-1m`]) {
+      const job = persistent({ model, stream: true });
+      expect((await create(post(job))).status).toBe(204);
+      expect(fx.regularChat.mock.calls.at(-1)[2]).toEqual(job);
     }
+    expect((await create(post(persistent({ model: `cx/${ASTRA}`, background: true })))).status).toBe(400);
+    expect((await create(post(persistent({ model: "cx/gpt-6.2-sol" })))).status).toBe(400);
+    expect((await create(post(persistent({ model: `cx/${ASTRA}`, conversation: "conv_other" })))).status).toBe(400);
+    expect(fx.regularChat).toHaveBeenCalledTimes(2);
+    expect(fx.fetch).not.toHaveBeenCalled();
   });
 
   it.each([
-    { model: `cx/${ASTRA}` }, { model: "openai/gpt-6.2-astra" }, { tools: [{ type: "function", name: "clock" }] },
+    { model: "openai/gpt-6.2-astra" }, { tools: [{ type: "function", name: "clock" }] },
     { reasoning: { effort: "high", experimental: { persistent: { deadline: "24h" } } } },
     { reasoning: { experimental: { persistent: { deadline: "2h" } } } },
     { reasoning: { experimental: { persistent: null } } }, { background: null },

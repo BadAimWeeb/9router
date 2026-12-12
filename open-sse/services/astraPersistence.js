@@ -27,9 +27,6 @@ export function validateAstraPersistence(body, model) {
 }
 
 export function validateCodexAstraPersistence(body, upstreamModel) {
-  if (process.env.CODEX_EXPERIMENTAL_PERSISTENT_REASONING !== "true") {
-    return "Codex persistent reasoning is experimental and is not enabled on this gateway.";
-  }
   if (body._compact || (body.background !== undefined && body.background !== false) ||
       body.background_options !== undefined || body.previous_response_id != null || body.store === true) {
     return "Codex persistent reasoning only supports foreground Responses without stored-response references.";

@@ -86,17 +86,12 @@ describe("native Codex passthrough thinking suffixes", () => {
   });
 
   it.each(["codex-cli/0.144.1", "fixture-client"])("preserves the persistence request through %s with a provider thinking default", async (userAgent) => {
-    vi.stubEnv("CODEX_EXPERIMENTAL_PERSISTENT_REASONING", "true");
-    try {
-      const reasoning = { experimental: { persistent: { deadline: "24h" } } };
-      const tools = [{ type: "clock" }];
-      const body = await runNativeCodexRequest("gpt-6.3-astra", reasoning, { tools, userAgent });
-      expect(body.reasoning).toEqual(reasoning);
-      expect(body.reasoning_effort).toBeUndefined();
-      expect(body.tools).toEqual(tools);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const reasoning = { experimental: { persistent: { deadline: "24h" } } };
+    const tools = [{ type: "clock" }];
+    const body = await runNativeCodexRequest("gpt-6.3-astra", reasoning, { tools, userAgent });
+    expect(body.reasoning).toEqual(reasoning);
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.tools).toEqual(tools);
   });
 
   it("forwards Ultra for Sol", async () => {
