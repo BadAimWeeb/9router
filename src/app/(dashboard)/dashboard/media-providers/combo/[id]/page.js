@@ -1,11 +1,11 @@
 "use client";
 
 import { useParams, notFound, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Button, Input, Toggle, ModelSelectModal } from "@/shared/components";
 import ProviderIcon from "@/shared/components/ProviderIcon";
-import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS } from "@/shared/constants/providers";
+import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, resolveProviderId } from "@/shared/constants/providers";
 
 // Parse "providerId/model" or just "providerId" → { providerId, model }
 function parseModelEntry(entry) {
@@ -51,6 +51,9 @@ export default function ComboDetailPage() {
   const [providers, setProviders] = useState([]);
   const [roundRobin, setRoundRobin] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const pickerDraft = useRef(null);
+  const [savingModels, setSavingModels] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [logs, setLogs] = useState([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -58,8 +61,10 @@ export default function ComboDetailPage() {
   const [apiKey, setApiKey] = useState("");
   const [connections, setConnections] = useState([]);
   const [modelAliases, setModelAliases] = useState({});
+  const [origin, setOrigin] = useState("");
 
   const fetchAll = async () => {
+    setOrigin(window.location.origin);
     try {
       const [comboRes, settingsRes, logsRes, keysRes, connsRes, aliasesRes] = await Promise.all([
         fetch(`/api/combos/${id}`, { cache: "no-store" }),
@@ -92,51 +97,65 @@ export default function ComboDetailPage() {
   useEffect(() => { fetchAll(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveCombo = async (patch) => {
-    const res = await fetch(`/api/combos/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (!res.ok) { const err = await res.json(); alert(err.error || "Failed to save"); return false; }
-    return true;
+    setSaveError("");
+    try {
+      const res = await fetch(`/api/combos/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const updated = await res.json();
+      if (!res.ok) throw new Error(updated.error || "Failed to save combo");
+      setCombo((current) => ({ ...current, ...patch }));
+      return true;
+    } catch (error) {
+      setSaveError(error.message);
+      return false;
+    }
   };
 
   const handleSaveDisplayName = async () => {
-    const next = displayName.trim() || null;
-    if (next === (combo.displayName || null)) return;
-    const ok = await saveCombo({ displayName: next });
-    if (ok) await fetchAll();
+    const next = displayName.trim();
+    if (next === (combo.displayName || "")) return;
+    if (await saveCombo({ displayName: next || null })) setDisplayName((current) => current.trim() === next ? next : current);
   };
 
-  const handleAddModel = async (model) => {
-    const value = model?.value || model;
-    if (!value || providers.includes(value)) return;
-    const next = [...providers, value];
+  const saveProviders = async (next, previous = providers) => {
     setProviders(next);
-    await saveCombo({ models: next });
+    setSavingModels(true);
+    if (!await saveCombo({ models: next })) setProviders(previous);
+    setSavingModels(false);
   };
 
-  const handleDeselectModel = async (model) => {
-    const value = model?.value || model;
-    if (!value || !providers.includes(value)) return;
-    const next = providers.filter((p) => p !== value);
-    setProviders(next);
-    await saveCombo({ models: next });
+  const openPicker = () => {
+    pickerDraft.current = { initial: providers, entries: providers };
+    setShowPicker(true);
   };
 
-  const handleRemoveProvider = async (idx) => {
-    const next = providers.filter((_, i) => i !== idx);
-    setProviders(next);
-    await saveCombo({ models: next });
+  const updatePicker = (models, add) => {
+    const draft = pickerDraft.current;
+    const values = new Set(models.map(({ value }) => value));
+    draft.entries = add ? [...new Set([...draft.entries, ...values])] : draft.entries.filter((id) => !values.has(id));
+    setProviders(draft.entries);
   };
 
-  const handleMove = async (idx, dir) => {
+  const closePicker = () => {
+    const draft = pickerDraft.current;
+    if (!draft) return;
+    pickerDraft.current = null;
+    setShowPicker(false);
+    const { initial, entries } = draft;
+    if (entries.length !== initial.length || entries.some((value, i) => value !== initial[i])) void saveProviders(entries, initial);
+  };
+
+  const handleRemoveProvider = (idx) => saveProviders(providers.filter((_, i) => i !== idx));
+
+  const handleMove = (idx, dir) => {
     const next = [...providers];
     const swap = idx + dir;
     if (swap < 0 || swap >= next.length) return;
     [next[idx], next[swap]] = [next[swap], next[idx]];
-    setProviders(next);
-    await saveCombo({ models: next });
+    return saveProviders(next);
   };
 
   const handleToggleRoundRobin = async (enabled) => {
@@ -201,8 +220,9 @@ export default function ComboDetailPage() {
       setTestResult({ json: JSON.stringify(maskB64(data), null, 2), imageUrl, latencyMs });
     } catch (e) {
       setTestError(e.message || "Network error");
+    } finally {
+      setTesting(false);
     }
-    setTesting(false);
   };
 
   // Mask large b64_json strings to keep JSON view readable
@@ -225,7 +245,7 @@ export default function ComboDetailPage() {
   const examplePath = EXAMPLE_PATHS[combo.kind];
   const exampleBody = combo.kind && EXAMPLE_BODIES[combo.kind] ? EXAMPLE_BODIES[combo.kind](combo.name) : null;
   const curlExample = examplePath
-    ? `curl -X POST http://localhost:20128${examplePath} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\\n  -d '${JSON.stringify(exampleBody)}'`
+    ? `curl -X POST ${origin}${examplePath} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\\n  -d '${JSON.stringify(exampleBody)}'`
     : "";
   const backHref = getListingHref(combo.kind);
 
@@ -251,6 +271,8 @@ export default function ComboDetailPage() {
         </Button>
       </div>
 
+      {saveError && <p role="alert" className="text-sm text-red-500">{saveError}</p>}
+
       {/* Settings Card */}
       <Card>
         <h2 className="text-lg font-semibold mb-3">Settings</h2>
@@ -268,7 +290,7 @@ export default function ComboDetailPage() {
               <p className="text-sm font-medium">Round Robin</p>
               <p className="text-xs text-text-muted">Rotate providers across requests instead of strict fallback order.</p>
             </div>
-            <Toggle checked={roundRobin} onChange={handleToggleRoundRobin} />
+            <Toggle title="Round Robin" checked={roundRobin} onChange={handleToggleRoundRobin} />
           </div>
         </div>
       </Card>
@@ -280,7 +302,7 @@ export default function ComboDetailPage() {
             <h2 className="text-lg font-semibold">Providers</h2>
             <p className="text-xs text-text-muted">Tried in order (top-down) or rotated when round-robin is on.</p>
           </div>
-          <Button size="sm" icon="add" onClick={() => setShowPicker(true)}>Add Provider</Button>
+          <Button size="sm" icon="add" onClick={openPicker} disabled={savingModels}>Add Provider</Button>
         </div>
         {providers.length === 0 ? (
           <div className="text-center py-6 border border-dashed border-border rounded-lg text-text-muted text-sm">
@@ -290,12 +312,12 @@ export default function ComboDetailPage() {
           <div className="flex flex-col gap-2">
             {providers.map((entry, idx) => {
               const { providerId, model } = parseModelEntry(entry);
-              const p = AI_PROVIDERS[providerId];
+              const p = AI_PROVIDERS[providerId] || AI_PROVIDERS[resolveProviderId(providerId)];
               return (
                 <div key={`${entry}-${idx}`} className="flex items-center gap-3 p-2 rounded-lg bg-black/[0.02] dark:bg-white/[0.02]">
                   <span className="text-xs text-text-muted w-5 text-center">{idx + 1}</span>
                   <ProviderIcon
-                    src={`/providers/${providerId}.png`}
+                    src={`/providers/${p?.id || providerId}.png`}
                     alt={p?.name || providerId}
                     size={24}
                     className="object-contain rounded shrink-0"
@@ -307,15 +329,9 @@ export default function ComboDetailPage() {
                     {model && <code className="text-[10px] text-text-muted font-mono truncate block">{model}</code>}
                   </div>
                   <div className="flex items-center gap-0.5">
-                    <button onClick={() => handleMove(idx, -1)} disabled={idx === 0} className={`p-1 rounded ${idx === 0 ? "text-text-muted/20" : "text-text-muted hover:text-primary hover:bg-black/5"}`} title="Move up">
-                      <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
-                    </button>
-                    <button onClick={() => handleMove(idx, 1)} disabled={idx === providers.length - 1} className={`p-1 rounded ${idx === providers.length - 1 ? "text-text-muted/20" : "text-text-muted hover:text-primary hover:bg-black/5"}`} title="Move down">
-                      <span className="material-symbols-outlined text-[16px]">arrow_downward</span>
-                    </button>
-                    <button onClick={() => handleRemoveProvider(idx)} className="p-1 rounded text-text-muted hover:text-red-500 hover:bg-red-500/10" title="Remove">
-                      <span className="material-symbols-outlined text-[16px]">close</span>
-                    </button>
+                    <Button variant="ghost" size="xs" icon="arrow_upward" onClick={() => handleMove(idx, -1)} disabled={savingModels || idx === 0} title="Move up" aria-label={`Move ${entry} up`} className="w-7 !px-0" />
+                    <Button variant="ghost" size="xs" icon="arrow_downward" onClick={() => handleMove(idx, 1)} disabled={savingModels || idx === providers.length - 1} title="Move down" aria-label={`Move ${entry} down`} className="w-7 !px-0" />
+                    <Button variant="ghost" size="xs" icon="close" onClick={() => handleRemoveProvider(idx)} disabled={savingModels} title="Remove" aria-label={`Remove ${entry}`} className="w-7 !px-0 hover:text-red-500" />
                   </div>
                 </div>
               );
@@ -329,11 +345,11 @@ export default function ComboDetailPage() {
         <Card>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
             <h2 className="text-lg font-semibold">Test Example</h2>
-            <Button size="sm" icon="play_arrow" onClick={handleTest} disabled={testing || providers.length === 0}>
+            <Button size="sm" icon="play_arrow" onClick={handleTest} loading={testing} disabled={savingModels || providers.length === 0}>
               {testing ? "Running..." : "Run"}
             </Button>
           </div>
-          <pre className="text-xs font-mono bg-black/[0.03] dark:bg-white/[0.03] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all">
+          <pre className="text-xs font-mono lg-inset p-3 rounded-xl overflow-x-auto whitespace-pre-wrap break-all">
             {curlExample}
           </pre>
           {testError && (
@@ -391,9 +407,11 @@ export default function ComboDetailPage() {
       {showPicker && (
         <ModelSelectModal
           isOpen={showPicker}
-          onClose={() => setShowPicker(false)}
-          onSelect={handleAddModel}
-          onDeselect={handleDeselectModel}
+          onClose={closePicker}
+          onSelect={(model) => updatePicker([model], true)}
+          onDeselect={(model) => updatePicker([model], false)}
+          onSelectBatch={(models) => updatePicker(models, true)}
+          onDeselectBatch={(models) => updatePicker(models, false)}
           activeProviders={connections}
           modelAliases={modelAliases}
           title={`Add ${kindLabel} Model`}

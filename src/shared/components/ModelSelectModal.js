@@ -6,19 +6,9 @@ import Modal from "./Modal";
 import ProviderIcon from "./ProviderIcon";
 import CapacityBadges from "./CapacityBadges";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
-import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
-import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, getProviderAlias } from "@/shared/constants/providers";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
-import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { translate } from "@/i18n/runtime";
-import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
-// Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
-const PROVIDER_ORDER = [
-  ...Object.keys(OAUTH_PROVIDERS),
-  ...Object.keys(FREE_PROVIDERS),
-  ...Object.keys(FREE_TIER_PROVIDERS),
-  ...Object.keys(APIKEY_PROVIDERS),
-];
+import { buildModelGroups, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
 
 export default function ModelSelectModal({
   isOpen,
@@ -28,16 +18,17 @@ export default function ModelSelectModal({
   onSelectBatch,
   onDeselectBatch,
   selectedModel,
-  activeProviders = [],
+  activeProviders = EMPTY_LIST,
   title = "Select Model",
   size = "lg",
-  modelAliases = {},
+  modelAliases = EMPTY_MAP,
   kindFilter = null,
   capFilter = null,
-  addedModelValues = [],
+  addedModelValues = EMPTY_LIST,
   closeOnSelect = true,
   allowProviderWildcard = false,
-  modelGroups = [],
+  caseInsensitive = false,
+  modelGroups = EMPTY_LIST,
   modelGroupsError = "",
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
@@ -102,8 +93,22 @@ export default function ModelSelectModal({
   };
 
   useEffect(() => {
-    if (isOpen) fetchCombos();
-  }, [isOpen]);
+    if (!isOpen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = (path, apply) => {
+      void loadPickerData(path, signal).then((data) => {
+        if (!signal.aborted) apply(data);
+      });
+    };
+    load("/api/providers", (data) => setFetchedConnections(data?.connections ?? null));
+    if (!kindFilter && !capFilter) load("/api/combos", (data) => setCombos(data?.combos ?? EMPTY_LIST));
+    load("/api/provider-nodes", (data) => setProviderNodes(data?.nodes ?? EMPTY_LIST));
+    load("/api/models/custom", (data) => setCustomModels(data?.models ?? EMPTY_LIST));
+    load("/api/models/display-name", (data) => setModelDisplayNames(data?.names ?? EMPTY_MAP));
+    load("/api/models/disabled", (data) => setDisabledModels(data?.disabled ?? EMPTY_MAP));
+    return () => controller.abort();
+  }, [isOpen, kindFilter, capFilter]);
 
   const fetchProviderNodes = async () => {
     try {
@@ -416,14 +421,9 @@ export default function ModelSelectModal({
   const filteredModelGroups = useMemo(() => modelGroups
     .filter((group) => parsedQuery.isEmpty || matchesSearch(group.name, parsedQuery))
     .map((group) => ({ value: `@group/${group.id}`, name: group.name })), [modelGroups, parsedQuery]);
-  const isGroupAdded = (value) => addedModelValues.some((entry) => entry.toLowerCase() === value.toLowerCase());
-
-  // Sort models alphabetically, with added models floated to top
-  const sortModels = (models) => {
-    const added = models.filter(m => addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    const rest = models.filter(m => !addedModelValues.includes(m.value)).sort((a, b) => a.name.localeCompare(b.name));
-    return [...added, ...rest];
-  };
+  const selectionKey = useMemo(() => caseInsensitive ? (value) => value.toLowerCase() : (value) => value, [caseInsensitive]);
+  const selectedValues = useMemo(() => new Set(addedModelValues.map(selectionKey)), [addedModelValues, selectionKey]);
+  const isGroupAdded = (value) => selectedValues.has(selectionKey(value));
 
   // Filter models by search query (supports substring, regex, and negation !token / -token)
   const filteredGroups = useMemo(() => {
@@ -459,33 +459,27 @@ export default function ModelSelectModal({
       }
       filtered[providerId] = {
         ...group,
-        models: sortModels(models),
+        models: [...models].sort((a, b) => Number(selectedValues.has(selectionKey(b.value))) - Number(selectedValues.has(selectionKey(a.value))) || a.name.localeCompare(b.name)),
       };
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, capFilter, getCaps]);
+  }, [groupedModels, parsedQuery, selectedValues, selectionKey, allowProviderWildcard, capFilter, getCaps]);
 
   // Visible models available for batch actions (excluding placeholders)
-  const visibleModels = useMemo(() => {
-    const list = [];
-    Object.values(filteredGroups).forEach((group) => {
-      group.models.forEach((m) => {
-        if (!m.isPlaceholder) {
-          list.push(m);
-        }
-      });
-    });
-    return [...list, ...filteredModelGroups];
-  }, [filteredGroups, filteredModelGroups]);
+  const visibleModels = useMemo(() => [
+    ...Object.values(filteredGroups).flatMap(({ models }) => models.filter((model) => !model.isPlaceholder)),
+    ...filteredCombos.map((combo) => ({ id: combo.name, name: combo.displayName || combo.name, value: combo.name })),
+    ...filteredModelGroups,
+  ], [filteredGroups, filteredCombos, filteredModelGroups]);
 
   const visibleUnadded = useMemo(() => {
-    return visibleModels.filter((m) => m.value.startsWith("@group/") ? !isGroupAdded(m.value) : !addedModelValues.includes(m.value));
-  }, [visibleModels, addedModelValues]);
+    return visibleModels.filter((model) => !selectedValues.has(selectionKey(model.value)));
+  }, [visibleModels, selectedValues, selectionKey]);
 
   const visibleAdded = useMemo(() => {
-    return visibleModels.filter((m) => m.value.startsWith("@group/") ? isGroupAdded(m.value) : addedModelValues.includes(m.value));
-  }, [visibleModels, addedModelValues]);
+    return visibleModels.filter((model) => selectedValues.has(selectionKey(model.value)));
+  }, [visibleModels, selectedValues, selectionKey]);
 
   const handleSelectAllVisible = () => {
     if (visibleUnadded.length === 0) return;
@@ -507,7 +501,7 @@ export default function ModelSelectModal({
 
   const handleSelect = (model) => {
     const value = model?.value || model?.name || model;
-    const isAdded = typeof value === "string" && value.toLowerCase().startsWith("@group/") ? isGroupAdded(value) : addedModelValues.includes(value);
+    const isAdded = typeof value === "string" && selectedValues.has(selectionKey(value));
 
     if (isAdded && onDeselect) {
       onDeselect(model);
@@ -658,19 +652,20 @@ export default function ModelSelectModal({
                 return (
                   <button
                     key={combo.id}
+                    type="button"
                     onClick={() => handleSelect({ id: combo.name, name: combo.displayName || combo.name, value: combo.name })}
                     title={`Routing ID: ${combo.name}`}
                     className={`
                       px-2 py-1 rounded-xl text-xs font-medium transition-all border hover:cursor-pointer flex items-center gap-1
                       ${isSelected
                         ? "bg-brand-500/10 text-primary border-brand-500/40"
-                        : addedModelValues.includes(combo.name)
+                        : selectedValues.has(selectionKey(combo.name))
                           ? "bg-brand-500/10 border-brand-500/40 text-primary hover:bg-brand-500/15"
                           : "bg-surface border-border text-text-main hover:border-brand-500/50 hover:bg-brand-500/5"
                       }
                     `}
                   >
-                    {addedModelValues.includes(combo.name) && (
+                    {selectedValues.has(selectionKey(combo.name)) && (
                       <span className="material-symbols-outlined leading-none" style={{ fontSize: "10px" }}>check</span>
                     )}
                     <span>{combo.displayName || combo.name}</span>
@@ -685,7 +680,7 @@ export default function ModelSelectModal({
         {/* Provider models */}
         {Object.entries(filteredGroups).map(([providerId, group]) => {
           const wildcardValue = `${group.alias || providerId}/*`;
-          const isWildcardAdded = allowProviderWildcard && addedModelValues.includes(wildcardValue);
+          const isWildcardAdded = allowProviderWildcard && selectedValues.has(selectionKey(wildcardValue));
 
           return (
             <div key={providerId}>
@@ -731,9 +726,11 @@ export default function ModelSelectModal({
               {group.models.map((model) => {
                 const isSelected = selectedModel === model.value;
                 const isPlaceholder = model.isPlaceholder;
+                const isAdded = selectedValues.has(selectionKey(model.value));
                 return (
                   <button
                     key={model.value}
+                    type="button"
                     onClick={() => handleSelect(model)}
                     title={isPlaceholder ? "Select to pre-fill, then edit model ID in the input" : `Routing ID: ${model.value}`}
                     className={`
@@ -742,14 +739,14 @@ export default function ModelSelectModal({
                         ? "border-dashed border-border text-text-muted hover:border-brand-500/50 hover:text-primary bg-surface italic"
                         : isSelected
                           ? "bg-brand-500/10 text-primary border-brand-500/40"
-                          : addedModelValues.includes(model.value)
+                          : isAdded
                             ? "bg-brand-500/10 border-brand-500/40 text-primary hover:bg-brand-500/15"
                             : "bg-surface border-border text-text-main hover:border-brand-500/50 hover:bg-brand-500/5"
                       }
                     `}
                   >
                     <span className="flex items-center gap-1">
-                      {addedModelValues.includes(model.value) && !isPlaceholder && (
+                      {isAdded && !isPlaceholder && (
                         <span className="material-symbols-outlined leading-none" style={{ fontSize: "10px" }}>check</span>
                       )}
                       {isPlaceholder ? (
@@ -761,12 +758,12 @@ export default function ModelSelectModal({
                         <>
                           {model.name}
                           <span className="text-[9px] opacity-60 font-normal">custom</span>
-                          <CapacityBadges caps={getCaps(model.value)} />
+                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
                         </>
                       ) : (
                         <>
                           {model.name}
-                          <CapacityBadges caps={getCaps(model.value)} />
+                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
                         </>
                       )}
                       {!isPlaceholder && model.name !== model.value && (
@@ -811,9 +808,11 @@ ModelSelectModal.propTypes = {
   size: PropTypes.string,
   modelAliases: PropTypes.object,
   kindFilter: PropTypes.string,
+  capFilter: PropTypes.string,
   addedModelValues: PropTypes.arrayOf(PropTypes.string),
   closeOnSelect: PropTypes.bool,
   allowProviderWildcard: PropTypes.bool,
+  caseInsensitive: PropTypes.bool,
   modelGroups: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string.isRequired, name: PropTypes.string.isRequired })),
   modelGroupsError: PropTypes.string,
 };

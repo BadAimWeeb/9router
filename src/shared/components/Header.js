@@ -13,10 +13,12 @@ import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import { useHeaderFilterStore } from "@/store/headerFilterStore";
 import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS, OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/providers";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
-import { translate } from "@/i18n/runtime";
 
 const getPageInfo = (pathname) => {
   if (!pathname) return { title: "", description: "", breadcrumbs: [] };
+
+  if (pathname.startsWith("/dashboard/media-providers/combo/"))
+    return { title: "Media Combo", description: "", icon: "layers", breadcrumbs: [] };
 
   // Media provider detail: /dashboard/media-providers/[kind]/[id]
   const mediaDetailMatch = pathname.match(/\/media-providers\/([^/]+)\/([^/]+)$/);
@@ -77,7 +79,14 @@ const getPageInfo = (pathname) => {
       icon: "dns",
       breadcrumbs: [],
     };
-  if (pathname.startsWith("/dashboard/browser"))
+  if (pathname === "/dashboard/model-groups" || pathname.startsWith("/dashboard/model-groups/"))
+    return {
+      title: "Model Groups",
+      description: "Manage reusable model access lists for API keys",
+      icon: "folder_shared",
+      breadcrumbs: [],
+    };
+  if (pathname === "/dashboard/browser" || pathname.startsWith("/dashboard/browser/"))
     return {
       title: "Browser Workspace",
       description: "Manage browser profiles and persistent remote sessions",
@@ -290,8 +299,8 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
                         fallbackText={crumb.label.slice(0, 2).toUpperCase()}
                       />
                     )}
-                    <h1 className="text-base lg:text-2xl font-semibold text-text-main tracking-tight truncate">
-                      {translate(crumb.label)}
+                    <h1 data-i18n-skip className="text-base lg:text-2xl font-semibold text-text-main tracking-tight truncate">
+                      {crumb.label}
                     </h1>
                   </div>
                 )}
@@ -307,12 +316,12 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
                 </span>
               )}
               <h1 className="text-base lg:text-2xl font-semibold tracking-tight truncate">
-                {translate(title)}
+                {title}
               </h1>
             </div>
             {description && (
               <p className="hidden lg:block text-sm text-text-muted truncate">
-                {translate(description)}
+                {description}
               </p>
             )}
           </div>

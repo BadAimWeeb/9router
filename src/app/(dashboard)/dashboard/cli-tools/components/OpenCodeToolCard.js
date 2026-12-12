@@ -25,11 +25,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
   const [customBaseUrl, setCustomBaseUrl] = useState("");
   const [selectedModels, setSelectedModels] = useState([]);
   const [activeModel, setActiveModel] = useState("");
-  const selectedModelsRef = useRef([]);
-
-  useEffect(() => {
-    selectedModelsRef.current = selectedModels;
-  }, [selectedModels]);
+  const pickerDraft = useRef(null);
 
   useEffect(() => {
     if (apiKeys?.length > 0 && !selectedApiKey) {
@@ -53,8 +49,8 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
     if (status?.opencode?.models) {
       setSelectedModels(status.opencode.models);
     }
-    if (status?.opencode?.activeModel) {
-      setActiveModel(status.opencode.activeModel);
+    if (status?.opencode) {
+      setActiveModel(status.opencode.activeModel || "");
     }
 
     // Parse subagent settings from agent.explorer if exists
@@ -73,25 +69,52 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
     }
   };
 
-  const saveModels = async (models) => {
+  const openModelPicker = () => {
+    pickerDraft.current = { initial: selectedModels, initialActive: activeModel, models: selectedModels, active: activeModel };
+    setModalOpen(true);
+  };
+
+  const updatePickerModels = (entries, add) => {
+    const draft = pickerDraft.current;
+    const values = new Set(entries.map(({ value }) => value));
+    draft.models = add ? [...new Set([...draft.models, ...values])] : draft.models.filter((id) => !values.has(id));
+    if (add && !draft.active) draft.active = entries[0].value;
+    if (!add && values.has(draft.active)) draft.active = draft.models[0] || "";
+    setSelectedModels(draft.models);
+    setActiveModel(draft.active);
+  };
+
+  const closeModelPicker = async () => {
+    const draft = pickerDraft.current;
+    if (!draft) return;
+    pickerDraft.current = null;
+    setModalOpen(false);
+    const { initial, initialActive, models, active } = draft;
+    if (initial.length === models.length && initial.every((id, i) => id === models[i]) && active === initialActive) return;
+    setApplying(true);
+    setMessage(null);
     try {
-      const keyToUse = (selectedApiKey && selectedApiKey.trim())
-        ? selectedApiKey
-        : (!cloudEnabled ? "sk_9router" : selectedApiKey);
-      const validActiveModel = models.includes(activeModel) ? activeModel : (models[0] || "");
-      await fetch("/api/cli-tools/opencode-settings", {
+      const res = await fetch("/api/cli-tools/opencode-settings", models.length ? {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           baseUrl: getEffectiveBaseUrl(),
-          apiKey: keyToUse,
+          apiKey: selectedApiKey.trim() || (!cloudEnabled ? "sk_9router" : ""),
           models,
-          activeModel: validActiveModel,
+          activeModel: active,
           subagentModel,
+          replaceModels: true,
         }),
-      });
+      } : { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json()).error || "Failed to save models");
+      if (models.length === 0) setSubagentModel("");
     } catch (error) {
-      console.log("Error saving models:", error);
+      setSelectedModels(initial);
+      setActiveModel(initialActive);
+      setMessage({ type: "error", text: error.message });
+    } finally {
+      await checkStatus();
+      setApplying(false);
     }
   };
 
@@ -365,6 +388,8 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                             {model === activeModel && <span className="material-symbols-outlined text-[10px]">star</span>}
                             {model}
                             <button
+                              disabled={applying || restoring}
+                              aria-label={`Remove ${model}`}
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 try {
@@ -390,7 +415,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                       )}
                     </div>
                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-                      <button onClick={() => setModalOpen(true)} disabled={!activeProviders?.length} className={`h-9 rounded-full px-3 border text-xs transition-colors ${activeProviders?.length ? "lg-inset text-text-main hover:border-brand-500 cursor-pointer" : "opacity-50 cursor-not-allowed border-border"}`}>Add Model</button>
+                      <Button variant="secondary" size="sm" icon="add" onClick={openModelPicker} disabled={applying || restoring}>Add Model</Button>
                       <span className="text-xs text-text-muted">
                         {selectedModels.length > 0 && activeModel ? (
                           <>Active: <span className="text-primary">{activeModel}</span></>
@@ -445,7 +470,7 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
                 <Button variant="primary" size="md" onClick={handleApply} disabled={selectedModels.length === 0} loading={applying}>
                   <span className="material-symbols-outlined text-[14px] mr-1">save</span>Apply
                 </Button>
-                <Button variant="secondary" size="md" onClick={handleReset} disabled={!status.has9Router} loading={restoring}>
+                <Button variant="secondary" size="md" onClick={handleReset} disabled={applying || !status.has9Router} loading={restoring}>
                   <span className="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
                 </Button>
                 <Button variant="ghost" size="md" onClick={() => setShowManualConfigModal(true)}>
@@ -460,23 +485,11 @@ export default function OpenCodeToolCard({ tool, isExpanded, onToggle, baseUrl, 
       {modalOpen && (
         <ModelSelectModal
           isOpen={modalOpen}
-          onClose={() => {
-            setModalOpen(false);
-            saveModels(selectedModelsRef.current);
-          }}
-          onSelect={(model) => {
-            if (!selectedModels.includes(model.value)) {
-              setSelectedModels([...selectedModels, model.value]);
-              if (!activeModel) setActiveModel(model.value);
-            }
-          }}
-          onDeselect={(model) => {
-            const remaining = selectedModels.filter(m => m !== model.value);
-            setSelectedModels(remaining);
-            if (activeModel === model.value) {
-              setActiveModel(remaining[0] || "");
-            }
-          }}
+          onClose={closeModelPicker}
+          onSelect={(model) => updatePickerModels([model], true)}
+          onDeselect={(model) => updatePickerModels([model], false)}
+          onSelectBatch={(models) => updatePickerModels(models, true)}
+          onDeselectBatch={(models) => updatePickerModels(models, false)}
           selectedModel={null}
           activeProviders={activeProviders}
           modelAliases={modelAliases}

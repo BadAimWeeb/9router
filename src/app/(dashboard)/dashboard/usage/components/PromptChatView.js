@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { Button, SegmentedControl, Toggle } from "@/shared/components";
+import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { cn } from "@/shared/utils/cn";
 import {
   ROLE_STYLES, ROLE_DOT, describeAttachment, describeToolBlock,
   contentToText, extractMessages, estimateTokens, formatBytes,
 } from "./chatExtract.js";
-
-
 
 function AttachmentChips({ content }) {
   const blocks = Array.isArray(content) ? content : [content];
@@ -16,8 +16,8 @@ function AttachmentChips({ content }) {
   return (
     <div className="flex flex-wrap gap-2 mb-3 not-italic">
       {atts.map((att, i) => (
-        <div key={i} className="inline-flex items-center gap-2 rounded-lg border border-black/10 dark:border-white/10 bg-surface px-2.5 py-1.5">
-          {att.kind === "image" && att.url ? (
+        <div key={i} className="inline-flex items-center gap-2 rounded-xl lg-inset px-2.5 py-1.5">
+          {att.kind === "image" && att.url?.startsWith("data:image/") ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={att.url} alt={att.label} className="h-8 w-8 rounded object-cover border border-black/10 dark:border-white/10" />
           ) : (
@@ -45,7 +45,7 @@ function ToolCard({ tool, index }) {
     const argsJson = typeof tool.args === "string" ? tool.args : JSON.stringify(tool.args, null, 2);
     return (
       <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.06] dark:bg-sky-400/[0.07] mb-2 overflow-hidden">
-        <button type="button" onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-left">
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="w-full flex items-center gap-2 px-3 py-2 text-left">
           <span className="material-symbols-outlined text-[16px] text-sky-500">build</span>
           <span className="font-sans text-xs font-semibold text-text-main">{tool.name}</span>
           <span className="text-[10px] text-text-muted font-mono truncate">{typeof tool.args === "string" && tool.argsTruncated ? tool.args : JSON.stringify(tool.args)}</span>
@@ -63,7 +63,7 @@ function ToolCard({ tool, index }) {
   // result
   return (
     <div className={cn("rounded-lg border mb-2 overflow-hidden", tool.isError ? "border-red-500/30 bg-red-500/[0.06]" : "border-emerald-500/25 bg-emerald-500/[0.06] dark:bg-emerald-400/[0.07]")}>
-      <button type="button" onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-left">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="w-full flex items-center gap-2 px-3 py-2 text-left">
         <span className={cn("material-symbols-outlined text-[16px]", tool.isError ? "text-red-500" : "text-emerald-500")}>{tool.isError ? "error" : "check_circle"}</span>
         <span className="font-sans text-xs font-semibold text-text-main">Result{tool.name ? ` · ${tool.name}` : ""}</span>
         {tool.id && <span className="text-[10px] text-text-muted font-mono truncate">{tool.id}</span>}
@@ -92,7 +92,7 @@ function MessageRow({ message, index, isSelected, onSelect }) {
   const role = message.role || "user";
   // OpenAI puts tool calls on the assistant message itself (tool_calls[], content often null)
   const messageTools = describeToolBlock(message);
-  const text = contentToText(message.content);
+  const text = message._text;
   // Assistant tool_calls carry name badges; tool messages read as results
   const isToolMsg = role === "tool";
   const toolNames = messageTools?.kind === "calls"
@@ -127,37 +127,45 @@ function MessageRow({ message, index, isSelected, onSelect }) {
         )}
       </td>
       <td className="px-3 py-2.5 text-sm text-text-main">
-        <div className="max-w-full truncate">{preview}</div>
+        <button type="button" onClick={(event) => { event.stopPropagation(); onSelect(index); }} aria-label={`Message ${index + 1}: ${role}`} aria-pressed={isSelected} className="block w-full truncate rounded text-left focus-visible:outline-primary">
+          {preview}
+        </button>
       </td>
     </tr>
   );
 }
 
 export default function PromptChatView({ request, translatedRequest, originalRequest }) {
-  // "Client" is only offered for a real pristine snapshot; a present-but-empty
-  // object (legacy row, failed clone) must not advertise a view it can't render.
-  const hasClient = originalRequest && extractMessages(originalRequest).length > 0;
   const sources = [
-    ["original", "Original"],
-    ...(hasClient ? [["client", "Client"]] : []),
-    ["translated", "Translated"],
-  ];
+    { value: "original", label: "Original", payload: request },
+    { value: "client", label: "Client", payload: originalRequest },
+    { value: "translated", label: "Translated", payload: translatedRequest },
+  ].filter(({ payload }) => payload != null && !payload.redacted && (typeof payload !== "object" || Object.keys(payload).length));
   const [viewSource, setViewSource] = useState("original");
-  const source = viewSource === "client" && hasClient ? originalRequest
-    : viewSource === "translated" && translatedRequest ? translatedRequest
-    : request;
-  const messages = extractMessages(source);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [roleFilter, setRoleFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [showRaw, setShowRaw] = useState(false);
+  const { copied, copy } = useCopyToClipboard();
+  const active = sources.find(({ value }) => value === viewSource) || sources[0];
+  if (!active) return null;
 
-  if (messages.length === 0) return null;
+  const messages = extractMessages(active.payload);
+  const rawView = showRaw || messages.length === 0;
 
-  const withTokens = messages.map((m, i) => ({ ...m, _index: i, _tokens: estimateTokens(contentToText(m.content)) }));
+  const changeSource = (value) => {
+    setViewSource(value);
+    setRoleFilter("all");
+    setSelectedIndex(0);
+  };
+
+  const withTokens = messages.filter(Boolean).map((m, i) => {
+    const text = contentToText(m.content);
+    return { ...m, _index: i, _text: text, _tokens: estimateTokens(text) };
+  });
   const totalTokens = withTokens.reduce((s, m) => s + m._tokens, 0);
 
-  const byRole = {};
+  const byRole = Object.create(null);
   for (const m of withTokens) {
     const role = m.role || "user";
     byRole[role] ||= { count: 0, tokens: 0 };
@@ -166,77 +174,42 @@ export default function PromptChatView({ request, translatedRequest, originalReq
   }
   const roles = Object.keys(byRole);
 
+  const query = search.toLowerCase();
   const visible = withTokens.filter((m) => {
     if (roleFilter !== "all" && (m.role || "user") !== roleFilter) return false;
-    if (search && !contentToText(m.content).toLowerCase().includes(search.toLowerCase())) return false;
+    if (query && !m._text.toLowerCase().includes(query)) return false;
     return true;
   });
 
   // Keep selection pointing at the same logical message after filtering; if it
   // was filtered out, fall back to the first visible message.
-  const selected = withTokens.find((m) => m._index === selectedIndex && visible.some((v) => v._index === m._index)) || visible[0];
-  const selectedPos = visible.findIndex((m) => m._index === selected?._index);
-  const effectiveIndex = selectedPos >= 0 ? selected._index : visible[0]?._index;
-  const selectedFinal = withTokens.find((m) => m._index === effectiveIndex);
-  const selectedText = contentToText(selectedFinal?.content);
+  const selectedPos = Math.max(0, visible.findIndex((m) => m._index === selectedIndex));
+  const selectedFinal = visible[selectedPos];
+  const effectiveIndex = selectedFinal?._index;
+  const selectedText = selectedFinal?._text || "";
   const selectedRole = selectedFinal?.role || "user";
 
   const step = (dir) => {
-    if (selectedPos < 0) return;
-    const next = (selectedPos + dir + visible.length) % visible.length;
-    setSelectedIndex(visible[next]._index);
+    setSelectedIndex(visible[selectedPos + dir]._index);
   };
 
   return (
-    <div className="rounded-lg border border-black/5 dark:border-white/5 overflow-hidden">
+    <div className="lg-inset min-w-0 rounded-2xl overflow-hidden">
       {/* Header: prompt summary */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 bg-black/[0.02] dark:bg-white/[0.02] border-b border-black/5 dark:border-white/5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2 min-w-0">
           <span className="material-symbols-outlined text-[18px] text-text-muted">forum</span>
           <span className="font-semibold text-sm text-text-main">Prompt</span>
-          <span className="text-xs text-text-muted whitespace-nowrap">{messages.length} messages · ~{totalTokens.toLocaleString()} tokens</span>
+          {messages.length > 0 && <span className="text-xs text-text-muted">{messages.length} messages · ~{totalTokens.toLocaleString()} tokens</span>}
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          {sources.length > 1 && (
-            <div className="flex rounded-lg border border-black/10 dark:border-white/10 p-0.5" role="group" aria-label="Prompt source">
-              {sources.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setViewSource(value)}
-                  aria-pressed={viewSource === value}
-                  title={value === "original"
-                    ? "The captured request body (may include gateway-side rewrites that happened in place)"
-                    : value === "client"
-                      ? "The pristine request as the client sent it, snapshotted before any gateway mutation"
-                      : "The request after translation, system-prompt rewriting and fingerprint injection"}
-                  className={cn(
-                    "rounded px-2 py-1 text-xs font-medium transition-colors",
-                    viewSource === value ? "bg-primary text-white" : "text-text-muted hover:text-text-main"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowRaw(!showRaw)}
-            className={cn(
-              "flex items-center gap-2 text-xs text-text-muted hover:text-text-main transition-colors whitespace-nowrap"
-            )}
-            aria-pressed={showRaw}
-          >
-            Show request body
-            <span className={cn("relative inline-flex h-4 w-8 shrink-0 items-center rounded-full transition-colors", showRaw ? "bg-primary" : "bg-black/15 dark:bg-white/15")}>
-              <span className={cn("inline-block h-3 w-3 rounded-full bg-white shadow transition-transform", showRaw ? "translate-x-4" : "translate-x-0.5")} />
-            </span>
-          </button>
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          {sources.length > 1 && <SegmentedControl options={sources} value={active.value} onChange={changeSource} size="sm" ariaLabel="Prompt source" />}
+          {messages.length > 0 && <Toggle size="sm" label="Show request body" checked={showRaw} onChange={setShowRaw} />}
         </div>
       </div>
 
       {/* Stats row: totals left, per-role breakdown right */}
+      {!rawView && <>
       <div className="grid grid-cols-1 gap-4 px-4 py-3 border-b border-black/5 dark:border-white/5 text-sm sm:grid-cols-2">
         <div>
           <p className="text-xs font-medium text-text-muted mb-2">Tokens per message (est.)</p>
@@ -278,33 +251,35 @@ export default function PromptChatView({ request, translatedRequest, originalReq
         <div className="relative">
           <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-text-muted">search</span>
           <input
-            type="text"
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search messages..."
-            className="h-9 w-full rounded-lg border border-black/10 dark:border-white/10 bg-surface pl-8 pr-3 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20"
+            aria-label="Search messages"
+            className="h-9 w-full rounded-full lg-inset pl-8 pr-3 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </div>
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
           aria-label="Filter by role"
-          className="h-9 rounded-lg border border-black/10 dark:border-white/10 bg-surface px-3 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+          className="h-9 rounded-full lg-inset px-3 text-sm text-text-main focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
         >
           <option value="all">All roles</option>
           {roles.map((role) => <option key={role} value={role}>{role}</option>)}
         </select>
       </div>
+      </>}
 
-      {showRaw ? (
-        <pre className="max-h-[420px] overflow-auto bg-black/[0.03] dark:bg-white/[0.03] p-4 font-mono text-xs text-text-main">
-          {JSON.stringify(source, null, 2)}
+      {rawView ? (
+        <pre className="max-h-[420px] overflow-auto p-4 font-mono text-xs text-text-main">
+          {JSON.stringify(active.payload, null, 2)}
         </pre>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2">
+        <div className="grid grid-cols-1 xl:grid-cols-2">
           {/* Message list */}
-          <div className="overflow-x-auto border-b border-black/5 dark:border-white/5 lg:border-b-0 lg:border-r">
-            <table className="w-full">
+          <div className="min-w-0 overflow-x-auto border-b border-border xl:border-b-0 xl:border-r">
+            <table className="w-full table-fixed">
               <thead>
                 <tr className="border-b border-black/5 dark:border-white/5 text-left text-xs text-text-muted">
                   <th className="w-10 px-3 py-2 font-medium">#</th>
@@ -330,15 +305,11 @@ export default function PromptChatView({ request, translatedRequest, originalReq
           </div>
 
           {/* Selected message content */}
-          <div className="flex min-h-[200px] flex-col">
-            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-black/5 dark:border-white/5">
-              <button
-                type="button"
-                onClick={() => navigator.clipboard?.writeText(selectedText)}
-                className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs text-text-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-text-main transition-colors"
-              >
-                <span className="material-symbols-outlined text-[14px]">content_copy</span> Copy
-              </button>
+          <div className="flex min-h-[200px] min-w-0 flex-col">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border">
+              <Button variant="ghost" size="xs" icon={copied ? "check" : "content_copy"} onClick={() => copy(selectedText)} disabled={!selectedFinal}>
+                {copied ? "Copied" : "Copy"}
+              </Button>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -349,11 +320,11 @@ export default function PromptChatView({ request, translatedRequest, originalReq
                 >
                   <span className="material-symbols-outlined text-[18px]">chevron_left</span>
                 </button>
-                <span className="text-xs text-text-muted whitespace-nowrap">Message {selectedPos + 1} of {visible.length}</span>
+                <span className="text-xs text-text-muted whitespace-nowrap">{selectedFinal ? `Message ${selectedPos + 1} of ${visible.length}` : "No message"}</span>
                 <button
                   type="button"
                   onClick={() => step(1)}
-                  disabled={selectedPos < 0 || selectedPos >= visible.length - 1}
+                  disabled={selectedPos >= visible.length - 1}
                   className="rounded p-1 text-text-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-text-main disabled:opacity-30 transition-colors"
                   aria-label="Next message"
                 >
@@ -365,10 +336,10 @@ export default function PromptChatView({ request, translatedRequest, originalReq
               "flex-1 overflow-auto max-h-[560px] p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words",
               selectedRole === "system" ? "bg-violet-500/[0.04] dark:bg-violet-400/[0.05]" : "bg-transparent"
             )}>
-              {Array.isArray(selectedFinal?.content) && <ToolCards content={selectedFinal.content} />}
-              {!Array.isArray(selectedFinal?.content) && selectedFinal && (selectedRole === "tool" || selectedFinal.tool_calls) && <ToolCards content={[selectedFinal]} />}
-              {Array.isArray(selectedFinal?.content) && <AttachmentChips content={selectedFinal.content} />}
-              {selectedText || <span className="text-text-muted">[empty message]</span>}
+              {selectedFinal && <ToolCards content={selectedFinal} />}
+              {selectedRole !== "tool" && selectedFinal?.content && <ToolCards content={selectedFinal.content} />}
+              {selectedFinal && <AttachmentChips content={selectedFinal.content} />}
+              {selectedText || (selectedFinal && <span className="text-text-muted">[empty message]</span>)}
             </div>
           </div>
         </div>

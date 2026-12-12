@@ -46,6 +46,19 @@ describe("API key editor payload", () => {
     expect(keyEditPatch(existing, { ...existing, limit: { ...existing.limit } })).toEqual({});
   });
 
+  it("leaves a separately managed budget out of the editor draft, even on a no-op save", () => {
+    const { name, note, access, expiresAt } = existing;
+    const draft = { name, note, access, expiresAt };
+    expect(Object.keys(keyEditPatch(existing, draft))).toEqual([]);
+    expect(keyEditPatch(existing, { ...draft, access: none })).toStrictEqual({ access: none });
+  });
+
+  it("distinguishes a hard cap from an equivalent weighted budget", () => {
+    const limit = { ...existing.limit, mode: "hard" };
+    expect(keyEditPatch(existing, { ...existing, limit })).toEqual({ limit });
+    expect(keyEditPatch(existing, { ...existing, limit: { ...existing.limit, mode: "weighted" } })).toEqual({});
+  });
+
   it("only sends changed fields, including deliberate removals", () => {
     expect(keyEditPatch(existing, { ...existing, name: "  Team " })).toEqual({ name: "Team" });
     const changes = { limit: null, expiresAt: null, note: "", access: all };

@@ -645,7 +645,7 @@ export function getPricingForModel(provider, model) {
     if (upstreamModelId) {
       return getPricingForModel("codex", upstreamModelId) ?? getPricingForModel("openai", upstreamModelId);
     }
-    const normalized = baseModel.replace(/^(gpt-6\.2-(?:sol|astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
+    const normalized = baseModel.replace(/^(gpt-6\.(?:2-(?:sol|astra)|3-astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
     if (normalized !== baseModel && MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
   }
 

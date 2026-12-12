@@ -111,7 +111,7 @@ export async function GET() {
 // POST - Apply 9Router as openai-compatible provider (multi-model support)
 export async function POST(request) {
   try {
-    const { baseUrl, apiKey, model, models, activeModel, subagentModel } = await request.json();
+    const { baseUrl, apiKey, model, models, activeModel, subagentModel, replaceModels } = await request.json();
 
     // Accept either `model` (string, legacy) or `models` (array of strings)
     const modelsArray = Array.isArray(models) ? models.slice() : (typeof model === "string" ? [model] : []);
@@ -160,6 +160,12 @@ export async function POST(request) {
       const variants = existingProvider.models[m]?.variants || buildEffortVariants(m);
       if (variants) entry.variants = variants;
       existingProvider.models[m] = entry;
+    }
+    if (replaceModels === true) {
+      const requestedModels = new Set(modelsArray);
+      for (const id of Object.keys(existingProvider.models)) {
+        if (!requestedModels.has(id)) delete existingProvider.models[id];
+      }
     }
 
     // Save merged provider back

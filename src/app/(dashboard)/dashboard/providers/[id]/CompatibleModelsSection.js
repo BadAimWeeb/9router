@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import PropTypes from "prop-types";
-import { Button } from "@/shared/components";
+import { Button, Input } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext, onRename }) {
   const borderColor = testStatus === "ok"
@@ -27,8 +27,8 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
       </span>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium truncate">{displayName || modelId}</p>
-        <div className="flex items-center gap-1 mt-1">
-          <code className="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{fullModel}</code>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
+          <code className="max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted">{fullModel}</code>
           {contextWindow != null && (
             <span className="text-[11px] text-text-muted bg-sidebar px-1.5 py-0.5 rounded" title="Saved context window (manually editable)">
               {contextWindow >= 1000000 ? `${+(contextWindow / 1000000).toFixed(2)}M` : `${Math.round(contextWindow / 1000)}k`} ctx
@@ -36,6 +36,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
           )}
           <div className="relative group/btn">
             <button
+              type="button" aria-label={`Copy ${fullModel}`}
               onClick={() => onCopy(fullModel, `model-${modelId}`)}
               className="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary"
             >
@@ -61,6 +62,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
           {onEditContext && (
             <div className="relative group/btn">
               <button
+                type="button" aria-label={`Edit context size for ${modelId}`}
                 onClick={onEditContext}
                 className="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary"
                 title="Edit context size"
@@ -72,6 +74,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
           {onTest && (
             <div className="relative group/btn">
               <button
+                type="button" aria-label={`Test ${fullModel}`}
                 onClick={onTest}
                 disabled={isTesting}
                 className="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors"
@@ -91,6 +94,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
         )}
       </div>
       <button
+        type="button" aria-label={`Remove ${fullModel}`}
         onClick={onDeleteAlias}
         className="p-1 hover:bg-red-50 rounded text-red-500"
         title="Remove model"
@@ -107,6 +111,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
   const [importing, setImporting] = useState(false);
   const [testingModelId, setTestingModelId] = useState(null);
   const [modelTestResults, setModelTestResults] = useState({});
+  const [actionError, setActionError] = useState("");
 
   const handleTestModel = async (modelId) => {
     if (testingModelId) return;
@@ -146,6 +151,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
   const [editingModelId, setEditingModelId] = useState(null);
   const [editContextWindow, setEditContextWindow] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [contextError, setContextError] = useState("");
   const [editingNameId, setEditingNameId] = useState(null);
   const [editDisplayName, setEditDisplayName] = useState("");
   const [savingName, setSavingName] = useState(false);
@@ -155,13 +161,18 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     const record = customRecordById.get(modelId);
     const current = Number(record?.caps?.contextWindow);
     setEditContextWindow(Number.isFinite(current) && current > 0 ? String(current) : "");
+    setContextError("");
     setEditingModelId(modelId);
   };
 
   const commitEditContext = async () => {
     if (!editingModelId || savingEdit) return;
     const raw = Number(editContextWindow);
-    const contextWindow = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+    if (editContextWindow.trim() && (!Number.isSafeInteger(raw) || raw <= 0)) {
+      setContextError("Enter a positive whole number of tokens, or leave blank to clear it.");
+      return;
+    }
+    const contextWindow = raw || null;
     // caps is replaced wholesale by the upsert, so send the full record minus
     // contextWindow when clearing; sending it with the new value when setting.
     const record = customRecordById.get(editingModelId);
@@ -174,11 +185,12 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       delete caps.contextSource;
     }
     setSavingEdit(true);
+    setContextError("");
     try {
       await onEditCustomModel(editingModelId, caps);
       setEditingModelId(null);
     } catch (error) {
-      console.log("Error updating model context:", error);
+      setContextError(error.message || "Failed to update model context");
     } finally {
       setSavingEdit(false);
     }
@@ -202,16 +214,17 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     if (!newModel.trim() || adding) return;
     const modelId = newModel.trim();
     if (allModels.some((model) => model.id === modelId)) {
-      alert("Model already exists for this provider.");
+      setActionError("Model already exists for this provider.");
       return;
     }
 
     setAdding(true);
+    setActionError("");
     try {
       await onAddCustomModel(modelId);
       setNewModel("");
     } catch (error) {
-      console.log("Error adding model:", error);
+      setActionError(error.message || "Failed to add model");
     } finally {
       setAdding(false);
     }
@@ -223,16 +236,14 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     if (!activeConnection) return;
 
     setImporting(true);
+    setActionError("");
     try {
       const res = await fetch(`/api/providers/${activeConnection.id}/models`);
       const data = await res.json();
-      if (!res.ok) {
-        alert(data.error || "Failed to import models");
-        return;
-      }
+      if (!res.ok) throw new Error(data.error || "Failed to import models");
       const models = data.models || [];
       if (models.length === 0) {
-        alert("No models returned from /models.");
+        setActionError("No models returned from /models.");
         return;
       }
       let importedCount = 0;
@@ -265,10 +276,10 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         importedCount += 1;
       }
       if (importedCount === 0) {
-        alert("No models were added or updated.");
+        setActionError("No models were added or updated.");
       }
     } catch (error) {
-      console.log("Error importing models:", error);
+      setActionError(error.message || "Failed to import models");
     } finally {
       setImporting(false);
     }
@@ -283,25 +294,17 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       </p>
 
       <div className="flex items-end gap-2 flex-wrap">
-        <div className="flex-1 min-w-[240px]">
-          <label htmlFor="new-compatible-model-input" className="text-xs text-text-muted mb-1 block">Model ID</label>
-          <input
-            id="new-compatible-model-input"
-            type="text"
-            value={newModel}
-            onChange={(e) => setNewModel(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-            placeholder={isAnthropic ? "claude-3-opus-20240229" : "gpt-4o"}
-            className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-          />
-        </div>
-        <Button size="sm" icon="add" onClick={handleAdd} disabled={!newModel.trim() || adding}>
+        <Input label="Model ID" className="w-full sm:min-w-48 sm:flex-1" value={newModel} onChange={(e) => setNewModel(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !importing) handleAdd(); }} disabled={adding || importing}
+          placeholder={isAnthropic ? "claude-3-opus-20240229" : "gpt-4o"} />
+        <Button size="sm" icon="add" onClick={handleAdd} disabled={!newModel.trim() || adding || importing}>
           {adding ? "Adding..." : "Add"}
         </Button>
-        <Button size="sm" variant="secondary" icon="download" onClick={handleImport} disabled={!canImport || importing}>
+        <Button size="sm" variant="secondary" icon="download" onClick={handleImport} disabled={!canImport || importing || adding}>
           {importing ? "Importing..." : "Import from /models"}
         </Button>
       </div>
+      {actionError && <p role="alert" className="text-xs text-red-500">{actionError}</p>}
 
       {!canImport && (
         <p className="text-xs text-text-muted">
@@ -331,53 +334,25 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
                   onRename={source === "custom" ? () => { setEditingNameId(id); setEditDisplayName(record?.displayName || ""); setNameError(""); } : undefined}
                 />
                 {editingNameId === id && (
-                  <div className="flex items-center gap-2 pl-3 flex-wrap">
-                    <label className="text-xs text-text-muted" htmlFor={`name-${id}`}>Display name</label>
-                    <input
-                      id={`name-${id}`}
-                      type="text"
-                      value={editDisplayName}
-                      maxLength={128}
-                      placeholder={record?.name || id}
-                      onChange={(event) => setEditDisplayName(event.target.value)}
-                      onKeyDown={(event) => event.key === "Enter" && saveDisplayName(editDisplayName)}
-                      className="w-64 max-w-full px-2 py-1 text-xs border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-                      autoFocus
-                    />
-                    <button type="button" onClick={() => saveDisplayName(editDisplayName)} disabled={savingName} className="px-2 py-1 rounded-lg text-xs font-medium bg-primary text-white disabled:opacity-50">Save</button>
-                    <button type="button" onClick={() => saveDisplayName(null)} disabled={savingName} className="px-2 py-1 rounded-lg text-xs border border-border">Reset</button>
-                    <button type="button" onClick={() => setEditingNameId(null)} className="px-2 py-1 rounded-lg text-xs border border-border">Cancel</button>
-                    {nameError && <span className="text-[11px] text-red-500">{nameError}</span>}
+                  <div className="flex flex-wrap items-end gap-2 pl-3">
+                    <Input label="Display name" value={editDisplayName} maxLength={128} placeholder={record?.name || id}
+                      onChange={(event) => setEditDisplayName(event.target.value)} disabled={savingName}
+                      onKeyDown={(event) => { if (event.key === "Enter") saveDisplayName(editDisplayName); }} autoFocus />
+                    <Button size="sm" onClick={() => saveDisplayName(editDisplayName)} loading={savingName}>Save</Button>
+                    <Button size="sm" variant="secondary" onClick={() => saveDisplayName(null)} disabled={savingName}>Reset</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingNameId(null)} disabled={savingName}>Cancel</Button>
+                    {nameError && <p role="alert" className="w-full text-xs text-red-500">{nameError}</p>}
                   </div>
                 )}
                 {editingModelId === id && (
-                  <div className="flex items-center gap-2 pl-3">
-                    <label className="text-xs text-text-muted" htmlFor={`ctx-${id}`}>Context size (tokens)</label>
-                    <input
-                      id={`ctx-${id}`}
-                      type="number"
-                      min="1"
-                      value={editContextWindow}
-                      onChange={(e) => setEditContextWindow(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && commitEditContext()}
-                      className="w-40 px-2 py-1 text-xs border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={commitEditContext}
-                      disabled={savingEdit}
-                      className="px-2 py-1 rounded-lg text-xs font-medium bg-primary text-white cursor-pointer disabled:opacity-50"
-                    >
-                      {savingEdit ? "Saving…" : "Save"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingModelId(null)}
-                      className="px-2 py-1 rounded-lg text-xs border border-border cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <span className="text-[11px] text-text-muted">Empty clears the saved value.</span>
+                  <div className="flex flex-wrap items-end gap-2 pl-3">
+                    <Input label="Context size (tokens)" type="number" min="1" value={editContextWindow}
+                      onChange={(e) => setEditContextWindow(e.target.value)} disabled={savingEdit}
+                      onKeyDown={(e) => { if (e.key === "Enter") commitEditContext(); }} />
+                    <Button size="sm" onClick={commitEditContext} loading={savingEdit}>Save</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingModelId(null)} disabled={savingEdit}>Cancel</Button>
+                    <p className="w-full text-xs text-text-muted">Empty clears the saved value.</p>
+                    {contextError && <p role="alert" className="w-full text-xs text-red-500">{contextError}</p>}
                   </div>
                 )}
               </div>
