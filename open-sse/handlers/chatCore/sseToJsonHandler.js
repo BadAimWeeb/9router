@@ -7,7 +7,7 @@ import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
 import { PROVIDERS } from "../../config/providers.js";
 import { buildRequestDetail, extractRequestConfig, resolveUsageCost, saveUsageStats, formatDoneLine } from "./requestDetail.js";
-import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
+import { ROLE, RESPONSES_ITEM, RESPONSES_MESSAGE_PHASE } from "../../translator/schema/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
 import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
@@ -31,7 +31,7 @@ function textFromResponsesMessageItem(item) {
  */
 function pickAssistantMessageForChatCompletion(output) {
   if (!Array.isArray(output)) return { msgItem: null, textContent: null };
-  const messages = output.filter((item) => item?.type === "message");
+  const messages = output.filter((item) => item?.type === RESPONSES_ITEM.MESSAGE && item.phase !== RESPONSES_MESSAGE_PHASE.COMMENTARY);
   if (messages.length === 0) return { msgItem: null, textContent: null };
   for (let i = messages.length - 1; i >= 0; i--) {
     const text = textFromResponsesMessageItem(messages[i]);

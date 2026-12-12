@@ -137,4 +137,20 @@ describe("GOLDEN response stream: OpenAI-Responses (codex) → OpenAI", () => {
     ]);
     expect(chunks.at(-1).choices[0].finish_reason).toBe("content_filter");
   });
+
+  it("keeps tagged commentary separate and preserves multilingual answer text and tool calls", () => {
+    const chunks = runStream(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, [
+      { type: "response.output_item.added", item: { id: "progress", type: "message", phase: "commentary" } },
+      { type: "response.output_text.delta", item_id: "progress", delta: "確認中" },
+      { type: "response.output_item.added", item: { id: "tool", call_id: "call_1", type: "function_call", name: "lookup" } },
+      { type: "response.output_item.added", item: { id: "answer", type: "message", phase: "final_answer" } },
+      { type: "response.output_text.delta", item_id: "answer", delta: "Answer: café 東京" },
+      { type: "response.output_text.delta", delta: " ✓" },
+      { type: "response.completed" },
+    ]);
+    const deltas = chunks.map((chunk) => chunk.choices[0].delta);
+    expect(deltas.map((delta) => delta.content || "").join("")).toBe("Answer: café 東京 ✓");
+    expect(deltas.map((delta) => delta.reasoning_content || "").join("")).toBe("確認中");
+    expect(deltas.find((delta) => delta.tool_calls)?.tool_calls[0].function.name).toBe("lookup");
+  });
 });

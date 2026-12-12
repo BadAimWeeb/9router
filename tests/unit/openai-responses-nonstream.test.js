@@ -170,3 +170,21 @@ it("preserves a Codex policy failure in buffered Responses JSON", async () => {
   const result = await convertResponsesStreamToJson(new Response(`data: ${JSON.stringify(event)}\n\n`).body);
   expect(result).toMatchObject(response);
 });
+
+it("excludes trailing commentary from buffered Chat but preserves it in native Responses", async () => {
+  const message = (phase, text) => ({ type: "message", role: "assistant", phase, content: [{ type: "output_text", text }] });
+  const answer = message("final_answer", "Answer: café 東京");
+  const commentary = message("commentary", "確認中");
+  const response = { id: "resp_phases", status: "completed", output: [answer, commentary] };
+  const event = { type: "response.completed", response };
+  const render = async (sourceFormat) => {
+    const result = await handleForcedSSEToJson({
+      providerResponse: new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { "content-type": "text/event-stream" } }),
+      sourceFormat, targetFormat: FORMATS.OPENAI_RESPONSES, provider: "codex", model: "gpt-6.2-sol",
+      body: {}, requestStartTime: Date.now(), trackDone: vi.fn(), appendLog: vi.fn(),
+    });
+    return result.response.json();
+  };
+  expect((await render(FORMATS.OPENAI)).choices[0].message.content).toBe("Answer: café 東京");
+  expect((await render(FORMATS.OPENAI_RESPONSES)).output).toEqual([answer, commentary]);
+});

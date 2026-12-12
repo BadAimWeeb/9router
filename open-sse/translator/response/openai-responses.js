@@ -8,7 +8,7 @@ import { buildChunk } from "../concerns/chunk.js";
 import { buildUsage } from "../concerns/usage.js";
 import { fallbackToolCallId } from "../concerns/toolCall.js";
 import { reasoningDelta, extractReasoningText } from "../concerns/reasoning.js";
-import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
+import { ROLE, OPENAI_BLOCK, RESPONSES_ITEM, RESPONSES_MESSAGE_PHASE, RESPONSES_EVENT, OPENAI_FINISH, MODEL_FALLBACK } from "../schema/index.js";
 import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
 
 /**
@@ -552,14 +552,19 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     state.respToolArgsEmitted ??= new Set();
   }
 
-  // Text content delta
-  if (eventType === "response.output_text.delta") {
+  // A Chat Completions answer has no message phase. Keep explicit progress
+  // narration in the existing thinking lane, not mixed into answer text.
+  if (eventType === RESPONSES_EVENT.OUTPUT_ITEM_ADDED && data.item?.type === RESPONSES_ITEM.MESSAGE &&
+      data.item.phase === RESPONSES_MESSAGE_PHASE.COMMENTARY && data.item.id) {
+    (state.respCommentaryIds ??= new Set()).add(data.item.id);
+  }
+  if (eventType === RESPONSES_EVENT.OUTPUT_TEXT_DELTA) {
     const delta = data.delta || "";
     if (!delta) return null;
 
     return buildChunk(
       { id: state.chatId, created: state.created, model: state.model || MODEL_FALLBACK },
-      { content: delta }
+      state.respCommentaryIds?.has(data.item_id) ? reasoningDelta(delta) : { content: delta }
     );
   }
 
