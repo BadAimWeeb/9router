@@ -5,6 +5,7 @@
  */
 
 import { readResponsesJsonChunk } from "../utils/responsesJsonIdleTimeout.js";
+import { isOpenAIResponsesTerminalEvent } from "../utils/responsesStreamHelpers.js";
 
 /**
  * Process a single SSE message and update state accordingly.
@@ -14,28 +15,32 @@ function processSSEMessage(msg, state) {
 
   const eventMatch = msg.match(/^event:\s*(.+)$/m);
   const dataMatch = msg.match(/^data:\s*(.+)$/m);
-  if (!eventMatch || !dataMatch) return;
-
-  const eventType = eventMatch[1].trim();
+  if (!dataMatch) return;
   const dataStr = dataMatch[1].trim();
   if (dataStr === "[DONE]") return;
 
   let parsed;
   try { parsed = JSON.parse(dataStr); }
   catch { return; }
+  const eventType = eventMatch?.[1].trim() || parsed?.type;
 
   if (eventType === "response.created") {
     state.responseId = parsed.response?.id || state.responseId;
     state.created = parsed.response?.created_at || state.created;
   } else if (eventType === "response.output_item.done") {
     state.items.set(parsed.output_index ?? 0, parsed.item);
-  } else if (eventType === "response.completed" || eventType === "response.done") {
-    state.status = "completed";
+  } else if (isOpenAIResponsesTerminalEvent(eventType, parsed)) {
+    const response = parsed.response;
+    state.status = response?.status || (eventType === "response.incomplete" ? "incomplete"
+      : eventType === "response.failed" || eventType === "error" ? "failed" : "completed");
+    state.responseId = response?.id || state.responseId;
+    state.created = response?.created_at || state.created;
+    state.output = response?.output;
+    state.error = response?.error || parsed.error || (eventType === "error" && parsed.message ? parsed : undefined);
+    state.incompleteDetails = response?.incomplete_details;
     if (parsed.response?.usage) {
       state.usage = { ...state.usage, ...parsed.response.usage };
     }
-  } else if (eventType === "response.failed") {
-    state.status = "failed";
   }
 }
 
@@ -97,7 +102,9 @@ export async function convertResponsesStreamToJson(stream) {
     object: "response",
     created_at: state.created,
     status: state.status || "completed",
-    output,
+    output: state.output ?? output,
+    ...(state.error && { error: state.error }),
+    ...(state.incompleteDetails && { incomplete_details: state.incompleteDetails }),
     usage: state.usage
   };
 }
