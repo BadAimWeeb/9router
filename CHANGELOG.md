@@ -4,6 +4,7 @@
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
 - Keep tagged Codex progress text and policy refusals separate from Chat Completions answer text.
+- Use `/v1/responses` with a public OpenAI API-key connection to create, retrieve, and cancel background responses, including eligible `2h` and `8h` completion windows.
 
 - Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
 - Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.

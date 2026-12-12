@@ -40,10 +40,9 @@ import { resolveRouteCapabilities, resolveComboRouteCapabilities } from "../serv
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null) {
-  let body;
+export async function handleChat(request, clientRawRequest = null, body = undefined) {
   try {
-    body = await request.json();
+    if (body === undefined) body = await request.json();
   } catch {
     log.warn("CHAT", "Invalid JSON body");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
