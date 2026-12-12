@@ -14,9 +14,10 @@ import { DEFAULT_CODEX_QUOTA, validateCodexQuota } from "@/shared/utils/codexQuo
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import AlibabaQuotaLogin from "./AlibabaQuotaLogin";
 import AlibabaStudioRegionFields from "./AlibabaStudioRegionFields";
+import AlibabaStudioBalanceSettings from "./AlibabaStudioBalanceSettings";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, alibabaStudioEndpointChanged, supportsAlibabaStudioConsole, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
 
-export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose, onReconnect }) {
+export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose, onReconnect, onBillingChanged }) {
   const [formData, setFormData] = useState({
     name: "",
     priority: 1,
@@ -326,6 +327,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         {isOpen && ALIBABA_CATALOG_PROVIDERS.includes(connection.provider) && (!isAlibabaStudio || (supportsAlibabaStudioConsole(connection.providerSpecificData) && supportsAlibabaStudioConsole(studioData))) && (
           <AlibabaQuotaLogin key={connection.id} connectionId={connection.id} />
         )}
+        {isOpen && isAlibabaStudio && <AlibabaStudioBalanceSettings key={`billing:${connection.id}`} connectionId={connection.id} onChanged={onBillingChanged} />}
 
         {!isOAuth && (
           <>
@@ -503,4 +505,5 @@ EditConnectionModal.propTypes = {
   onClose: PropTypes.func.isRequired,
   /** Re-runs the provider's OAuth login and refreshes this connection's tokens in place */
   onReconnect: PropTypes.func,
+  onBillingChanged: PropTypes.func,
 };

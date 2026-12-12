@@ -53,6 +53,7 @@ const ALWAYS_PROTECTED = [
   "/api/oauth/minimax-code-global/lease",
   "/api/oauth/alibaba-quota/",
   "/api/oauth/alibaba-studio/",
+  "/api/oauth/alibaba-billing/",
 ];
 
 // Require auth, but allow through if requireLogin is disabled

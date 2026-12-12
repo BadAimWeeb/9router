@@ -116,6 +116,7 @@ export async function importDb(payload) {
     // Wipe all tables (keep _meta)
     db.run(`DELETE FROM settings`);
     db.run(`DELETE FROM alibabaQuotaSessions`);
+    db.run(`DELETE FROM alibabaBillingCredentials`);
     db.run(`DELETE FROM providerConnections`);
     db.run(`DELETE FROM providerNodes`);
     db.run(`DELETE FROM proxyPools`);

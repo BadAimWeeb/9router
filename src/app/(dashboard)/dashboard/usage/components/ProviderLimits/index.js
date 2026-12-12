@@ -45,6 +45,7 @@ import { ConfirmModal, EditConnectionModal } from "@/shared/components";
 import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { USAGE_SUPPORTED_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
+import { ALIBABA_STUDIO_PROVIDER } from "open-sse/config/alibabaStudio.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
 // Maps the stored providerSpecificData.authMethod to a human label for Kiro.
@@ -321,7 +322,7 @@ export default function ProviderLimits() {
       }
 
       const data = await response.json();
-      console.log(`[ProviderLimits] Got quota for ${provider}:`, data);
+      const { balance, balanceMessage, ...cacheableData } = provider === ALIBABA_STUDIO_PROVIDER ? data : {};
 
       // Parse quota data using provider-specific parser
       const parsedQuotas = parseQuotaData(provider, data);
@@ -330,12 +331,12 @@ export default function ProviderLimits() {
         quotas: parsedQuotas,
         plan: data.plan || null,
         message: data.message || null,
-        raw: data,
+        raw: provider === ALIBABA_STUDIO_PROVIDER ? cacheableData : data,
       };
 
       setQuotaData((prev) => ({
         ...prev,
-        [connectionId]: quotaEntry,
+        [connectionId]: balance || balanceMessage ? { ...quotaEntry, balance, balanceMessage } : quotaEntry,
       }));
       setQuotaCache(connectionId, quotaEntry);
     } catch (error) {
@@ -1355,6 +1356,14 @@ export default function ProviderLimits() {
               </div>
 
               <div className="px-2 py-1.5">
+                {!isLoading && !error && quota?.balance && (
+                  <dl className="mb-2 rounded-md bg-surface-2 px-2 py-1.5 text-xs">
+                    <dt className="font-medium text-text-primary">Alibaba Cloud account balance</dt>
+                    {quota.balance.availableAmount != null && <dd>Available: {quota.balance.availableAmount} {quota.balance.currency}</dd>}
+                    {quota.balance.cashAmount != null && <dd>Cash balance: {quota.balance.cashAmount} {quota.balance.currency}</dd>}
+                  </dl>
+                )}
+                {!isLoading && !error && quota?.balanceMessage && <p className="mb-2 px-1 text-xs text-text-muted">{quota.balanceMessage}</p>}
                 {isLoading ? (
                   <div className="text-center py-5 text-text-muted">
                     <span className="material-symbols-outlined text-[28px] animate-spin">
@@ -1679,6 +1688,10 @@ export default function ProviderLimits() {
         connection={selectedConnection}
         proxyPools={proxyPools}
         onSave={handleUpdateConnection}
+        onBillingChanged={() => {
+          void fetchQuota(selectedConnection.id, selectedConnection.provider, { force: true });
+          void fetchConnections();
+        }}
         onClose={() => {
           setShowEditModal(false);
           setSelectedConnection(null);
