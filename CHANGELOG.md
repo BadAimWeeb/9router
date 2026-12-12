@@ -1,9 +1,10 @@
-# Unreleased
+# v0.6.2-beta.2 (2026-12-12)
 
 - Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
 - Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.
 - Apply Standard and long-context pricing for GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra.
 - Keep queued Codex requests eligible for account failover even when the queue sends keep-alive events.
+- Omit the unsupported `safeguards` field from Claude passthrough requests so the Messages API accepts them.
 - Add regional Alibaba Model Studio connections, console sign-in for quotas, and optional read-only Studio balance tracking.
 - Add System One routing preferences, improved Antigravity search snippets, and model display names and prices in `/v1/models`.
 - Refresh compatible-provider context sizes on reimport without overriding manual limits.
