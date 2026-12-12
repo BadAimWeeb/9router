@@ -58,6 +58,10 @@ const resource = (id, { method = "GET", key = "owner", query = "" } = {}) => new
 const ctx = (id) => ({ params: Promise.resolve({ id }) });
 const native = (extra) => ({ id: NATIVE_ID, object: "response", status: "queued", ...extra });
 const upstreamJson = (extra) => Response.json(native(extra));
+const persistent = (extra = {}) => ({
+  input: "Plan a synthetic soccer season.", model: ASTRA, tools: [{ type: "clock" }],
+  reasoning: { experimental: { persistent: { deadline: "24h" } } }, ...extra,
+});
 const sentBody = (call = 0) => JSON.parse(fx.fetch.mock.calls[call][1].body);
 
 beforeEach(() => {
@@ -288,6 +292,29 @@ describe("discounted background windows", () => {
   ])("does not silently discard invalid background options: %j", async (option) => {
     const job = { model: ASTRA, background: true, background_options: { completion_window: "2h" }, ...option };
     expect((await create(post(job))).status).toBe(400);
+    expect(fx.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("Astra persistent reasoning", () => {
+  it("sends the native 24h deadline and clock without adding effort or overriding an explicit foreground request", async () => {
+    const first = await create(post(persistent()));
+    expect(first.status).toBe(200);
+    expect(sentBody()).toEqual(persistent({ background: true }));
+    fx.fetch.mockResolvedValueOnce(upstreamJson({ id: "resp_synchronous", status: "completed", output: [] }));
+    const explicit = persistent({ model: `openai/${ASTRA}`, background: false });
+    const response = await create(post(explicit));
+    expect((await response.json()).status).toBe("completed");
+    expect(sentBody(1)).toEqual({ ...explicit, model: ASTRA });
+  });
+
+  it.each([
+    { model: `cx/${ASTRA}` }, { model: "openai/gpt-6.2-astra" }, { tools: [{ type: "function", name: "clock" }] },
+    { reasoning: { effort: "high", experimental: { persistent: { deadline: "24h" } } } },
+    { reasoning: { experimental: { persistent: { deadline: "2h" } } } },
+    { reasoning: { experimental: { persistent: null } } }, { background: null },
+  ])("rejects invalid persistent reasoning requests: %j", async (fields) => {
+    expect((await create(post(persistent(fields)))).status).toBe(400);
     expect(fx.fetch).not.toHaveBeenCalled();
   });
 });

@@ -5,11 +5,12 @@ import {
   deleteAsyncResource, listAsyncResources, loadAsyncResource, requestAsyncUpstream, saveAsyncResource, selectAsyncConnection,
 } from "../services/asyncProvider.js";
 import { getModelInfo } from "../services/model.js";
+import { ASTRA_PERSISTENT_MODEL, hasAstraPersistence, validateAstraPersistence } from "./astraPersistence.js";
 
 const PROVIDER = "openai";
 const KIND = "response";
 const LOCAL_ID_PREFIX = "resp_9r_";
-const DISCOUNTED_MODELS = new Set(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]);
+const DISCOUNTED_MODELS = new Set([ASTRA_PERSISTENT_MODEL, "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]);
 const CREATE_FIELDS = new Set([
   "background", "background_options", "context_management", "conversation", "image", "include", "input", "instructions",
   "max_output_tokens", "max_tool_calls", "metadata", "model", "moderation", "parallel_tool_calls", "previous_response_id",
@@ -326,9 +327,10 @@ async function deliverResponse(upstream, stream, identify, row) {
 
 // Returning null leaves the regular Responses handler in charge.
 export async function maybeCreateAsyncResponse(request, body) {
+  const persistent = hasAstraPersistence(body);
   const continuation = isLocalId(body.previous_response_id);
   const optionsSet = Object.hasOwn(body, "background_options");
-  if (body.background !== true && !continuation) {
+  if (body.background !== true && !persistent && !continuation) {
     return optionsSet ? asyncError(400, "background_options requires background: true.") : null;
   }
 
@@ -354,6 +356,11 @@ export async function maybeCreateAsyncResponse(request, body) {
       ? { provider: PROVIDER, model: requested }
       : await getModelInfo(requested);
   if (provider !== PROVIDER || !model) return asyncError(400, "This operation requires a public OpenAI API model.");
+  if (persistent) {
+    const invalidPersistence = validateAstraPersistence(body, model);
+    if (invalidPersistence) return asyncError(400, invalidPersistence);
+    if (!Object.hasOwn(body, "background")) body.background = true;
+  }
   const invalidOptions = parseBackgroundOptions(body, model, auth);
   if (invalidOptions) return asyncError(400, invalidOptions);
   const group = body.background_options?.continuation_id;
