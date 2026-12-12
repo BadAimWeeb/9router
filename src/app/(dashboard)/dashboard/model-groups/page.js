@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Card, ConfirmModal, ModelSelectModal } from "@/shared/components";
+import { Button, Card, ConfirmModal, Input, ModelSelectModal } from "@/shared/components";
 
 export default function ModelGroupsPage() {
   const [groups, setGroups] = useState([]);
@@ -96,10 +96,7 @@ export default function ModelGroupsPage() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-text-main">Model Groups</h1>
-          <p className="mt-1 text-sm text-text-muted">Manage reusable model access lists for API keys. Linked keys always use the current group contents.</p>
-        </div>
+        <p className="text-sm text-text-muted">Manage reusable model access lists for API keys. Linked keys always use the current group contents.</p>
         <Button onClick={() => { setError(""); setEditor({ name: "", allow: [] }); }} disabled={busy || !!editor}>Create group</Button>
       </div>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
@@ -108,10 +105,7 @@ export default function ModelGroupsPage() {
           <form onSubmit={save} className="space-y-4">
             <h2 className="text-lg font-semibold text-text-main">{editor.id ? "Edit group" : "Create group"}</h2>
             {editor.id && <p className="text-sm text-text-muted">Changes affect every API key linked to this group.</p>}
-            <div>
-              <label htmlFor="group-name" className="block text-sm font-medium text-text-main mb-1">Group name</label>
-              <input id="group-name" value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={100} required className="w-full rounded-lg border border-border-subtle bg-surface px-3 py-2 text-text-main" />
-            </div>
+            <Input id="group-name" label="Group name" value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={100} required />
             <div className="space-y-2">
               <h3 className="text-sm font-medium text-text-main">Allowed models, combos and providers</h3>
               <div className="flex flex-wrap gap-2">
@@ -149,7 +143,23 @@ export default function ModelGroupsPage() {
           ))}
         </div>
       )}
-      {picker && editor && <ModelSelectModal isOpen onClose={() => setPicker("")} onSelect={(model) => addModels([model])} onDeselect={(model) => removeModels([model])} onSelectBatch={addModels} onDeselectBatch={removeModels} modelAliases={aliases} title={`Allowed for ${editor.name || "new group"}`} kindFilter={picker === "realtime" ? "realtime" : null} addedModelValues={editor.allow} closeOnSelect={false} allowProviderWildcard />}
+      {picker && editor && (
+        <ModelSelectModal
+          isOpen
+          onClose={() => setPicker("")}
+          onSelect={(model) => addModels([model])}
+          onDeselect={(model) => removeModels([model])}
+          onSelectBatch={addModels}
+          onDeselectBatch={removeModels}
+          modelAliases={aliases}
+          title={`Allowed for ${editor.name || "new group"}`}
+          kindFilter={picker === "realtime" ? "realtime" : null}
+          addedModelValues={editor.allow}
+          closeOnSelect={false}
+          allowProviderWildcard={picker !== "realtime"}
+          caseInsensitive
+        />
+      )}
       <ConfirmModal isOpen={!!deleting} onClose={() => { if (!busy) setDeleting(null); }} onConfirm={deleteGroup} title="Delete model group" message={`Delete “${deleting?.name}”? Deletion is blocked while any API key is linked to this group.`} confirmText="Delete" loading={busy} />
     </div>
   );

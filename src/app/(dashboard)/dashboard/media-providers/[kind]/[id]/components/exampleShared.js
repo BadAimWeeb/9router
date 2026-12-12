@@ -1,5 +1,7 @@
 "use client";
 
+export const MEDIA_FIELD_CLASS = "w-full min-w-0 rounded-xl lg-inset px-3 py-1.5 text-[16px] text-text-main outline-none focus:ring-2 focus:ring-primary/25 disabled:opacity-50 sm:text-sm";
+
 export function Row({ label, children }) {
   return (
     <label className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
@@ -85,14 +87,6 @@ export const KIND_EXAMPLE_CONFIG = {
     inputPlaceholder: "Situation, support ticket, or text to evaluate",
     defaultInput: "My payments have failed for three days and I am losing sales. Please help now.",
     bodyKey: "state",
-    extraBody: {
-      questions: {
-        is_urgent: {
-          type: "noul",
-          instructions: "Does this request require urgent attention?",
-        },
-      },
-    },
     defaultResponse: `{\n  "model": "jev-1.13",\n  "answers": {\n    "is_urgent": { "type": "noul", "noul": 0.99 }\n  },\n  "usage": { "input_tokens": 312, "output_tokens": 48 }\n}`,
   },
 };

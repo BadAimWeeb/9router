@@ -1,7 +1,7 @@
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getProviderConnections } from "@/lib/localDb";
 import { extractApiKey, getProviderCredentials, markAccountUnavailable } from "@/sse/services/auth.js";
-import { enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
+import { buildKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { isRealtimeInternalRequest } from "@/lib/realtime/internal.js";
 import realtimeModels from "../../../../../realtime/realtime-models.cjs";
@@ -42,9 +42,7 @@ export async function POST(request) {
 
   const record = await getApiKeyByKey(extractApiKey(request));
   if (!record?.isActive) return reply(401);
-  const context = record.access?.restricted
-    ? { keyId: record.id, keyName: record.name || record.id, allow: record.access.allow || [], _sets: null }
-    : null;
+  const context = await buildKeyAccessContext(record);
   const denied = await enforceKeyAccessResolved(context, `${provider}/${upstreamModel}`, provider, upstreamModel);
   if (denied) return denied;
   if (validateOnly === true) {

@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card } from "@/shared/components";
+import { Button, Card } from "@/shared/components";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, getProviderAlias, resolveProviderId } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { Row, KIND_EXAMPLE_CONFIG } from "./exampleShared";
+import { Row, KIND_EXAMPLE_CONFIG, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 const CLOUDFLARE_TEST_IMAGE_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog.png";
 const CLOUDFLARE_TEST_MASK_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog-mask.png";
@@ -50,16 +50,12 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   ));
 
   // Get models for this kind (e.g., type="image")
-  const kindModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => getModelKind(m) === kind);
-  // Kinds that need a model identifier in the request (image/video/music/systemone)
-  const KIND_NEEDS_MODEL = new Set(["image", "video", "music", "imageToText", "systemone"]);
-  const needsModel = KIND_NEEDS_MODEL.has(kind);
+  const kindModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes(kind) || getModelKind(m) === kind);
+  const needsModel = !["webSearch", "webFetch"].includes(kind);
   const allowManualModel = needsModel && kindModels.length === 0;
-  const [selectedModel, setSelectedModel] = useState(kindModels[0]?.id ?? "");
-  useEffect(() => {
-    setSelectedModel((current) => kindModels.some((m) => m.id === current) ? current : kindModels[0]?.id || "");
-  }, [catalogModels]);
-  const selectedModelObj = kindModels.find((m) => m.id === selectedModel);
+  const [modelChoice, setSelectedModel] = useState("");
+  const selectedModelObj = kindModels.find((m) => m.id === modelChoice) || kindModels[0];
+  const selectedModel = selectedModelObj?.id ?? modelChoice;
   const supportsEdit = !!(Array.isArray(selectedModelObj?.capabilities) ? selectedModelObj.capabilities.includes("edit") : selectedModelObj?.capabilities?.imageEdit);
   const supportsMask = Array.isArray(selectedModelObj?.capabilities) && selectedModelObj.capabilities.includes("mask");
 
@@ -96,15 +92,15 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
       .catch(() => {});
-    // Load active connections of this provider for pinning
-    fetch("/api/providers/client")
-      .then((r) => r.json())
-      .then((d) => {
-        const conns = (d.connections || []).filter((c) => c.provider === providerId && c.isActive !== false);
-        setConnections(conns);
-      })
-      .catch(() => {});
-  }, [providerId]);
+    if (kind === "image") {
+      fetch("/api/providers", { cache: "no-store" })
+        .then((r) => r.ok ? r.json() : null)
+        .then((data) => {
+          if (data) setConnections(data.connections.filter((c) => c.provider === providerId && c.isActive !== false));
+        })
+        .catch(() => {});
+    }
+  }, [kind, providerId]);
 
   // Safe to early-return now that all hooks are declared
   if (!kindConfig || !exConfig) return null;
@@ -121,16 +117,13 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const refImagePreviewSrc = toImagePreviewSrc(effectiveRefImage);
   const maskImagePreviewSrc = toImagePreviewSrc(effectiveMaskImage);
 
-  // Build request body with optional extra fields (only non-empty values)
-  const effectiveExtraValues = hasFormats && !formats.includes(extraValues.format)
-    ? { ...extraValues, format: extraFields.find((field) => field.key === "format")?.default }
-    : extraValues;
-  const extraBodyFromFields = Object.entries(effectiveExtraValues).reduce((acc, [k, v]) => {
-    if (v === "" || v === null || v === undefined) return acc;
-    if (typeof v === "number" && Number.isNaN(v)) return acc;
-    acc[k] = v;
-    return acc;
-  }, {});
+  const supportedFields = !needsModel || allowManualModel ? extraFields : extraFields.filter((field) => selectedModelObj?.params?.includes(field.key));
+  const extraBodyFromFields = {};
+  for (const field of supportedFields) {
+    let value = extraValues[field.key];
+    if (field.key === "format" && hasFormats && !formats.includes(value)) value = field.default;
+    if (value !== "" && value != null && !Number.isNaN(value)) extraBodyFromFields[field.key] = value;
+  }
   const isFieldsShape = selectedModelObj?.payloadShape === "fields";
   const systemonePayload = kind === "systemone" ? (isFieldsShape ? {
     fields: { summary: { type: "text", instructions: question.trim() || "Extract the key request summary." } },
@@ -263,12 +256,12 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
       <h2 className="text-lg font-semibold mb-4">Example</h2>
       <div className="flex flex-col gap-2.5">
         {/* Model selector — dropdown if presets exist, else manual input for media kinds */}
-        {kindModels.length > 0 ? (
+        {needsModel && kindModels.length > 0 ? (
           <Row label="Model">
             <select
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {kindModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
@@ -281,7 +274,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               placeholder="Enter model id (provider-specific)"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           </Row>
         ) : null}
@@ -320,7 +313,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
             <select
               value={pinnedConnectionId}
               onChange={(e) => setPinnedConnectionId(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               <option value="">Auto (by priority)</option>
               {connections.map((c) => {
@@ -343,7 +336,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={exConfig.inputPlaceholder}
-              className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={`${MEDIA_FIELD_CLASS} pr-7`}
             />
             {input && (
               <button
@@ -365,7 +358,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder={isFieldsShape ? "Extract the key request summary." : "Enter evaluation question or criteria"}
-                className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={`${MEDIA_FIELD_CLASS} pr-7`}
               />
               {question && (
                 <button
@@ -389,7 +382,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                   value={refImage}
                   onChange={(e) => setRefImage(e.target.value)}
                   placeholder={imageEditDefaults.image || "https://example.com/source.png"}
-                  className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                  className={`${MEDIA_FIELD_CLASS} pr-7`}
                 />
                 {refImage && (
                   <button
@@ -424,7 +417,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                   value={maskImage}
                   onChange={(e) => setMaskImage(e.target.value)}
                   placeholder={imageEditDefaults.mask_image || "https://example.com/mask.png"}
-                  className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                  className={`${MEDIA_FIELD_CLASS} pr-7`}
                 />
                 {maskImage && (
                   <button
@@ -452,15 +445,13 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
         )}
 
         {/* Extra fields — for kinds without model concept (webSearch/webFetch), show all; otherwise filter by model.params */}
-        {extraFields
-          .filter((f) => kindModels.length === 0 || (Array.isArray(selectedModelObj?.params) && selectedModelObj.params.includes(f.key)))
-          .map((f) => (
+        {supportedFields.map((f) => (
           <Row key={f.key} label={f.label}>
             {f.type === "select" ? (
               <select
-                value={effectiveExtraValues[f.key] ?? ""}
+                value={extraBodyFromFields[f.key] ?? ""}
                 onChange={(e) => setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               >
                 {(f.options || []).map((opt) => (
                   <option key={opt} value={opt}>{opt === "" ? "(default)" : opt}</option>
@@ -472,7 +463,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 value={extraValues[f.key] ?? ""}
                 placeholder={f.placeholder}
                 onChange={(e) => setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               />
             ) : f.type === "image" ? (
               <div className="flex gap-2 items-center">
@@ -481,7 +472,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                   value={extraValues[f.key] ?? ""}
                   placeholder="https://… or click Upload"
                   onChange={(e) => setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))}
-                  className="flex-1 min-w-0 px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                  className={`${MEDIA_FIELD_CLASS} flex-1`}
                 />
                 <label className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-border rounded-lg bg-background hover:bg-accent cursor-pointer transition-colors">
                   <span className="material-symbols-outlined text-[16px]">upload</span>
@@ -501,7 +492,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 </label>
               </div>
             ) : f.type === "boolean" ? (
-              <label className="inline-flex items-center gap-2 text-sm text-text-main">
+              <div className="inline-flex items-center gap-2 text-sm text-text-main">
                 <input
                   type="checkbox"
                   checked={extraValues[f.key] === true}
@@ -509,7 +500,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                   className="size-4 accent-primary"
                 />
                 {extraValues[f.key] ? "Enabled" : "Disabled"}
-              </label>
+              </div>
             ) : (
               <input
                 type="number"
@@ -517,7 +508,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 min={f.min}
                 max={f.max}
                 onChange={(e) => setExtraValues((s) => ({ ...s, [f.key]: e.target.value === "" ? "" : Number(e.target.value) }))}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               />
             )}
           </Row>
@@ -529,7 +520,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
             <select
               value={imageOutputFormat}
               onChange={(e) => setImageOutputFormat(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               <option value="json">JSON (Base64)</option>
               <option value="binary">Binary File</option>
@@ -549,19 +540,12 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-            <button
-              onClick={handleRun}
-              disabled={running || !input.trim() || !modelFull}
-              className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-                <span className="material-symbols-outlined text-[14px]" style={running ? { animation: "spin 1s linear infinite" } : undefined}>
-                  play_arrow
-                </span>
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull} className="w-full sm:w-auto">
                 {running ? "Running..." : "Run"}
-              </button>
+              </Button>
             </div>
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
         </div>
 
         {/* Streaming progress */}

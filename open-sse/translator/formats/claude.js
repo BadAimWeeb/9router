@@ -289,9 +289,16 @@ export function normalizeClaudePassthrough(body, model = "", provider = null, bi
     if (Object.keys(body.output_config).length === 0) delete body.output_config;
   }
 
+  // 3. Strip the top-level "safeguards" field. Newer Claude Code attaches its
+  // safety-classifier configuration under this key, but it is not part of the
+  // Messages API schema: Anthropic rejects the whole request with
+  // "safeguards: Extra inputs are not permitted" (#4190). The field is
+  // client-local configuration, so dropping it loses nothing upstream.
+  if ("safeguards" in body) delete body.safeguards;
+
   const originalLastRole = Array.isArray(body.messages) ? body.messages[body.messages.length - 1]?.role : undefined;
 
-  // 3. Wrap bare content-block objects as one-element arrays before folding.
+  // 4. Wrap bare content-block objects as one-element arrays before folding.
   // Some clients send content: {block} instead of content: [{block}]; the
   // mid-conversation-system fold below assumes the array shape, so it must
   // run first — a bare-object neighbor would otherwise be zeroed to [].
@@ -299,7 +306,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null, bi
     for (const msg of body.messages) normalizeMessageContent(msg);
   }
 
-  // 4. Fold mid-conversation system messages into the neighbouring turn.
+  // 5. Fold mid-conversation system messages into the neighbouring turn.
   // Hoisting them into body.system would insert volatile content (token counters,
   // reminders) ahead of the whole conversation and invalidate the prefix cache on
   // every request. Folding in place keeps the cached prefix stable. Models that
@@ -334,7 +341,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null, bi
     body.messages = messages;
   }
 
-  // 5. Drop thinking blocks whose signature is not Claude's (combo mixes models,
+  // 6. Drop thinking blocks whose signature is not Claude's (combo mixes models,
   // so foreign signatures leak into history and Anthropic rejects them).
   const droppedServerToolUseIds = new Set();
   if (Array.isArray(body.messages)) {
@@ -373,7 +380,7 @@ export function normalizeClaudePassthrough(body, model = "", provider = null, bi
     }
   }
 
-  // 6. Drop empty text blocks and any message left with no content at all.
+  // 7. Drop empty text blocks and any message left with no content at all.
   // Anthropic rejects `messages.N.content` blocks with empty text (400
   // "text content blocks must be non-empty"); a message whose blocks were all
   // stripped above must be dropped, not padded with an empty placeholder.

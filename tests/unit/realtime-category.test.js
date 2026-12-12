@@ -27,7 +27,7 @@ describe("realtime category", () => {
     const llm = await buildModelsList(["llm"]);
     expect(realtime.map((entry) => entry.id)).toEqual(expect.arrayContaining(["openai/gpt-realtime", "cx/gpt-live-1-codex"]));
     expect(llm.some((entry) => entry.id.endsWith("/gpt-live-1-codex") || entry.id.endsWith("/gpt-realtime"))).toBe(false);
-    const context = { keyId: "test", keyName: "test", allow: ["cx/gpt-live-1-codex"], _sets: null };
+    const context = { keyId: "test", keyName: "test", restricted: true, allow: ["cx/gpt-live-1-codex"], _sets: null };
     expect(await enforceKeyAccessResolved(context, "cx/gpt-live-1-codex", "codex", "gpt-live-1-codex")).toBeNull();
     expect((await enforceKeyAccessResolved(context, "openai/gpt-realtime", "openai", "gpt-realtime")).status).toBe(403);
     expect((await filterModelsListForKey(context, realtime)).map((entry) => entry.id)).toEqual(["cx/gpt-live-1-codex"]);

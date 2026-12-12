@@ -1,6 +1,6 @@
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { extractApiKey, getProviderCredentials, clearAccountError } from "@/sse/services/auth.js";
-import { enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
+import { buildKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
 import { checkAndRefreshToken } from "@/sse/services/tokenRefresh.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { createCodexRealtimeBridge } from "open-sse/handlers/codexRealtimeBridge.js";
@@ -18,7 +18,7 @@ const handle = createRealtimeSessions({
   async authorize(request, key) {
     const record = await getApiKeyByKey(extractApiKey(request));
     if (!record?.isActive || record.id !== key) return Response.json({ error: "Invalid API key" }, { status: 401 });
-    const context = record.access?.restricted ? { keyId: record.id, keyName: record.name || record.id, allow: record.access.allow || [], _sets: null } : null;
+    const context = await buildKeyAccessContext(record);
     return enforceKeyAccessResolved(context, "cx/gpt-live-1-codex", "codex", "gpt-live-1-codex");
   },
   async connect(signal, format) {

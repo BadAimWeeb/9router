@@ -65,7 +65,8 @@ describe("prompt retention payload capture", () => {
     });
     await new Promise((r) => setTimeout(r, 120));
 
-    const detail = await db.getRequestDetailById("det-big-1");
+    expect((await db.getRequestDetailById("det-big-1")).request).toEqual({ redacted: true });
+    const detail = await db.getRequestDetailById("det-big-1", { includePayload: true });
     // No _truncated markers: the payload rides the dedicated retention cap.
     expect(detail.providerRequest?._truncated).toBeUndefined();
     expect(JSON.stringify(detail.providerRequest).length).toBeGreaterThan(60 * 1024);

@@ -1,31 +1,28 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card } from "@/shared/components";
+import { Button, Card } from "@/shared/components";
 import { getProviderAlias } from "@/shared/constants/providers";
-import { getModelKind } from "@/shared/constants/models";
-import { getModelsByProviderId } from "@/shared/constants/models";
+import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { Row } from "./exampleShared";
+import { Row, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 export function SttExampleCard({ providerId, catalogModels }) {
   const providerAlias = getProviderAlias(providerId);
-  const builtinSttModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => getModelKind(m) === "stt");
+  const builtinSttModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes("stt") || getModelKind(m) === "stt");
   const [customSttModels, setCustomSttModels] = useState([]);
-  const sttModels = [...builtinSttModels, ...customSttModels];
-
-  const [selectedModel, setSelectedModel] = useState(builtinSttModels[0]?.id ?? "");
-  useEffect(() => {
-    setSelectedModel((current) => sttModels.some((m) => m.id === current) ? current : sttModels[0]?.id || "");
-  }, [catalogModels]);
-  const selectedModelObj = sttModels.find((m) => m.id === selectedModel);
+  const sttModels = [...builtinSttModels, ...customSttModels.filter((m) => !builtinSttModels.some((builtIn) => builtIn.id === m.id))];
+  const [modelChoice, setSelectedModel] = useState("");
+  const selectedModelObj = sttModels.find((m) => m.id === modelChoice) || sttModels[0];
+  const selectedModel = selectedModelObj?.id ?? modelChoice;
   const allowedParams = Array.isArray(selectedModelObj?.params) ? selectedModelObj.params : providerId === "openrouter" ? ["language", "prompt", "response_format"] : [];
-  const responseFormats = selectedModelObj?.responseFormats || (providerId === "openrouter" ? ["json", "text"] : ["json", "text", "srt", "verbose_json", "vtt"]);
+  const responseFormats = selectedModelObj?.responseFormats || (providerId === "openrouter" ? ["json", "text"] : providerId === "xai" ? ["json", "text", "verbose_json"] : ["json", "text", "srt", "verbose_json", "vtt"]);
 
   const [audioFile, setAudioFile] = useState(null);
   const [language, setLanguage] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [responseFormat, setResponseFormat] = useState("json");
+  const [responseFormatChoice, setResponseFormat] = useState("json");
+  const responseFormat = responseFormats.includes(responseFormatChoice) ? responseFormatChoice : responseFormats[0];
   const [temperature, setTemperature] = useState("");
   const [granularity, setGranularity] = useState("");
   const [tagAudioEvents, setTagAudioEvents] = useState(false);
@@ -58,7 +55,6 @@ export function SttExampleCard({ providerId, catalogModels }) {
         .then((d) => {
           const list = (d.models || []).filter((m) => getModelKind(m) === "stt" && m.providerAlias === providerAlias);
           setCustomSttModels(list);
-          setSelectedModel((current) => current || list[0]?.id || "");
         })
         .catch(() => {});
     };
@@ -74,10 +70,20 @@ export function SttExampleCard({ providerId, catalogModels }) {
   const endpoint = useTunnel ? tunnelEndpoint : localEndpoint;
   const modelFull = selectedModel ? `${providerAlias}/${selectedModel}` : "";
 
-  const curlSnippet = `curl -X POST ${endpoint}/v1/audio/transcriptions \\
-  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\
-  -F "file=@${audioFile?.name || "audio.mp3"}" \\
-  -F "model=${modelFull}"${allowedParams.includes("language") && language ? ` \\\n  -F "language=${language}"` : ""}${allowedParams.includes("response_format") ? ` \\\n  -F "response_format=${responseFormat}"` : ""}${allowedParams.includes("temperature") && temperature ? ` \\\n  -F "temperature=${temperature}"` : ""}${allowedParams.includes("prompt") && prompt ? ` \\\n  -F "prompt=${prompt}"` : ""}${allowedParams.includes("timestamps_granularity") && granularity ? ` \\\n  -F "timestamps_granularity=${granularity}"` : ""}${allowedParams.includes("tag_audio_events") && tagAudioEvents ? ` \\\n  -F "tag_audio_events=true"` : ""}${allowedParams.includes("diarize") && diarize ? ` \\\n  -F "diarize=true"` : ""}${allowedParams.includes("num_speakers") && !diarize && numSpeakers ? ` \\\n  -F "num_speakers=${numSpeakers}"` : ""}`;
+  const timestampKey = allowedParams.includes("timestamps_granularity") ? "timestamps_granularity" : allowedParams.includes("timestamp_granularities") ? "timestamp_granularities[]" : null;
+  const timestampOptions = timestampKey === "timestamps_granularity" ? ["word", "character", "none"] : providerId === "xai" ? ["word"] : ["word", "segment"];
+  const showTimestamps = timestampKey && (timestampKey === "timestamps_granularity" || providerId === "xai" || responseFormat === "verbose_json");
+  const fields = [["model", modelFull]];
+  for (const [name, value] of [["language", language], ["response_format", responseFormat], ["temperature", temperature], ["prompt", prompt], ["tag_audio_events", tagAudioEvents ? "true" : ""], ["diarize", diarize ? "true" : ""], ["num_speakers", diarize ? "" : numSpeakers]]) {
+    if (allowedParams.includes(name) && value) fields.push([name, value]);
+  }
+  if (showTimestamps && timestampOptions.includes(granularity)) fields.push([timestampKey, granularity]);
+  const curlSnippet = [
+    `curl -X POST ${endpoint}/v1/audio/transcriptions`,
+    `-H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"`,
+    ...fields.map(([name, value]) => `-F "${name}=${value}"`),
+    `-F "file=@${audioFile?.name || "audio.mp3"}"`,
+  ].join(" \\\n  ");
 
   const handleRun = async () => {
     if (!audioFile || !modelFull) return;
@@ -87,24 +93,8 @@ export function SttExampleCard({ providerId, catalogModels }) {
     const start = Date.now();
     try {
       const fd = new FormData();
+      for (const [name, value] of fields) fd.append(name, value);
       fd.append("file", audioFile);
-      fd.append("model", modelFull);
-      if (allowedParams.includes("language") && language) fd.append("language", language);
-      if (allowedParams.includes("response_format")) fd.append("response_format", responseFormat);
-      if (allowedParams.includes("temperature") && temperature) fd.append("temperature", temperature);
-      if (allowedParams.includes("prompt") && prompt) fd.append("prompt", prompt);
-      if (allowedParams.includes("timestamps_granularity") && granularity) {
-        fd.append("timestamps_granularity", granularity);
-      }
-      if (allowedParams.includes("tag_audio_events") && tagAudioEvents) {
-        fd.append("tag_audio_events", "true");
-      }
-      // diarize and num_speakers are mutually exclusive upstream — only one goes out.
-      if (allowedParams.includes("diarize") && diarize) {
-        fd.append("diarize", "true");
-      } else if (allowedParams.includes("num_speakers") && numSpeakers) {
-        fd.append("num_speakers", numSpeakers);
-      }
 
       const headers = {};
       if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
@@ -136,7 +126,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
             <select
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {sttModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
@@ -149,7 +139,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               placeholder="Enter model id"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           </Row>
         )}
@@ -206,7 +196,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
               placeholder="e.g. en, vi, ja (auto-detect if empty)"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           </Row>
         )}
@@ -218,7 +208,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="optional context to improve accuracy"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             />
           </Row>
         )}
@@ -234,7 +224,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               value={temperature}
               onChange={(e) => setTemperature(e.target.value)}
               placeholder="0 - 1 (default 0)"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             />
           </Row>
         )}
@@ -245,25 +235,18 @@ export function SttExampleCard({ providerId, catalogModels }) {
             <select
               value={responseFormat}
               onChange={(e) => setResponseFormat(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {responseFormats.map((format) => <option key={format} value={format}>{format}</option>)}
             </select>
           </Row>
         )}
 
-        {/* Scribe-style extras — shown only when the model declares the param */}
-        {allowedParams.includes("timestamps_granularity") && (
+        {showTimestamps && (
           <Row label="Timestamps">
-            <select
-              value={granularity}
-              onChange={(e) => setGranularity(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-            >
+            <select value={timestampOptions.includes(granularity) ? granularity : ""} onChange={(e) => setGranularity(e.target.value)} className={MEDIA_FIELD_CLASS}>
               <option value="">provider default</option>
-              <option value="word">word</option>
-              <option value="character">character</option>
-              <option value="none">none</option>
+              {timestampOptions.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
           </Row>
         )}
@@ -307,7 +290,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               onChange={(e) => setNumSpeakers(e.target.value)}
               disabled={diarize}
               placeholder="auto-detect"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary disabled:opacity-50"
+              className={MEDIA_FIELD_CLASS}
             />
           </Row>
         )}
@@ -324,19 +307,12 @@ export function SttExampleCard({ providerId, catalogModels }) {
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <button
-                onClick={handleRun}
-                disabled={running || !audioFile || !modelFull}
-                className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span className="material-symbols-outlined text-[14px]" style={running ? { animation: "spin 1s linear infinite" } : undefined}>
-                  play_arrow
-                </span>
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!audioFile || !modelFull} className="w-full sm:w-auto">
                 {running ? "Transcribing..." : "Run"}
-              </button>
+              </Button>
             </div>
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
         </div>
 
         {error && <p className="text-xs text-red-500 break-words">{error}</p>}

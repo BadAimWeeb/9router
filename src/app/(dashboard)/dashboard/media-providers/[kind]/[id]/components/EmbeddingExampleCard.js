@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card } from "@/shared/components";
+import { Button, Card } from "@/shared/components";
 import { getProviderAlias, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { INPUT_TYPE_VALUES, DEFAULT_INPUT_TYPE } from "open-sse/config/embeddingParams.js";
-import { Row } from "./exampleShared";
+import { Row, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 const DEFAULT_RESPONSE_EXAMPLE = `{
   "object": "list",
@@ -22,13 +22,10 @@ const DEFAULT_RESPONSE_EXAMPLE = `{
 export function EmbeddingExampleCard({ providerId, customAlias, catalogModels }) {
   const isCustom = isCustomEmbeddingProvider(providerId);
   const providerAlias = isCustom ? (customAlias || providerId) : getProviderAlias(providerId);
-  const embeddingModels = isCustom ? [] : (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => getModelKind(m) === "embedding");
-
-  const [selectedModel, setSelectedModel] = useState(embeddingModels[0]?.id ?? "");
-  useEffect(() => {
-    setSelectedModel((current) => embeddingModels.some((m) => m.id === current) ? current : embeddingModels[0]?.id || "");
-  }, [catalogModels]);
-  const selectedModelObj = embeddingModels.find((m) => m.id === selectedModel);
+  const embeddingModels = isCustom ? [] : (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes("embedding") || getModelKind(m) === "embedding");
+  const [modelChoice, setSelectedModel] = useState("");
+  const selectedModelObj = embeddingModels.find((m) => m.id === modelChoice) || embeddingModels[0];
+  const selectedModel = selectedModelObj?.id ?? modelChoice;
   // Models that declare extra params (e.g. NVIDIA's asymmetric embedding models
   // require `input_type`) — the row only shows for those.
   const allowedParams = Array.isArray(selectedModelObj?.params) ? selectedModelObj.params : [];
@@ -120,18 +117,18 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
       <div className="flex flex-col gap-2.5">
         {/* Model — text input for custom node, dropdown otherwise */}
         <Row label="Model">
-          {isCustom ? (
+          {embeddingModels.length === 0 ? (
             <input
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               placeholder="e.g. voyage-3, embed-english-v3.0, text-embedding-3-small"
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           ) : (
             <select
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {embeddingModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
@@ -146,7 +143,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             <input
               value={endpoint}
               onChange={(e) => useTunnel ? setTunnelEndpoint(e.target.value) : setLocalEndpoint(e.target.value)}
-              className="w-full min-w-0 flex-1 px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+              className={`${MEDIA_FIELD_CLASS} flex-1 font-mono`}
               placeholder="http://localhost:3000"
             />
             {/* Tunnel toggle — only show if tunnel URL is available */}
@@ -172,7 +169,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder="sk-..."
-            className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+            className={`${MEDIA_FIELD_CLASS} font-mono`}
           />
         </Row>
 
@@ -182,7 +179,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={`${MEDIA_FIELD_CLASS} pr-7`}
             />
             {input && (
               <button
@@ -202,7 +199,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             <select
               value={inputType}
               onChange={(e) => setInputType(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {INPUT_TYPE_VALUES.map((v) => (
                 <option key={v} value={v}>{v}</option>
@@ -219,7 +216,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             value={dimensions}
             onChange={(e) => setDimensions(e.target.value)}
             placeholder="optional, e.g. 512, 1024 (leave empty for default)"
-            className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+            className={MEDIA_FIELD_CLASS}
           />
         </Row>
 
@@ -235,19 +232,12 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <button
-                onClick={handleRun}
-                disabled={running || !input.trim() || !modelFull}
-                className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <span className="material-symbols-outlined text-[14px]" style={running ? { animation: "spin 1s linear infinite" } : undefined}>
-                  play_arrow
-                </span>
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull} className="w-full sm:w-auto">
                 {running ? "Running..." : "Run"}
-              </button>
+              </Button>
             </div>
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
         </div>
 
         {/* Error */}
@@ -269,7 +259,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
               </button>
             )}
           </div>
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
             {formatResultJson(result?.data)}
           </pre>
         </div>

@@ -25,7 +25,9 @@ vi.mock("@/sse/services/auth.js", () => ({
 
 vi.mock("@/lib/localDb", () => ({
   getSettings: mocks.getSettings,
+  getCustomModels: async () => [],
 }));
+vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: vi.fn(async () => {}) }));
 
 vi.mock("@/sse/services/model.js", () => ({
   getModelInfo: mocks.getModelInfo,

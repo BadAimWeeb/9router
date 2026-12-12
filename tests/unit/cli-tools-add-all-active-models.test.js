@@ -187,6 +187,18 @@ describe("live per-account catalogs", () => {
     expect(row.caps).toEqual({ vision: true, reasoning: true, contextWindow: 1000000, maxOutput: undefined });
   });
 
+  it("keeps stable routing IDs when a live model has a saved display name or no name", () => {
+    const groups = buildModelGroups({
+      connections: [{ provider: "commandcode" }],
+      liveModels: { commandcode: [{ id: "vendor/named" }, { id: "vendor/unnamed" }] },
+      modelDisplayNames: { "cmc/vendor/named": "Saved name" },
+    });
+    expect(groups.commandcode.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Saved name", value: "cmc/vendor/named" }),
+      expect.objectContaining({ name: "vendor/unnamed", value: "cmc/vendor/unnamed" }),
+    ]));
+  });
+
   it("keeps providers whose catalog rows carry no capability fields", () => {
     const values = collectModelValues(
       buildModelGroups({

@@ -8,21 +8,24 @@
 // blocks fall back to JSON as before.
 export function describeAttachment(block) {
   // OpenAI chat: image_url (string or {url}); Responses API: input_image
-  const imageUrl = typeof block?.image_url === "string" ? block.image_url : block?.image_url?.url
-    || (block?.type === "input_image" ? (block.image_url || block.file_id) : null);
-  if (imageUrl) {
-    const mime = /^data:([^;,]+)/.exec(imageUrl)?.[1] || (imageUrl.startsWith("http") ? "image/*" : "image");
-    const size = estimateAttachmentBytes(imageUrl);
-    return { kind: "image", label: "Image", mime, url: imageUrl, size };
+  const imageUrl = typeof block?.image_url === "string" ? block.image_url : block?.image_url?.url;
+  if (typeof imageUrl === "string" && imageUrl) {
+    const mime = /^data:(image\/[^;,]+);base64,/i.exec(imageUrl)?.[1];
+    // Only render inline images. Opening the debug viewer must not request URLs from the payload.
+    return mime
+      ? { kind: "image", label: "Image", mime, url: imageUrl, size: estimateAttachmentBytes(imageUrl) }
+      : { kind: "image", label: "Image", mime: "image/*", uri: imageUrl };
+  }
+  if (block?.type === "input_image" && block.file_id) {
+    return { kind: "image", label: "Image", mime: "image/*", fileId: block.file_id };
   }
   // Claude: image {source:{type,data,media_type|url}}; document (PDF) likewise
   if (block?.source?.type === "base64" || block?.source?.type === "url") {
     const mime = block.source.media_type
-      || (block.source.type === "url" && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.exec(block.source.url || "")?.[1] ? `image/${RegExp.$1 === "jpg" ? "jpeg" : RegExp.$1}` : null)
       || (block.type === "image" ? "image/*" : block.type === "document" ? "application/pdf" : "application/octet-stream");
     const kind = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : "file";
-    const url = block.source.type === "url" ? block.source.url : `data:${mime};base64,${block.source.data || ""}`;
-    return { kind, label: kind === "image" ? "Image" : kind === "audio" ? "Audio" : "Document", mime, url: block.source.type === "url" ? undefined : url, size: estimateAttachmentBytes(block.source.data || "") };
+    const { data, url } = block.source;
+    return { kind, label: kind === "image" ? "Image" : kind === "audio" ? "Audio" : "Document", mime, url: data ? `data:${mime};base64,${data}` : undefined, uri: url, size: estimateAttachmentBytes(data) };
   }
   // Gemini: inlineData/fileData parts
   const inline = block?.inlineData || block?.inline_data;
@@ -50,10 +53,9 @@ export function describeAttachment(block) {
 
 export function estimateAttachmentBytes(base64) {
   if (!base64 || typeof base64 !== "string") return null;
-  const comma = base64.indexOf(",");
-  const payload = comma >= 0 ? base64.slice(comma + 1) : base64;
-  if (!payload) return null;
-  return Math.floor(payload.length * 3 / 4);
+  const start = base64.indexOf(",") + 1;
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length - start) * 3 / 4) - padding);
 }
 
 export function prettyJsonIfPossible(raw) {
@@ -137,7 +139,8 @@ export function contentToText(content) {
         if (tool.kind === "result") return `[tool:result] ${tool.name || tool.id || ""}`.trim();
         if (tool.kind === "calls") return tool.calls.map((c) => `[tool:call] ${c.name}`).join("\n");
       }
-      if (describeAttachment(block)) return `[${describeAttachment(block).label}]`;
+      const attachment = describeAttachment(block);
+      if (attachment) return `[${attachment.label}]`;
       return JSON.stringify(block);
     }).join("\n");
   }
@@ -169,8 +172,8 @@ export function extractMessages(request) {
   // OpenAI Responses API input
   if (Array.isArray(request?.input)) {
     const input = request.input.map((item) => ({
-      role: item.role || (item.type === "message" ? "user" : "tool") || "user",
-      content: contentToText(item.content ?? item.text ?? item),
+      role: item?.role || (item?.type && item.type !== "message" ? "tool" : "user"),
+      content: item?.content ?? item?.text ?? item,
     }));
     return [...systemMessages, ...input];
   }
@@ -180,7 +183,7 @@ export function extractMessages(request) {
     const si = request.systemInstruction || request.system_instruction;
     const siText = si ? contentToText(si.parts ?? si) : "";
     if (siText && !systemMessages.length) systemMessages.push({ role: "system", content: siText });
-    return [...systemMessages, ...request.contents.map((c) => ({ role: c.role === "model" ? "assistant" : (c.role || "user"), content: contentToText(c.parts) }))];
+    return [...systemMessages, ...request.contents.map((c) => ({ role: c?.role === "model" ? "assistant" : c?.role || "user", content: c?.parts }))];
   }
   // Single-string prompts (completions, TTS/STT bodies)
   if (typeof request?.prompt === "string") return [...systemMessages, { role: "user", content: request.prompt }];

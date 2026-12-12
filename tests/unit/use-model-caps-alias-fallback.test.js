@@ -23,6 +23,10 @@ describe("useModelCaps resolveCaps — alias → provider id in the fallback", (
     expect(caps.maxOutput).toBe(200000);
   });
 
+  it("exposes document and video support before the dashboard catalog loads", () => {
+    expect(resolveCaps({}, {}, "glm/glm-5.4")).toMatchObject({ pdf: true, videoInput: true, audioInput: false });
+  });
+
   it("byFull hit still wins over the fallback", () => {
     const fed = { contextWindow: 555000 };
     const caps = resolveCaps({ "ocg/claude-haiku-5-5": fed }, {}, "ocg/claude-haiku-5-5");

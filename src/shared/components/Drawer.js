@@ -18,7 +18,7 @@ export default function Drawer({
     md: "w-[500px]",
     lg: "w-[600px]",
     xl: "w-[800px]",
-    xxl: "max-w-[95vw] w-[960px]",
+    xxl: "w-[960px]",
     full: "w-full",
   };
 
@@ -44,32 +44,33 @@ export default function Drawer({
         tabIndex={-1}
         className={cn(
           "absolute right-0 top-0 h-full lg-glass-strong flex flex-col",
-          "max-w-full slide-in-right",
+          "slide-in-right",
           "border-l border-border",
           "rounded-l-[28px] overflow-hidden",
           widths[width] || widths.md,
+          width === "xxl" ? "max-w-[95vw]" : "max-w-full",
           className
         )}
       >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             {title && (
-              <h2 className="text-lg font-semibold text-text-main">{title}</h2>
+              <h2 className="truncate text-lg font-semibold text-text-main">{title}</h2>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close panel"
-            className="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 hover:text-text-main transition-colors"
+            className="shrink-0 p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 hover:text-text-main transition-colors"
           >
             <span className="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6 custom-scrollbar">
           {children}
         </div>
       </div>

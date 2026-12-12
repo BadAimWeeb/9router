@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Button from "./Button";
 import Select from "./Select";
@@ -8,6 +8,32 @@ import BrowserProfilePicker from "@/app/(dashboard)/dashboard/providers/componen
 import RemoteLoginBrowser from "@/app/(dashboard)/dashboard/providers/components/RemoteLoginBrowser";
 
 const isPending = (status) => status === "pending" || status === "verifying";
+
+function AlibabaBrowserDialog({ state, onboarding, error, busy, onCancel }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return createPortal(
+    <dialog ref={dialogRef} aria-label="Alibaba console sign-in"
+      onKeyDown={(event) => event.stopPropagation()}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onCancel(); }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none border-0 bg-surface p-3 text-text-main open:flex open:flex-col sm:p-4">
+      <header className="mb-3 flex shrink-0 items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Alibaba console sign-in</h2>
+          <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? onboarding ? "Validating the Model Studio key…" : "Checking quota authorization…" : "Sign in to Alibaba below."}</p>
+          {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+        </div>
+        <Button variant="ghost" size="sm" loading={busy} onClick={onCancel}>Cancel login</Button>
+      </header>
+      {state.viewer?.token ? <RemoteLoginBrowser token={state.viewer.token} /> : <p className="p-4 text-sm text-text-muted">Waiting for the browser…</p>}
+    </dialog>, document.body,
+  );
+}
 
 export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingChange, onAdded }) {
   const onboarding = Boolean(attemptId);
@@ -29,7 +55,8 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
   useEffect(() => {
     const controller = new AbortController();
     let timer;
-    let waiting = false;
+    if (busy) return () => controller.abort();
+    let waiting = pending;
     async function check() {
       try {
         const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
@@ -47,7 +74,7 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
     }
     void check();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [endpoint, revision]);
+  }, [endpoint, revision, busy, pending]);
 
   async function update(action) {
     setBusy(true);
@@ -94,21 +121,7 @@ export default function AlibabaQuotaLogin({ connectionId, attemptId, onPendingCh
       )}
       </>
       )}
-      {pending && createPortal(
-        <div role="dialog" aria-modal="true" aria-label="Alibaba console sign-in" className="fixed inset-0 z-[100] flex flex-col gap-3 bg-surface p-4">
-          <header className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold">Alibaba console sign-in</h2>
-              <p role="status" className="text-xs text-text-muted">{state.status === "verifying" ? onboarding ? "Validating the Model Studio key…" : "Checking quota authorization…" : "Sign in to Alibaba below."}</p>
-              {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
-            </div>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => update("cancel")}>Cancel login</Button>
-          </header>
-          <div className="min-h-0 flex-1">
-            {state.viewer?.token ? <RemoteLoginBrowser token={state.viewer.token} /> : <p className="p-4 text-sm text-text-muted">Waiting for the browser…</p>}
-          </div>
-        </div>, document.body,
-      )}
+      {pending && <AlibabaBrowserDialog state={state} onboarding={onboarding} error={error} busy={busy} onCancel={() => update("cancel")} />}
     </fieldset>
   );
 }

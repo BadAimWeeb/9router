@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
-import { Button, Modal, Select, Toggle } from "@/shared/components";
+import { Button, Input, Modal, Select, Toggle } from "@/shared/components";
 import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/constants/models";
 import { filterModelsByQuery } from "@/shared/utils/modelSearchFilter.js";
 import { formatPerMillionPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
@@ -18,6 +18,8 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
   const [testStatus, setTestStatus] = useState(null); // null | "testing" | "ok" | "error"
   const [testError, setTestError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const catalogRequest = useRef(null);
   const [catalog, setCatalog] = useState([]);
   const [catalogQuery, setCatalogQuery] = useState("");
   const [catalogState, setCatalogState] = useState("idle");
@@ -29,8 +31,10 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
   // Reset state when modal opens
   useEffect(() => {
-    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setManualCaps(new Set()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); setCatalog([]); setCatalogQuery(""); setCatalogState("idle"); setCatalogError(""); setSelectedCatalogModel(null); }
+    if (isOpen) { setModelId(""); setCaps(defaultCaps()); setManualCaps(new Set()); setModelType("llm"); setTransport(""); setTestStatus(null); setTestError(""); setSaveError(""); setCatalog([]); setCatalogQuery(""); setCatalogState("idle"); setCatalogError(""); setSelectedCatalogModel(null); }
   }, [isOpen]);
+
+  useEffect(() => () => catalogRequest.current?.abort(), [isOpen, connectionId, modelType]);
 
   // Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider)
   const stripAlias = (id) => {
@@ -40,15 +44,19 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
   const loadCatalog = async () => {
     if (!connectionId || catalogState === "loading") return;
+    const controller = new AbortController();
+    catalogRequest.current = controller;
     setCatalogState("loading");
     setCatalogError("");
     try {
-      const response = await fetch(`/api/providers/${connectionId}/models${modelType === "stt" ? "?kind=stt" : ""}`);
+      const response = await fetch(`/api/providers/${connectionId}/models${modelType === "stt" ? "?kind=stt" : ""}`, { signal: controller.signal });
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(data.error || "Failed to fetch OpenRouter models");
       setCatalog(Array.isArray(data.models) ? data.models : []);
       setCatalogState("ready");
     } catch (error) {
+      if (controller.signal.aborted) return;
       setCatalogError(error.message);
       setCatalogState("error");
     }
@@ -129,10 +137,13 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
     const cleanId = stripAlias(modelId.trim());
     if (!cleanId || saving) return;
     setSaving(true);
+    setSaveError("");
     try {
       await onSave(cleanId, modelType, modelType === "llm" ? caps : undefined, modelType === "stt" ? transport : null, {
         name: selectedCatalogModel?.id === cleanId ? selectedCatalogModel.name : undefined,
       });
+    } catch (error) {
+      setSaveError(error.message || "Failed to add custom model");
     } finally {
       setSaving(false);
     }
@@ -143,7 +154,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Add Custom Model">
+    <Modal isOpen={isOpen} onClose={() => { if (!saving) onClose(); }} title="Add Custom Model">
       <div className="flex flex-col gap-4">
         <Select
           label="Model type"
@@ -172,17 +183,9 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             : "Audio transcription models use /v1/audio/transcriptions."}
         />
         <div>
-          <label className="text-sm font-medium mb-1.5 block">Model ID</label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={modelId}
-              onChange={(e) => changeModelId(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="e.g. claude-opus-4-5"
-              className="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-              autoFocus
-            />
+          <div className="flex items-end gap-2">
+            <Input label="Model ID" className="min-w-0 flex-1" value={modelId} onChange={(e) => changeModelId(e.target.value)}
+              onKeyDown={handleKeyDown} placeholder="e.g. claude-opus-4-5" disabled={saving || testStatus === "testing"} />
             <Button
               variant="secondary"
               icon="science"
@@ -205,7 +208,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
         {isOpenRouter && (
           <div className="rounded-lg border border-border p-3 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">OpenRouter model catalog</p>
                 <p className="text-xs text-text-muted">Search by name or ID for {modelType === "stt" ? "speech-to-text" : "chat"} models. Prices are USD per million tokens.</p>
@@ -218,14 +221,8 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             {catalogError && <p className="text-xs text-red-500">{catalogError}</p>}
             {catalogState === "ready" && (
               <>
-                <input
-                  type="search"
-                  value={catalogQuery}
-                  onChange={(event) => setCatalogQuery(event.target.value)}
-                  placeholder="Search models (e.g. claude coding !free)"
-                  aria-label="Search OpenRouter models"
-                  className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-                />
+                <Input type="search" value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)}
+                  placeholder="Search models (e.g. claude coding !free)" aria-label="Search OpenRouter models" />
                 <div className="max-h-80 overflow-y-auto flex flex-col gap-2">
                   {visibleCatalogModels.map((model) => {
                     const price = readOpenRouterPricing(model.pricing);
@@ -279,10 +276,9 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
         {modelType === "stt" && (
           <Select
             label="Transport"
-            value={transport}
-            onChange={(e) => setTransport(e.target.value)}
-            placeholder="Provider default (REST)"
-            options={STT_TRANSPORTS.map((t) => ({ value: t, label: STT_TRANSPORT_META[t].label }))}
+            value={transport || "__default__"}
+            onChange={(e) => setTransport(e.target.value === "__default__" ? "" : e.target.value)}
+            options={[{ value: "__default__", label: "Provider default (REST)" }, ...STT_TRANSPORTS.map((t) => ({ value: t, label: STT_TRANSPORT_META[t].label }))]}
             hint="Realtime transport marker for the STT dispatcher. Empty keeps the provider's REST format."
           />
         )}
@@ -301,13 +297,14 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
           </div>
         )}
 
+        {saveError && <p role="alert" className="text-sm text-red-500">{saveError}</p>}
         <div className="flex gap-2 pt-1">
-          <Button onClick={onClose} variant="ghost" fullWidth size="sm">Cancel</Button>
+          <Button onClick={onClose} variant="ghost" fullWidth size="sm" disabled={saving}>Cancel</Button>
           <Button
             onClick={handleSave}
             fullWidth
             size="sm"
-            disabled={!modelId.trim() || saving}
+            disabled={!modelId.trim() || saving || testStatus === "testing"}
           >
             {saving ? "Adding..." : "Add Model"}
           </Button>

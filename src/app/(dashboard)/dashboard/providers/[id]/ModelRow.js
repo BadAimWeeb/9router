@@ -10,6 +10,7 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
   const currentName = model.displayName || model.name || model.id;
 
   const saveDisplayName = async (value) => {
+    if (savingName) return;
     const displayName = value?.trim() || null;
     if (displayName && displayName.length > 128) {
       setNameError("Display name must be 128 characters or fewer");
@@ -52,27 +53,30 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
           <code className="w-fit max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px] sm:truncate">{displayModel}</code>
           <span className="flex min-w-0 items-center text-[9px] gap-1 pl-1">
             {editingName ? (
-              <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <input
                   value={draftName}
                   onChange={(event) => setDraftName(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") saveDisplayName(draftName);
-                    if (event.key === "Escape") setEditingName(false);
+                    if (event.key === "Escape") { setEditingName(false); setNameError(""); }
                   }}
                   placeholder={model.name || model.id}
+                  maxLength={128}
                   aria-label={`Display name for ${model.id}`}
                   disabled={savingName}
-                  className="min-w-0 flex-1 rounded border border-border bg-surface px-1 py-0.5 text-xs not-italic outline-none focus:border-primary"
+                  className="min-w-20 flex-1 rounded-lg px-2 py-1 text-base not-italic lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 sm:text-xs"
                   autoFocus
                 />
                 <button type="button" onClick={() => saveDisplayName(draftName)} disabled={savingName} className="text-[10px] text-primary" title="Save display name">Save</button>
                 <button type="button" onClick={() => saveDisplayName(null)} disabled={savingName} className="text-[10px] text-text-muted" title="Reset to default name">Reset</button>
+                <button type="button" onClick={() => { setEditingName(false); setNameError(""); }} disabled={savingName} className="text-[10px] text-text-muted">Cancel</button>
               </span>
             ) : (
               <span className="break-all text-xs italic text-text-muted/80 sm:truncate">{currentName}</span>
             )}
-            {nameError && <span className="text-[10px] text-red-500">{nameError}</span>}
+            {nameError && <span role="alert" className="text-[10px] text-red-500">{nameError}</span>}
+            {isFree && <span className="shrink-0 rounded bg-green-500/10 px-1.5 py-0.5 font-semibold text-green-700 dark:text-green-400">FREE</span>}
             {upstreamProvider && <span className="break-all text-primary" title="Upstream provider override">({upstreamProvider})</span>}
             <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
           </span>

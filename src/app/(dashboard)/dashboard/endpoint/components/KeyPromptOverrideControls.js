@@ -8,8 +8,6 @@ import PropTypes from "prop-types";
 
 export default function KeyPromptOverrideControls({ apiKey, onChange }) {
   const override = apiKey.customPromptOverride || null;
-  // Keyed remount: when the key's override changes externally, React resets the
-  // local draft from the new props without a setState-in-effect round trip.
   const [form, setForm] = useState(() => ({
     enabled: override?.enabled === true,
     prompt: override?.prompt || "",
@@ -49,7 +47,7 @@ export default function KeyPromptOverrideControls({ apiKey, onChange }) {
         <button
           type="button"
           disabled={saving}
-          onClick={() => patch({ editing: !editing })}
+          onClick={() => setForm({ enabled: override?.enabled === true, prompt: override?.prompt || "", editing: !editing })}
           className="px-2 py-0.5 rounded-lg border border-border text-xs hover:border-primary/50 cursor-pointer"
           aria-expanded={editing}
         >

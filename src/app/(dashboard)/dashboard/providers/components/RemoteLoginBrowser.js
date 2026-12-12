@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Button } from "@/shared/components";
+import { Button, Input } from "@/shared/components";
 
 const modifiers = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 const buttonName = (button) => ["left", "middle", "right"][button] || "none";
@@ -125,7 +125,7 @@ export default function RemoteLoginBrowser({ token, allowNavigation = false }) {
   };
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-border bg-surface-2" aria-label="Remote browser">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] lg-inset" aria-label="Remote browser">
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle p-1.5" aria-label="Browser pages">
         {!pages.length && <span className="px-2 py-1 text-xs text-text-muted">Waiting for browser pages…</span>}
         {pages.map((page) => <Button key={page.id} type="button" size="sm" variant={activePageId === page.id ? "secondary" : "ghost"} aria-pressed={activePageId === page.id} title={page.url || page.title || "Untitled page"} disabled={!connected} className="max-w-56 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => send({ type: "page", id: page.id })}><span className="material-symbols-outlined text-[16px]" aria-hidden="true">language</span><span className="truncate">{page.title || page.url || "Untitled page"}</span></Button>)}
@@ -143,7 +143,7 @@ export default function RemoteLoginBrowser({ token, allowNavigation = false }) {
             surfaceRef.current?.focus();
           } catch { setError("Enter an HTTP or HTTPS address without embedded credentials."); }
         }}>
-          <input aria-label="Browser address" type="url" required maxLength={4096} value={address} onChange={(event) => setAddress(event.target.value)} disabled={!connected} placeholder="https://www.google.com" className="h-9 min-w-0 flex-1 rounded-[10px] border border-border bg-surface px-3 text-xs text-text-main outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-50" />
+          <Input aria-label="Browser address" type="url" required maxLength={4096} value={address} onChange={(event) => setAddress(event.target.value)} disabled={!connected} placeholder="https://www.google.com" className="min-w-0 flex-1" inputClassName="h-9 py-0" />
           <Button type="submit" variant="secondary" icon="arrow_forward" className={iconClass} aria-label="Navigate to address" title="Navigate to address" disabled={!connected || !address} />
         </form>}
         <div role="status" className="ml-auto flex items-center gap-1.5 px-2 text-xs text-text-muted"><span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? "bg-green-500" : connection === "Connecting" ? "animate-pulse bg-amber-500" : "bg-text-muted"}`} />{connection}</div>
@@ -160,9 +160,8 @@ export default function RemoteLoginBrowser({ token, allowNavigation = false }) {
           for (let offset = 0; offset < characters.length; offset += 1024) send({ type: "text", text: characters.slice(offset, offset + 1024).join("") });
           setText("");
         }}>
-          <label className="flex min-w-0 flex-1 flex-col gap-1">Text for the selected field
-            <input type="password" value={text} disabled={!connected} maxLength={4096} autoComplete="off" spellCheck={false} onChange={(event) => setText(event.target.value)} className="h-9 rounded-[10px] border border-border bg-surface px-3 text-text-main outline-none focus:ring-2 focus:ring-primary disabled:opacity-50" />
-          </label>
+          <Input label="Text for the selected field" type="password" value={text} disabled={!connected} maxLength={4096} autoComplete="off" spellCheck={false}
+            onChange={(event) => setText(event.target.value)} className="min-w-0 flex-1" inputClassName="h-9 py-0" />
           <Button type="submit" variant="secondary" icon="send" className={iconClass} aria-label="Send text to browser" title="Send text to browser" disabled={!text || !connected} />
           <Button type="button" variant="secondary" icon="keyboard_tab" className={iconClass} aria-label="Send Tab to browser" title="Move to next browser field" disabled={!connected} onClick={() => {
             send({ type: "key", event: "keyDown", key: "Tab", code: "Tab", modifiers: 0, windowsVirtualKeyCode: 9 });
@@ -171,7 +170,7 @@ export default function RemoteLoginBrowser({ token, allowNavigation = false }) {
           }} />
         </form>
       </details>
-      <div ref={viewportRef} className="flex aspect-[8/5] min-h-0 flex-none items-center justify-center overflow-hidden bg-black/90 sm:aspect-auto sm:flex-1">
+      <div ref={viewportRef} className={`flex min-h-0 items-center justify-center overflow-hidden bg-black/90 ${allowNavigation ? "aspect-[8/5] flex-none sm:aspect-auto sm:flex-1" : "flex-1"}`}>
       <div ref={surfaceRef} tabIndex={0} role="group" aria-label="Interactive remote browser" aria-describedby={helpId}
         className="relative shrink-0 overflow-hidden bg-black outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
         style={{ width: Math.max(0, Math.min(viewport.width, viewport.height * 1.6)), aspectRatio: "1280 / 800", touchAction: "none" }}

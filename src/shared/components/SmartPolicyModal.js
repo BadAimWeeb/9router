@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import Modal from "./Modal";
 import Button from "./Button";
 import Badge from "./Badge";
-import { translate } from "@/i18n/runtime";
 
 const QUICK_THRESHOLDS = [60, 70, 75, 80, 85, 90];
 
@@ -29,13 +28,9 @@ export default function SmartPolicyModal({
 
   useEffect(() => {
     if (isOpen) {
-      let initialPolicy = currentPolicy || "smart";
-      if (initialPolicy.startsWith("smart-switch")) {
-        initialPolicy = "smart";
-      }
-      setSelectedPolicy(initialPolicy);
-      const parsedThresh = Math.round((currentThreshold || 0.8) * (currentThreshold <= 1 ? 100 : 1));
-      setThreshold(parsedThresh || 80);
+      setSelectedPolicy(["strict", "per-turn", "custom"].includes(currentPolicy) ? currentPolicy : "smart");
+      const pct = Math.round(currentThreshold * (currentThreshold <= 1 ? 100 : 1));
+      setThreshold(pct >= 50 && pct <= 95 ? pct : 80);
     }
   }, [isOpen, currentPolicy, currentThreshold]);
 
@@ -60,6 +55,9 @@ export default function SmartPolicyModal({
       });
       if (saved === false) setSaveError(true);
       else onClose();
+    } catch (error) {
+      console.log("Error saving routing policy:", error);
+      setSaveError(true);
     } finally {
       setSaving(false);
     }
@@ -69,7 +67,7 @@ export default function SmartPolicyModal({
     {
       id: "smart",
       title: "Smart Switch",
-      badge: "Adaptive ≥80%",
+      badge: <><span>Adaptive</span> ≥80%</>,
       badgeVariant: "success",
       icon: "auto_mode",
       recommended: true,
@@ -81,7 +79,7 @@ export default function SmartPolicyModal({
       badge: "1 Task = 1 Session",
       badgeVariant: "default",
       icon: "lock",
-      desc: "Evaluates System One on turn 1, then locks that model for the entire session. Adds +0ms latency and zero extra router calls (100% prompt cache reuse).",
+      desc: "Selects a model at the start of a session and reuses it on later turns without calling System One again.",
     },
     {
       id: "per-turn",
@@ -94,7 +92,7 @@ export default function SmartPolicyModal({
     {
       id: "custom",
       title: "Custom Threshold",
-      badge: `${translate("Adaptive")} ≥${threshold}%`,
+      badge: <><span>Adaptive</span> ≥{threshold}%</>,
       badgeVariant: "default",
       icon: "tune",
       desc: "Configure your own confidence threshold required to trigger a model switch.",
@@ -105,76 +103,52 @@ export default function SmartPolicyModal({
     <Modal
       isOpen={isOpen}
       onClose={() => { if (!saving) onClose(); }}
-      title={`${translate("Router Policy")} — ${comboName || translate("Combo")}`}
+      title="Router Policy"
       size="lg"
     >
       <div className="flex flex-col gap-4">
+        {comboName && <p data-i18n-skip className="break-all text-sm font-medium">{comboName}</p>}
         <p className="text-xs text-text-muted">
           Choose how the System One router manages model selection across conversation turns:
         </p>
 
-        <div className="flex flex-col gap-2.5">
+        <fieldset disabled={saving} className="flex min-w-0 flex-col gap-2.5">
+          <legend className="sr-only">Router Policy</legend>
           {policies.map((p) => {
             const isSelected = selectedPolicy === p.id;
             return (
-              <div
-                key={p.id}
-                role="radio"
-                aria-checked={isSelected}
-                tabIndex={0}
-                onClick={() => setSelectedPolicy(p.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setSelectedPolicy(p.id);
-                  }
-                }}
-                className={`relative flex flex-col rounded-[14px] border p-3 cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+              <div key={p.id}
+                className={`relative flex flex-col rounded-[14px] border p-3 transition-colors focus-within:ring-2 focus-within:ring-primary/40 ${
                   isSelected
                     ? "border-brand-500 bg-brand-500/5"
                     : "border-border/60 hover:border-border hover:bg-black/[0.01] dark:hover:bg-white/[0.01]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`size-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        isSelected
-                          ? "border-brand-500 bg-brand-500/10 text-primary"
-                          : "border-border-subtle bg-surface"
-                      }`}
-                    >
-                      {isSelected && <span className="size-1.5 rounded-full bg-brand-500" />}
-                    </span>
-                    <span className="size-5 rounded flex items-center justify-center shrink-0 text-text-muted">
-                      <span className="material-symbols-outlined text-[15px] leading-none select-none inline-block">
-                        {p.icon}
+                }`}>
+                <label className="cursor-pointer">
+                  <input type="radio" name="smart-routing-policy" className="sr-only" checked={isSelected}
+                    tabIndex={isSelected ? 0 : -1} onChange={() => setSelectedPolicy(p.id)} />
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span aria-hidden="true" className={`size-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        isSelected ? "border-brand-500 bg-brand-500/10" : "border-border-subtle bg-surface"
+                      }`}>
+                        {isSelected && <span className="size-1.5 rounded-full bg-brand-500" />}
                       </span>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[15px] leading-none text-text-muted">{p.icon}</span>
+                      <span className="text-sm font-medium text-text-main">{p.title}</span>
+                      {p.recommended && (
+                        <span className="text-[10px] uppercase tracking-wide font-semibold text-primary bg-brand-500/10 px-1.5 py-0.5 rounded">
+                          Recommended
+                        </span>
+                      )}
                     </span>
-                    <span className="text-sm font-medium text-text-main">
-                      {p.title}
-                    </span>
-                    {p.recommended && (
-                      <span className="text-[10px] uppercase tracking-wide font-semibold text-primary bg-brand-500/10 px-1.5 py-0.5 rounded">
-                        Recommended
-                      </span>
-                    )}
-                  </div>
-                  <Badge variant={p.badgeVariant} size="sm">
-                    {p.badge}
-                  </Badge>
-                </div>
-
-                <p className="text-xs text-text-muted mt-1.5 pl-6 leading-relaxed">
-                  {p.desc}
-                </p>
+                    <Badge variant={p.badgeVariant} size="sm">{p.badge}</Badge>
+                  </span>
+                  <span className="block text-xs text-text-muted mt-1.5 pl-6 leading-relaxed">{p.desc}</span>
+                </label>
 
                 {/* Custom Threshold Slider & Chips */}
                 {p.id === "custom" && isSelected && (
-                  <div
-                    className="mt-3 pl-6 pt-3 border-t border-border/40 flex flex-col gap-2.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div className="mt-3 pl-6 pt-3 border-t border-border/40 flex flex-col gap-2.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-text-muted">Switch Confidence Threshold:</span>
                       <span className="font-mono font-semibold text-primary text-sm">{threshold}%</span>
@@ -191,7 +165,7 @@ export default function SmartPolicyModal({
                       className="w-full accent-primary cursor-pointer h-1.5 bg-black/10 dark:bg-white/10 rounded-lg appearance-none"
                     />
 
-                    <div className="flex items-center gap-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <span className="text-[10px] text-text-muted mr-1">Presets:</span>
                       {QUICK_THRESHOLDS.map((pct) => (
                         <button
@@ -213,9 +187,9 @@ export default function SmartPolicyModal({
               </div>
             );
           })}
-        </div>
+        </fieldset>
 
-        <fieldset disabled={saving} className="flex flex-col gap-3 border-t border-border pt-3">
+        <fieldset disabled={saving} className="flex min-w-0 flex-col gap-3 border-t border-border pt-3">
           <legend className="text-sm font-medium">Routing preferences</legend>
           <p className="text-xs text-text-muted">
             Only System One sees these preferences. Smart Switch and Custom Threshold still require enough confidence to switch. Strict Lock uses them only when it needs a new model.
@@ -225,14 +199,14 @@ export default function SmartPolicyModal({
             <textarea rows={3} maxLength={2000} value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               placeholder="Prefer the fast model for routine work; use the stronger model for complex debugging."
-              className="w-full rounded-lg border border-border bg-bg p-2 font-normal" />
+              className="lg-inset w-full rounded-[14px] px-3 py-2 text-sm font-normal text-text-main" />
           </label>
           {members.map((model) => (
             <label key={model} className="flex flex-col gap-1 text-xs font-medium">
-              <span className="break-all">Use {model} for…</span>
+              <span>Routing hint: <code className="break-all">{model}</code></span>
               <textarea rows={2} maxLength={500} value={Object.hasOwn(hints, model) ? hints[model] : ""}
                 onChange={(e) => setHints((previous) => ({ ...previous, [model]: e.target.value }))}
-                className="w-full rounded-lg border border-border bg-bg p-2 font-normal" />
+                className="lg-inset w-full rounded-[14px] px-3 py-2 text-sm font-normal text-text-main" />
             </label>
           ))}
         </fieldset>

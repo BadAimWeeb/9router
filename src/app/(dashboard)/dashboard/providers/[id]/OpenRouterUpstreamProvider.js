@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Button, Modal } from "@/shared/components";
+import { Button, Modal, Select } from "@/shared/components";
 
 export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave }) {
   const url = `/api/providers/openrouter/upstream-provider?${new URLSearchParams({ model: modelId })}`;
   const [settings, setSettings] = useState(null);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState("__automatic__");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -17,7 +17,7 @@ export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave })
         if (!response.ok) throw new Error(data.error || "Could not load the provider setting.");
         if (controller.signal.aborted) return;
         setSettings(data);
-        setSelected(data.slug ?? "");
+        setSelected(data.slug ?? "__automatic__");
       } catch (error) {
         if (!controller.signal.aborted) setError(`${error.message || "Could not load the provider setting."} Reopen to try again.`);
       }
@@ -33,7 +33,7 @@ export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave })
       const response = await fetch(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: selected || null }),
+        body: JSON.stringify({ slug: selected === "__automatic__" ? null : selected }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save the provider setting.");
@@ -52,25 +52,16 @@ export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave })
         {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
         {!settings ? (!error && <p role="status" className="text-xs text-text-muted">Loading OpenRouter endpoints…</p>) : (
           <>
-            <label className="flex flex-col gap-1">
-              <span>Default upstream provider</span>
-              <select
-                className="min-w-0 w-full rounded-md border border-border bg-background px-2 py-1"
-                value={selected}
-                disabled={saving}
-                onChange={(event) => setSelected(event.target.value)}
-              >
-                <option value="">Automatic (OpenRouter chooses)</option>
-                {settings.slug && !settings.providers.some(({ slug }) => slug === settings.slug) && (
-                  <option value={settings.slug}>{settings.slug} (not listed)</option>
-                )}
-                {settings.providers.map(({ slug, name }) => (
-                  <option key={slug} value={slug}>{name === slug ? slug : `${name} (${slug})`}</option>
-                ))}
-              </select>
-            </label>
-            <p className="text-xs text-text-muted">{settings.warning || (!settings.providers.length && "OpenRouter lists no endpoints for this model.") || "A [provider] tag on a request overrides this default."}</p>
-            <Button onClick={save} loading={saving} disabled={selected === (settings.slug ?? "")}>
+            <Select label="Default upstream provider" value={selected} disabled={saving}
+              onChange={(event) => setSelected(event.target.value)}
+              options={[
+                { value: "__automatic__", label: "Automatic (OpenRouter chooses)" },
+                ...(settings.slug && !settings.providers.some(({ slug }) => slug === settings.slug)
+                  ? [{ value: settings.slug, label: `${settings.slug} (not listed)` }] : []),
+                ...settings.providers.map(({ slug, name }) => ({ value: slug, label: name === slug ? slug : `${name} (${slug})` })),
+              ]}
+              hint={settings.warning || (!settings.providers.length && "OpenRouter lists no endpoints for this model.") || "A [provider] tag on a request overrides this default."} />
+            <Button onClick={save} loading={saving} disabled={selected === (settings.slug ?? "__automatic__")}>
               Save default
             </Button>
           </>

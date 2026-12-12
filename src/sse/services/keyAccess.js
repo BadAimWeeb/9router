@@ -106,6 +106,10 @@ export async function getKeyAccessContext(request) {
   if (!apiKey) return null;
   const record = await getApiKeyByKey(apiKey);
   if (!record) return null;
+  return buildKeyAccessContext(record);
+}
+
+export async function buildKeyAccessContext(record) {
   const denied = await checkKeyLimits(record);
   const restricted = !!record.access?.restricted;
   if (!restricted && !denied && record.announce1mVariants !== true) return null;
@@ -264,12 +268,12 @@ export async function filterAdapterModels(ctx, augmented, original) {
 
 /** /v1/models: a restricted key sees only the combos and models it may call. */
 export async function filterModelsListForKey(ctx, list) {
-  if (!ctx?.restricted || !Array.isArray(list)) return list;
-  const sets = await getAllowSets(ctx);
+  if (!ctx || !Array.isArray(list)) return list;
   // Hand-built contexts (tests, internal callers) omit `restricted` and keep the
   // historical enforcing behavior; only getKeyAccessContext explicitly marks
   // unrestricted+opted-in keys with restricted: false.
   const enforce = ctx.restricted !== false;
+  const sets = enforce ? await getAllowSets(ctx) : null;
   // Keys that opted in see Codex extended-context variants under their `[1m]`
   // marker form; the `-1m` ids are hidden so exactly one variant is listed.
   const announce1m = ctx.announce1mVariants === true;

@@ -32,14 +32,15 @@ try {
   assert.equal(mp3.response.headers.get("content-type"), "audio/mpeg");
   assert.ok((await mp3.response.arrayBuffer()).byteLength > 4);
   assert.equal((await handleTtsCore({ ...args, upstreamFormat: "invalid" })).status, 400);
-  globalThis.fetch = async (_url, options) => {
+  const routerPcm = Buffer.alloc(128, 7);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "https://openrouter.ai/api/v1/audio/speech");
     sent = JSON.parse(options.body);
-    return new Response('data: {"choices":[{"delta":{"audio":{"data":"AAA="}}}]}\n' +
-      'data: {"choices":[{"delta":{"audio":{"data":"/38="}}}]}\n');
+    return new Response(routerPcm, { headers: { "content-type": "audio/pcm" } });
   };
   const router = await handleTtsCore({ provider: "openrouter", model: "vendor/model", input: "hello", credentials: { apiKey: "test" }, upstreamFormat: "pcm", responseFormat: "wav" });
-  assert.equal(sent.audio.format, "pcm");
-  assert.deepEqual(Buffer.from(await router.response.arrayBuffer()).subarray(44), Buffer.from([0, 0, 255, 127]));
+  assert.equal(sent.response_format, "pcm");
+  assert.deepEqual(Buffer.from(await router.response.arrayBuffer()).subarray(44), routerPcm);
   assert.equal((await handleTtsCore({ provider: "gemini", model: "test", input: "hello", upstreamFormat: "pcm" })).status, 400);
 } finally {
   globalThis.fetch = originalFetch;

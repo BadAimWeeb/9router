@@ -23,6 +23,12 @@ export default function MediaProviderDetailPage() {
   const { models: catalogModels, suggestedModels, error: catalogError } = useProviderModels(id);
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
   const isCustom = isCustomEmbeddingProvider(id) && kind === "embedding";
+  const [realtimeEndpoint, setRealtimeEndpoint] = useState("");
+  useEffect(() => {
+    if (kind !== "realtime") return;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    setRealtimeEndpoint(`${protocol}//${window.location.host}${kindConfig.endpoint.path}`);
+  }, [kind, kindConfig]);
 
   const handleDeleteCustom = async () => {
     if (!confirm("Delete this Custom Embedding node?")) return;
@@ -161,7 +167,7 @@ export default function MediaProviderDetailPage() {
       {/* Connections */}
       {!isCustom && provider.noAuth ? (
         <NoAuthProxyCard providerId={id} />
-      ) : (kind === "stt" || kind === "realtime") && OAUTH_PROVIDERS[id] ? (
+      ) : OAUTH_PROVIDERS[id] && !provider.authModes?.includes("apikey") ? (
         <Card>
           <p className="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
           <Link href={`/dashboard/providers/${id}`} className="text-primary hover:underline">Manage OAuth connections →</Link>
@@ -187,11 +193,17 @@ export default function MediaProviderDetailPage() {
       )}
 
       {/* Provider Info — config-driven, supports searchConfig, fetchConfig, ttsConfig, embeddingConfig, systemoneConfig, searchViaChat */}
-      {!isCustom && (kind === "realtime" || provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.searchViaChat) && (
+      {kind === "realtime" ? (
+        <Card title="Realtime Config" icon="graphic_eq">
+          <dl className="grid gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4">
+            <dt className="text-text-muted">Mode</dt><dd>WebSocket</dd>
+            <dt className="text-text-muted">Endpoint</dt><dd><code className="break-all">{realtimeEndpoint || kindConfig.endpoint.path}</code></dd>
+          </dl>
+        </Card>
+      ) : !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.searchViaChat) && (
         <ProviderInfoCard
           config={
-            kind === "realtime" ? { mode: "WebSocket", baseUrl: "/v1/realtime" }
-              : kind === "webFetch" ? provider.fetchConfig
+            kind === "webFetch" ? provider.fetchConfig
               : kind === "tts" ? provider.ttsConfig
               : kind === "stt" ? provider.sttConfig
               : kind === "embedding" ? provider.embeddingConfig

@@ -13,6 +13,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
     customBody: "",
   });
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [checkKey, setCheckKey] = useState("");
   const [checkModelId, setCheckModelId] = useState("");
   const [validating, setValidating] = useState(false);
@@ -38,8 +39,12 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
         baseUrl: node.baseUrl || (isAnthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"),
         customBody: JSON.stringify(node.customBody || {}, null, 2),
       });
+      setCheckKey("");
+      setCheckModelId("");
+      setValidationResult(null);
+      setSaveError("");
     }
-  }, [node, isAnthropic]);
+  }, [node, isAnthropic, isOpen]);
 
   const apiTypeOptions = [
     { value: "chat", label: "Chat Completions" },
@@ -50,6 +55,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
     if (!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim()) return;
     if (customBodyError) return;
     setSaving(true);
+    setSaveError("");
     try {
       const payload = {
         name: formData.name,
@@ -61,6 +67,8 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
         payload.apiType = formData.apiType;
       }
       await onSave(payload);
+    } catch (error) {
+      setSaveError(error.message || "Could not update the provider node.");
     } finally {
       setSaving(false);
     }
@@ -77,14 +85,15 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: isAnthropic ? "anthropic-compatible" : "openai-compatible",
+          apiType: isAnthropic ? undefined : formData.apiType,
           modelId: checkModelId.trim() || undefined,
           customBody,
         }),
       });
       const data = await res.json();
-      setValidationResult(data.valid ? "success" : "failed");
+      setValidationResult(data);
     } catch {
-      setValidationResult("failed");
+      setValidationResult({ valid: false, error: "Network error" });
     } finally {
       setValidating(false);
     }
@@ -93,7 +102,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
   if (!node) return null;
 
   return (
-    <Modal isOpen={isOpen} title={`Edit ${isAnthropic ? "Anthropic" : "OpenAI"} Compatible`} onClose={onClose}>
+    <Modal isOpen={isOpen} title={`Edit ${isAnthropic ? "Anthropic" : "OpenAI"} Compatible`} onClose={() => { if (!saving && !validating) onClose(); }}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="edit-compatible-custom-body" className="text-sm font-medium text-text-main">
@@ -133,7 +142,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
             label="API Type"
             options={apiTypeOptions}
             value={formData.apiType}
-            onChange={(e) => setFormData({ ...formData, apiType: e.target.value })}
+            onChange={(e) => { setFormData({ ...formData, apiType: e.target.value }); setValidationResult(null); }}
           />
         )}
         <Input
@@ -152,7 +161,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
             className="flex-1"
           />
           <div className="pt-6">
-            <Button onClick={handleValidate} disabled={!checkKey || validating || !formData.baseUrl.trim()} variant="secondary">
+            <Button onClick={handleValidate} disabled={!checkKey || validating || saving || !!customBodyError || !formData.baseUrl.trim()} variant="secondary">
               {validating ? "Checking..." : "Check"}
             </Button>
           </div>
@@ -162,18 +171,22 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
           value={checkModelId}
           onChange={(e) => setCheckModelId(e.target.value)}
           placeholder="e.g. my-model-id"
-          hint="If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead."
+          hint="Enter a model ID to test inference and custom body overrides. Leave blank to check /models."
         />
         {validationResult && (
-          <Badge variant={validationResult === "success" ? "success" : "error"}>
-            {validationResult === "success" ? "Valid" : "Invalid"}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={validationResult.valid ? "success" : "error"}>
+              {validationResult.valid ? "Valid" : "Invalid"}
+            </Badge>
+            {validationResult.error && <p role="alert" className="text-sm text-red-500">{validationResult.error}</p>}
+          </div>
         )}
+        {saveError && <p role="alert" className="text-sm text-red-500">{saveError}</p>}
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim() || saving}>
+          <Button onClick={handleSubmit} fullWidth disabled={!formData.name.trim() || !formData.prefix.trim() || !formData.baseUrl.trim() || !!customBodyError || validating || saving}>
             {saving ? "Saving..." : "Save"}
           </Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>
+          <Button onClick={onClose} variant="ghost" fullWidth disabled={saving || validating}>
             Cancel
           </Button>
         </div>

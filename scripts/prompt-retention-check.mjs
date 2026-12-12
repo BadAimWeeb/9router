@@ -47,9 +47,10 @@ try {
   await save("off", null);
   await save("on");
   assert.equal((await db.getRequestDetailById("off")).request.redacted, true);
-  assert.equal((await db.getRequestDetailById("on")).request.messages[0].content, secret);
+  assert.equal((await db.getRequestDetailById("on")).request.redacted, true);
+  assert.equal((await db.getRequestDetailById("on", { includePayload: true })).request.messages[0].content, secret);
   assert.ok(!JSON.stringify(adapter.all("SELECT data FROM requestDetails")).includes("PRIVATE-"));
-  assert.ok(!(await db.getRequestDetails({ includePayload: false })).details.some(d => JSON.stringify(d).includes(secret)));
+  assert.ok(!(await db.getRequestDetails()).details.some(d => JSON.stringify(d).includes(secret)));
 
   const { NextRequest } = await import("next/server.js");
   const api = await import("../src/app/api/keys/[id]/route.js");
@@ -111,12 +112,13 @@ try {
     if (result.response) await result.response.text();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(result.success, mode !== "error", `${mode} response status`);
-    assert.ok(JSON.stringify((await db.getRequestDetails()).details).includes(mode === "error" ? "rejected" : "answer"), `${mode} response payload missing`);
-    assert.ok(JSON.stringify((await db.getRequestDetails()).details).includes(marker), `${mode} capture missing`);
+    const details = (await db.getRequestDetails({ includePayload: true })).details;
+    assert.ok(JSON.stringify(details).includes(mode === "error" ? "rejected" : "answer"), `${mode} response payload missing`);
+    assert.ok(JSON.stringify(details).includes(marker), `${mode} capture missing`);
   }
   assert.ok(!JSON.stringify(adapter.all("SELECT data FROM requestDetails")).includes("PRIVATE-"));
   await db.deleteApiKey(off.id);
-  assert.ok(!(await db.getRequestDetails()).details.some(d => JSON.stringify(d).includes("PRIVATE-json")));
+  assert.ok(!(await db.getRequestDetails({ includePayload: true })).details.some(d => JSON.stringify(d).includes("PRIVATE-json")));
   retention.purgeRetainedPrompts();
   console.log("Prompt retention checks passed: opt-in, auth, expiry, purge, bounds, import, streaming/JSON/error paths, metadata-only disk writes");
 } finally {
