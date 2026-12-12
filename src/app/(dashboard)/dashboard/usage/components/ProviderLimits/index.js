@@ -1361,8 +1361,8 @@ export default function ProviderLimits() {
 
               <div className="px-2 py-1.5">
                 {!isLoading && !error && quota?.balance && (
-                  <dl className="mb-2 rounded-md bg-surface-2 px-2 py-1.5 text-xs">
-                    <dt className="font-medium text-text-primary">Alibaba Cloud account balance</dt>
+                  <dl className="mb-2 rounded-xl lg-inset px-3 py-2 text-xs text-text-muted">
+                    <dt className="font-medium text-text-main">Alibaba Cloud account balance</dt>
                     {quota.balance.availableAmount != null && <dd>Available: {quota.balance.availableAmount} {quota.balance.currency}</dd>}
                     {quota.balance.cashAmount != null && <dd>Cash balance: {quota.balance.cashAmount} {quota.balance.currency}</dd>}
                   </dl>

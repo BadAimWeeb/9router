@@ -177,9 +177,7 @@ export default function CoworkToolCard({
         setMessage({ type: "error", text: err.error || "Failed to create combo" });
         return;
       }
-      if (!selectedModels.includes(name)) {
-        setSelectedModels([...selectedModels, name]);
-      }
+      setSelectedModels((prev) => prev.includes(name) ? prev : [...prev, name]);
       setComboModalOpen(false);
       setMessage({ type: "success", text: `Combo "${name}" created and added.` });
     } catch (error) {
@@ -187,15 +185,14 @@ export default function CoworkToolCard({
     }
   };
 
-  const handleAddModel = (model) => {
-    const value = model?.value || model?.name || model;
-    if (!value || selectedModels.includes(value)) return;
-    setSelectedModels((prev) => [...prev, value]);
+  const handleAddModels = (models) => {
+    const values = models.map((model) => model?.value || model?.name || model);
+    setSelectedModels((prev) => [...new Set([...prev, ...values])]);
   };
 
-  const handleRemoveModel = (model) => {
-    const value = model?.value || model?.name || model;
-    setSelectedModels((prev) => prev.filter((item) => item !== value));
+  const handleRemoveModels = (models) => {
+    const values = new Set(models.map((model) => model?.value || model?.name || model));
+    setSelectedModels((prev) => prev.filter((item) => !values.has(item)));
   };
 
   const handleReset = async () => {
@@ -342,7 +339,7 @@ export default function CoworkToolCard({
                         selectedModels.map((m) => (
                           <span key={m} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-black/5 dark:bg-white/5 text-text-muted border border-transparent hover:border-border">
                             {m}
-                            <button onClick={() => handleRemoveModel(m)} className="ml-0.5 hover:text-red-500">
+                            <button type="button" onClick={() => handleRemoveModels([m])} aria-label={`Remove ${m}`} className="ml-0.5 hover:text-red-500">
                               <span className="material-symbols-outlined text-[12px]">close</span>
                             </button>
                           </span>
@@ -536,8 +533,10 @@ export default function CoworkToolCard({
         <ModelSelectModal
           isOpen={modelSelectOpen}
           onClose={() => setModelSelectOpen(false)}
-          onSelect={handleAddModel}
-          onDeselect={handleRemoveModel}
+          onSelect={(model) => handleAddModels([model])}
+          onDeselect={(model) => handleRemoveModels([model])}
+          onSelectBatch={handleAddModels}
+          onDeselectBatch={handleRemoveModels}
           activeProviders={activeProviders}
           modelAliases={modelAliases}
           title="Select Cowork Model"

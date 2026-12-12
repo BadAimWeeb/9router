@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, Modal } from "@/shared/components";
+import { Button, Card, Modal } from "@/shared/components";
 import { AI_PROVIDERS, getProviderAlias } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -9,7 +9,7 @@ import { TTS_PROVIDER_CONFIG } from "@/shared/constants/ttsProviders";
 import { translate } from "@/i18n/runtime";
 import { getTtsVoicesForModel } from "open-sse/config/ttsModels.js";
 import { GOOGLE_TTS_LANGUAGES } from "open-sse/config/googleTtsLanguages.js";
-import { Row } from "./exampleShared";
+import { Row, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 const DEFAULT_TTS_RESPONSE_EXAMPLE = `// Audio will appear here after running.
 // Example JSON response (response_format=json):
@@ -36,16 +36,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   // Voices shown below Voice row after language selected
   const [countryVoices, setCountryVoices]     = useState([]);
   const [selectedLang, setSelectedLang]       = useState("");
-  const [selectedModel, setSelectedModel]     = useState(() => {
-    if (config.defaultModel) return config.defaultModel;
-    const cfgModels = AI_PROVIDERS[providerId]?.ttsConfig?.models;
-    if (cfgModels?.length) return cfgModels[0].id;
-    if (config.hasModelSelector && config.modelKey) {
-      const models = getModelsByProviderId(config.modelKey);
-      return models?.[0]?.id || "";
-    }
-    return "";
-  });
+  const [modelChoice, setSelectedModel] = useState(() => config.defaultModel || "");
 
   // Live model list (providers with config.modelsEndpoint); null → static list below
   const [liveModels, setLiveModels] = useState(null);
@@ -58,11 +49,11 @@ export function TtsExampleCard({ providerId, catalogModels }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [providerId, config.modelsEndpoint]);
-  useEffect(() => {
-    if (providerId !== "pollinations" || !catalogModels) return;
-    const models = catalogModels.filter((m) => getModelKind(m) === "tts");
-    setSelectedModel((current) => models.some((m) => m.id === current) ? current : models[0]?.id || "");
-  }, [catalogModels, providerId]);
+  const typedModels = providerModels.filter((m) => m.kinds?.includes("tts") || getModelKind(m) === "tts");
+  const configuredModels = AI_PROVIDERS[providerId]?.ttsConfig?.models;
+  const builtInModels = liveModels || (typedModels.length ? typedModels : (configuredModels?.length ? configuredModels : getModelsByProviderId(config.modelKey)));
+  const models = [...builtInModels, ...customModels.filter((m) => !builtInModels.some((builtIn) => builtIn.id === m.id))];
+  const selectedModel = providerId === "selfhosted-tts" || models.some((m) => m.id === modelChoice) ? modelChoice : models[0]?.id || modelChoice;
 
   // Form state
   const [input, setInput]               = useState("Hello, this is a text to speech test.");
@@ -73,7 +64,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
   const [responseFormat, setResponseFormat] = useState(() => config.defaultFormat || config.formatOptions?.[0]?.value || "mp3");
   const [audioUrl, setAudioUrl]         = useState("");
-  const [downloadUrl, setDownloadUrl]   = useState("");
+  const [audioFormat, setAudioFormat] = useState("");
   const [jsonResponse, setJsonResponse] = useState(null); // Store JSON response
   const [running, setRunning]           = useState(false);
   const [error, setError]               = useState("");
@@ -117,34 +108,9 @@ export function TtsExampleCard({ providerId, catalogModels }) {
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
       .catch(() => {});
 
-    // Re-initialize model and voice state when providerId changes
-    const initialModel = (() => {
-      if (config.defaultModel) return config.defaultModel;
-      const cfgModels = AI_PROVIDERS[providerId]?.ttsConfig?.models;
-      if (cfgModels?.length) return cfgModels[0].id;
-      if (config.hasModelSelector && config.modelKey) {
-        const models = getModelsByProviderId(config.modelKey);
-        return models?.[0]?.id || "";
-      }
-      return "";
-    })();
-    setSelectedModel(initialModel);
-    setVoiceId(config.defaultVoiceId || "");
-    setSelectedVoice(config.defaultVoiceId || "");
-    setSelectedVoiceName("");
-    setCountryVoices([]);
-    setSelectedLang("");
-    setResponseFormat(config.defaultFormat || config.formatOptions?.[0]?.value || "mp3");
-    setAudioUrl("");
-    setDownloadUrl("");
-
-    // Pre-select default voice based on provider config
-    if (config.voiceSource === "hardcoded") {
-      const defaultModel = initialModel;
-      // Use per-model voices if available, else flat list
-      const voices = (config.voicesPerModel && defaultModel)
-        ? (getTtsVoicesForModel(providerId, defaultModel) || [])
-        : getModelsByProviderId(config.voiceKey || providerId).filter((m) => getModelKind(m) === "tts");
+    // Per-model voices are initialized below after resolving the model catalog.
+    if (config.voiceSource === "hardcoded" && !config.voicesPerModel) {
+      const voices = getModelsByProviderId(config.voiceKey || providerId).filter((m) => getModelKind(m) === "tts");
       if (voices.length) {
         if (config.hasBrowseButton) {
           // Google TTS: pre-select "en" (English) as default, show as single voice chip
@@ -172,15 +138,15 @@ export function TtsExampleCard({ providerId, catalogModels }) {
     if (!config.voicesPerModel || !selectedModel) return;
     const voices = getTtsVoicesForModel(providerId, selectedModel) || [];
     setCountryVoices(voices);
-    if (voices.length) {
-      setSelectedVoice(voices[0].id);
-      setSelectedVoiceName(voices[0].name || voices[0].id);
-    } else {
-      // Model has no preset voices (voicedesign/voiceclone) — drop stale voice
-      setSelectedVoice("");
-      setSelectedVoiceName("");
-    }
-  }, [selectedModel]);
+    const defaultVoice = voices[0]?.id || config.defaultVoiceId || "";
+    setSelectedVoice(defaultVoice);
+    setSelectedVoiceName(voices[0]?.name || defaultVoice);
+    if (config.hasVoiceIdInput) setVoiceId(defaultVoice);
+  }, [config, providerId, selectedModel]);
+
+  useEffect(() => () => {
+    if (audioUrl?.startsWith("blob:")) URL.revokeObjectURL(audioUrl);
+  }, [audioUrl]);
 
   // Open modal — load language list
   const openModal = async () => {
@@ -273,26 +239,27 @@ export function TtsExampleCard({ providerId, catalogModels }) {
     return b;
   })();
 
-  const outputExt = (responseFormat === "wav" || providerId === "ollama-local") ? "wav" : "mp3";
-  const curlSnippet = `curl -X POST ${endpoint}/v1/audio/speech${responseFormat === "json" ? "?response_format=json" : ""} \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\
-  -d '${JSON.stringify(ttsBody)}' \\
-  ${responseFormat === "json" ? "" : `--output speech.${outputExt}`}`;
+  const speechPath = `/v1/audio/speech${responseFormat === "json" ? "?response_format=json" : ""}`;
+  const curlSnippet = [
+    `curl -X POST ${endpoint}${speechPath}`,
+    '-H "Content-Type: application/json"',
+    `-H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"`,
+    `-d '${JSON.stringify(ttsBody)}'`,
+    ...(responseFormat === "json" ? [] : [`--output speech.${responseFormat}`]),
+  ].join(" \\\n  ");
 
   const handleRun = async () => {
     if (!input.trim() || !modelFull) return;
     setRunning(true);
     setError("");
     setAudioUrl("");
-    setDownloadUrl("");
+    setAudioFormat("");
     setJsonResponse(null);
     const start = Date.now();
     try {
       const headers = { "Content-Type": "application/json" };
       if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
-      const url = `/api/v1/audio/speech${responseFormat === "json" ? "?response_format=json" : ""}`;
-      const res = await fetch(url, {
+      const res = await fetch(`/api${speechPath}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...ttsBody, input: input.trim() }),
@@ -308,15 +275,13 @@ export function TtsExampleCard({ providerId, catalogModels }) {
         const data = await res.json();
         setJsonResponse(data); // Store full JSON response
         const format = data.format || "mp3";
-        const audioBlob = await fetch(`data:audio/${format};base64,${data.audio}`).then(r => r.blob());
-        const objUrl = URL.createObjectURL(audioBlob);
-        setAudioUrl(objUrl);
-        setDownloadUrl(objUrl);
+        setAudioFormat(format);
+        setAudioUrl(`data:audio/${format === "mp3" ? "mpeg" : format};base64,${data.audio}`);
       } else {
         const blob = await res.blob();
-        const objUrl = URL.createObjectURL(blob);
-        setAudioUrl(objUrl);
-        setDownloadUrl(objUrl);
+        const subtype = blob.type.split(";")[0].split("/")[1];
+        setAudioFormat(blob.type.startsWith("audio/") ? (subtype === "mpeg" ? "mp3" : subtype) : responseFormat);
+        setAudioUrl(URL.createObjectURL(blob));
       }
     } catch (e) {
       setError(e.message || "Network error");
@@ -368,24 +333,18 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
                 placeholder="e.g. kokoro or Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16"
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+                className={`${MEDIA_FIELD_CLASS} font-mono`}
               />
             </Row>
           )}
-          {providerId !== "selfhosted-tts" && config.hasModelSelector && (config.modelKey || providerModels.some(m => getModelKind(m) === "tts")) && (
+          {providerId !== "selfhosted-tts" && config.hasModelSelector && models.length > 0 && (
             <Row label="Model">
               <select
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               >
-                {(() => {
-                  const ttsModels = providerModels.filter(m => getModelKind(m) === "tts");
-                  const list = (config.modelsEndpoint && liveModels) || (ttsModels.length ? ttsModels : getModelsByProviderId(config.modelKey) || []);
-                  return [...list, ...customModels.filter((m) => !list.some((builtIn) => builtIn.id === m.id))].map((m) => (
-                    <option key={m.id} value={m.id}>{m.name || m.id}</option>
-                  ));
-                })()}
+                {models.map((m) => <option key={m.id} value={m.id}>{m.displayName || m.name || m.id}</option>)}
               </select>
             </Row>
           )}
@@ -396,7 +355,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
               <select
                 value={languageHint}
                 onChange={(e) => setLanguageHint(e.target.value)}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               >
                 <option value="">Auto-detect</option>
                 {(config.languageOptions || GOOGLE_TTS_LANGUAGES).map((l) =>
@@ -414,7 +373,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                 <button
                   onClick={openModal}
-                  className="w-full min-w-0 flex-1 px-3 py-1.5 text-sm border border-border rounded-lg bg-background font-mono truncate text-left hover:border-primary/40 transition-colors"
+                  className={`${MEDIA_FIELD_CLASS} flex-1 font-mono truncate text-left`}
                 >
                   {selectedLang
                     ? <span className="text-text-main">{languages.find((l) => l.code === selectedLang)?.name || selectedLang}</span>
@@ -476,7 +435,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                       setSelectedVoice(e.target.value);
                     }}
                     placeholder={providerId === "selfhosted-tts" || providerId === "ollama-local" ? "e.g. Zoey, Easton, Freya, or default" : "e.g. CwhRBWXzGAHq8TQ4Fs17"}
-                    className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
+                    className={`${MEDIA_FIELD_CLASS} pr-7 font-mono`}
                   />
                   {voiceId && (
                     <button
@@ -502,7 +461,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                   setSelectedVoice(e.target.value);
                   setSelectedVoiceName(m?.name || e.target.value);
                 }}
-                className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={MEDIA_FIELD_CLASS}
               >
                 {getModelsByProviderId(providerId).filter((m) => getModelKind(m) === "tts").map((m) => (
                   <option key={m.id} value={m.id}>{m.name || m.id}</option>
@@ -517,7 +476,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                className={`${MEDIA_FIELD_CLASS} pr-7`}
               />
               {input && (
                 <button
@@ -540,7 +499,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                   onChange={(e) => setStyle(e.target.value)}
                   placeholder={translate("e.g. a warm, gentle voice, speaking slowly with a British accent")}
                   rows={2}
-                  className="w-full px-3 py-1.5 pr-7 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary resize-none"
+                  className={`${MEDIA_FIELD_CLASS} pr-7 resize-none`}
                 />
                 {style && (
                   <button
@@ -560,7 +519,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
             <select
               value={responseFormat}
               onChange={(e) => setResponseFormat(e.target.value)}
-              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+              className={MEDIA_FIELD_CLASS}
             >
               {formatOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -580,19 +539,12 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                   <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                   {copiedCurl ? "Copied" : "Copy"}
                 </button>
-                <button
-                  onClick={handleRun}
-                  disabled={running || !input.trim() || !modelFull}
-                  className="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <span className="material-symbols-outlined text-[14px]" style={running ? { animation: "spin 1s linear infinite" } : undefined}>
-                    play_arrow
-                  </span>
+                <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull} className="w-full sm:w-auto">
                   {running ? "Generating..." : "Run"}
-                </button>
+                </Button>
               </div>
             </div>
-            <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+            <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
           </div>
 
           {error && <p className="text-xs text-red-500 break-words">{error}</p>}
@@ -605,15 +557,15 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                   Response {latency && <span className="font-normal normal-case">&#9889; {latency}ms</span>}
                 </span>
                 <a
-                  href={downloadUrl || audioUrl}
-                  download={`speech.${responseFormat === "pcm" ? "pcm" : (responseFormat === "wav" || providerId === "ollama-local") ? "wav" : "mp3"}`}
+                  href={audioUrl}
+                  download={`speech.${audioFormat}`}
                   className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors"
                 >
                   <span className="material-symbols-outlined text-[14px]">download</span>
                   Download
                 </a>
               </div>
-              <audio controls src={audioUrl} className="w-full" />
+              {audioFormat === "pcm" ? <p className="text-xs text-text-muted">Raw PCM is available for download. Select WAV or MP3 for browser playback.</p> : <audio controls src={audioUrl} className="w-full" />}
               
               {/* JSON Response (if format is json) */}
               {jsonResponse && (

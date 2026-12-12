@@ -224,12 +224,14 @@ const minimaxApiPricing = {
 export const PROVIDER_PRICING = {
   minimax: minimaxApiPricing,
   "minimax-cn": minimaxApiPricing,
-  // https://developers.openai.com/api/docs/pricing — Standard, <=272K input,
-  // USD/1M tokens; cache_creation is the 30m write rate. Long-context, Batch,
-  // Fast and Ultrafast rates differ. These are not Codex OAuth prices.
   openai: {
-    "gpt-6.2-sol": { input: 2.00, output: 10.00, cached: 0.10, reasoning: 10.00, cache_creation: 2.50 },
-    "gpt-6.2-astra": { input: 8.00, output: 40.00, cached: 0.40, reasoning: 40.00, cache_creation: 10.00 },
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+  },
+  codex: {
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+    "gpt-6.3-astra": MODEL_PRICING["gpt-6.3-astra"],
   },
   // GitHub Copilot (gh) — explicit override, matches canonical gpt-5.3-codex rate
   gh: {
@@ -480,7 +482,7 @@ export function getPricingForModel(provider, model) {
     if (upstreamModelId) {
       return getPricingForModel("codex", upstreamModelId) ?? getPricingForModel("openai", upstreamModelId);
     }
-    const normalized = baseModel.replace(/^(gpt-6\.2-(?:sol|astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
+    const normalized = baseModel.replace(/^(gpt-6\.(?:2-(?:sol|astra)|3-astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
     if (normalized !== baseModel && MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
   }
 

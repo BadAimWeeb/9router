@@ -1,19 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
-import { Card, Button, Modal, Input, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBadges, Select, Toggle, Badge, SmartPolicyModal } from "@/shared/components";
+import Link from "next/link";
+import { Card, Button, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBadges, Select, Toggle, Badge, ComboFormModal, SmartPolicyModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 import { translate } from "@/i18n/runtime";
-
-// Validate combo name: only a-z, A-Z, 0-9, -, _
-const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
 // Capacity adapter: global fallback pools of models per input-modality capability.
 // A request needing a capability the target model/combo lacks switches straight
@@ -48,6 +42,8 @@ function normalizeCapEntry(entry) {
   return { ...EMPTY_CAP_ENTRY };
 }
 
+const DEFAULT_STRATEGY_OPTION = { value: "default", label: "Use global strategy" };
+
 const STRATEGY_OPTIONS = [
   { value: "fallback", label: "Fallback — try in order" },
   { value: "round-robin", label: "Round Robin — rotate" },
@@ -75,6 +71,7 @@ export default function CombosPage() {
   const [editingCombo, setEditingCombo] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   const [comboStrategies, setComboStrategies] = useState({});
+  const [globalStrategy, setGlobalStrategy] = useState("fallback");
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
@@ -94,11 +91,7 @@ export default function CombosPage() {
     setSelectedIds((prev) => prev.filter((id) => alive.has(id)));
   }, [combos]);
 
-  const selectedCombos = combos.filter((c) => selectedIds.includes(c.id));
-  const someSelected = selectedIds.length > 0;
-
-  // Case-insensitive search over the combo name and its model ids, so both
-  // "deepseek" and "deepseek-v4.1-flash" find the right rows.
+  // Search routing IDs, display names and member model IDs.
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredCombos = normalizedQuery
     ? combos.filter((c) => {
@@ -110,7 +103,9 @@ export default function CombosPage() {
 
   // Select-all follows the search: with a query active it must only reach the
   // rows on screen, otherwise the bulk Delete would take out hidden combos.
-  const allSelected = filteredCombos.length > 0 && filteredCombos.every((c) => selectedIds.includes(c.id));
+  const selectedCombos = filteredCombos.filter((combo) => selectedIds.includes(combo.id));
+  const someSelected = selectedCombos.length > 0;
+  const allSelected = someSelected && selectedCombos.length === filteredCombos.length;
 
   const toggleSelect = (id) => {
     setSelectedIds((prev) => (
@@ -172,6 +167,7 @@ export default function CombosPage() {
           } catch (error) {
             console.log(`Error generating ${label}:`, error);
             alert(`Failed to generate ${label}`);
+          } finally {
             setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
           }
         },
@@ -201,11 +197,10 @@ export default function CombosPage() {
         setActiveProviders((providersData.connections || []).filter((c) => c.isActive !== false));
       }
       setComboStrategies(settingsData.comboStrategies || {});
+      setGlobalStrategy(settingsData.comboStrategy || "fallback");
       const rawAdapter = settingsData.capacityAdapter || {};
-      const normalized = {};
-      for (const cap of CAPACITY_ADAPTER_CAPS) {
-        normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
-      }
+      const normalized = { ...rawAdapter };
+      for (const cap of CAPACITY_ADAPTER_CAPS) normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
       setCapacityAdapter(normalized);
     } catch (error) {
       console.log("Error fetching data:", error);
@@ -215,15 +210,19 @@ export default function CombosPage() {
   };
 
   const handleSetCapacityAdapter = async (next) => {
+    const previous = capacityAdapter;
     setCapacityAdapter(next);
     try {
-      await fetch("/api/settings", {
+      const response = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ capacityAdapter: next }),
       });
+      if (!response.ok) throw new Error(`Settings update failed (${response.status})`);
     } catch (error) {
+      setCapacityAdapter((current) => current === next ? previous : current);
       console.log("Error updating capacity adapter:", error);
+      alert(translate("Failed to update capacity adapter"));
     }
   };
 
@@ -243,6 +242,7 @@ export default function CombosPage() {
       }
     } catch (error) {
       console.log("Error creating combo:", error);
+      alert(translate("Failed to create combo"));
     }
   };
 
@@ -262,6 +262,7 @@ export default function CombosPage() {
       }
     } catch (error) {
       console.log("Error updating combo:", error);
+      alert(translate("Failed to update combo"));
     }
   };
 
@@ -285,21 +286,24 @@ export default function CombosPage() {
     const combo = combos.find((c) => c.id === id);
     setConfirmState({
       title: "Delete Combo",
-      message: combo ? `${translate("Delete combo")} "${combo.name}"?` : translate("Delete this combo?"),
+      message: combo ? <><span>Delete combo</span> <code>{combo.name}</code>?</> : "Delete this combo?",
       onConfirm: async () => {
         setConfirmState((prev) => prev ? { ...prev, loading: true } : null);
         try {
           const res = await fetch(`/api/combos/${id}`, { method: "DELETE" });
-          if (res.ok) {
-            if (combo?.name) {
-              await persistComboStrategies(pruneStrategiesForNames([combo.name]));
-            }
-            setCombos((prev) => prev.filter((c) => c.id !== id));
-            setSelectedIds((prev) => prev.filter((x) => x !== id));
+          if (!res.ok) throw new Error(`Combo deletion failed (${res.status})`);
+          setCombos((prev) => prev.filter((c) => c.id !== id));
+          setSelectedIds((prev) => prev.filter((x) => x !== id));
+          if (combo?.name && Object.hasOwn(comboStrategies, combo.name)) {
+            await persistComboStrategies(pruneStrategiesForNames([combo.name])).catch((error) => {
+              console.log("Error removing deleted combo strategy:", error);
+              alert(translate("Combo deleted, but its routing settings could not be cleared."));
+            });
           }
           setConfirmState(null);
         } catch (error) {
           console.log("Error deleting combo:", error);
+          alert(translate("Failed to delete combo"));
           setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
         }
       }
@@ -318,16 +322,20 @@ export default function CombosPage() {
         setConfirmState((prev) => prev ? { ...prev, loading: true } : null);
         setBulkBusy(true);
         try {
-          const ids = selectedCombos.map((c) => c.id);
-          const names = selectedCombos.map((c) => c.name);
-          const results = await Promise.all(
-            ids.map((id) => fetch(`/api/combos/${id}`, { method: "DELETE" }))
-          );
-          const failed = results.filter((r) => !r.ok).length;
-          await persistComboStrategies(pruneStrategiesForNames(names));
-          setCombos((prev) => prev.filter((c) => !ids.includes(c.id)));
-          clearSelection();
+          const results = await Promise.allSettled(selectedCombos.map((combo) => fetch(`/api/combos/${combo.id}`, { method: "DELETE" })));
+          const deleted = selectedCombos.filter((_, i) => results[i].status === "fulfilled" && results[i].value.ok);
+          const deletedIds = new Set(deleted.map((combo) => combo.id));
+          const strategyNames = deleted.map((combo) => combo.name).filter((name) => Object.hasOwn(comboStrategies, name));
+          setCombos((prev) => prev.filter((combo) => !deletedIds.has(combo.id)));
+          setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+          if (strategyNames.length > 0) {
+            await persistComboStrategies(pruneStrategiesForNames(strategyNames)).catch((error) => {
+              console.log("Error removing deleted combo strategies:", error);
+              alert(translate("Some deleted combos still have routing settings that could not be cleared."));
+            });
+          }
           setConfirmState(null);
+          const failed = results.length - deleted.length;
           if (failed > 0) alert(`${translate("Deleted with")} ${failed} ${translate(failed === 1 ? "failure" : "failures")}.`);
         } catch (error) {
           console.log("Error bulk deleting combos:", error);
@@ -340,23 +348,21 @@ export default function CombosPage() {
     });
   };
 
-  // Merge a per-combo strategy patch into settings.comboStrategies. Passing an empty
-  // patch (strategy back to default "fallback") drops the entry entirely.
+  // An explicit Fallback is independent of the global setting. Only "default"
+  // removes the per-combo override; keep any configured router preferences.
   const handleSetComboStrategy = async (comboName, patch) => {
     try {
-      const updated = { ...comboStrategies };
+      const updated = Object.assign(Object.create(null), comboStrategies);
       const next = { ...(updated[comboName] || {}), ...patch };
-      // Prune to keep settings clean: default fallback with no extras = no entry.
-      if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
-        delete updated[comboName];
-      } else {
-        updated[comboName] = next;
-      }
+      if (next.fallbackStrategy === "default") delete next.fallbackStrategy;
+      if (Object.keys(next).length) updated[comboName] = next;
+      else delete updated[comboName];
 
       await persistComboStrategies(updated);
       return true;
     } catch (error) {
       console.log("Error updating combo strategy:", error);
+      if (!Object.hasOwn(patch, "smartPolicy")) alert(translate("Failed to update combo strategy"));
       return false;
     }
   };
@@ -365,16 +371,13 @@ export default function CombosPage() {
     if (selectedCombos.length === 0 || !strategy) return;
     setBulkBusy(true);
     try {
-      const updated = { ...comboStrategies };
+      const updated = Object.assign(Object.create(null), comboStrategies);
       for (const combo of selectedCombos) {
-        if (!strategy || strategy === "fallback") {
-          delete updated[combo.name];
-        } else {
-          updated[combo.name] = {
-            ...(updated[combo.name] || {}),
-            fallbackStrategy: strategy,
-          };
-        }
+        const next = { ...updated[combo.name] };
+        if (strategy === "default") delete next.fallbackStrategy;
+        else next.fallbackStrategy = strategy;
+        if (Object.keys(next).length) updated[combo.name] = next;
+        else delete updated[combo.name];
       }
       await persistComboStrategies(updated);
     } catch (error) {
@@ -410,7 +413,7 @@ export default function CombosPage() {
             <div className="absolute left-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] rounded-[14px] border border-border bg-surface p-3 text-xs leading-relaxed shadow-[var(--lg-shadow)]">
               <dl className="flex flex-col gap-2 text-text-muted">
                 <div><dt className="font-semibold text-text-main">Fallback</dt><dd>Tries models in order; next on failure.</dd></div>
-                <div><dt className="font-semibold text-text-main">Sticky Fallback</dt><dd>Stays on the fallback model to keep its prompt cache warm; repeated failures rotate back to the first model.</dd></div>
+                <div><dt className="font-semibold text-text-main">Sticky Fallback</dt><dd>Within a session, stays on a successful fallback to keep its prompt cache warm. Repeated failures return routing to the first model.</dd></div>
                 <div><dt className="font-semibold text-text-main">Round Robin</dt><dd>Rotates models across requests.</dd></div>
                 <div><dt className="font-semibold text-text-main">Smart Router</dt><dd>Picks the best model first; Smart Switch, Strict Lock and Per-Turn preserve cache.</dd></div>
                 <div><dt className="font-semibold text-text-main">Fusion</dt><dd>All models in parallel plus a judge; best quality, highest cost.</dd></div>
@@ -502,11 +505,12 @@ export default function CombosPage() {
                   if (el) el.indeterminate = someSelected && !allSelected;
                 }}
                 onChange={toggleSelectAll}
+                disabled={filteredCombos.length === 0 || bulkBusy}
                 className="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
               />
               <span>
                 {someSelected ? (
-                  <>{selectedIds.length} {translate("selected")}</>
+                  <>{selectedCombos.length} {translate("selected")}</>
                 ) : (
                   <>{translate("Select all")} ({filteredCombos.length})</>
                 )}
@@ -523,7 +527,8 @@ export default function CombosPage() {
                 <>
                   <div className="w-full min-w-[160px] sm:w-[200px]">
                     <Select
-                      options={STRATEGY_OPTIONS}
+                      options={[DEFAULT_STRATEGY_OPTION, ...STRATEGY_OPTIONS]}
+                      aria-label="Set strategy…"
                       value=""
                       placeholder="Set strategy…"
                       disabled={bulkBusy}
@@ -543,7 +548,7 @@ export default function CombosPage() {
                     onClick={handleBulkDelete}
                     className="whitespace-nowrap"
                   >
-                    {translate("Delete")} ({selectedIds.length})
+                    {translate("Delete")} ({selectedCombos.length})
                   </Button>
                   <Button
                     size="sm"
@@ -585,7 +590,8 @@ export default function CombosPage() {
                   onCopy={copy}
                   onEdit={() => setEditingCombo(combo)}
                   onDelete={() => handleDelete(combo.id)}
-                  strategy={comboStrategies[combo.name] || {}}
+                  strategy={Object.hasOwn(comboStrategies, combo.name) ? comboStrategies[combo.name] : undefined}
+                  globalStrategy={globalStrategy}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
                   selected={selectedIds.includes(combo.id)}
                   onToggleSelect={() => toggleSelect(combo.id)}
@@ -672,11 +678,11 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
-function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect }) {
+function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, globalStrategy, onSetStrategy, selected = false, onToggleSelect }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
-  const current = strategy.fallbackStrategy || "fallback";
+  const current = strategy.fallbackStrategy || globalStrategy;
   const judge = strategy.judgeModel || "";
   const routerModel = strategy.routerModel || "";
   const isFusion = current === "fusion";
@@ -704,17 +710,17 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
             <span className="material-symbols-outlined text-primary text-[18px]">layers</span>
           </div>
           <div className="min-w-0 flex-1">
-            {combo.displayName && <span className="block truncate text-sm font-medium">{combo.displayName}</span>}
-            <code className={`block truncate font-mono text-sm ${combo.displayName ? "text-xs text-text-muted" : "font-medium"}`} title="Immutable routing name">{combo.name}</code>
+            {combo.displayName && <span data-i18n-skip className="block truncate text-sm font-medium">{combo.displayName}</span>}
+            <code className={`block truncate font-mono ${combo.displayName ? "text-xs text-text-muted" : "text-sm font-medium"}`} title="Immutable routing name">{combo.name}</code>
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
               {combo.models.length === 0 ? (
                 <span className="text-xs text-text-muted italic">No models</span>
               ) : (
                 combo.models.slice(0, 3).map((model, index) => (
-                  <code key={index} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5">
-                    <span>{model}</span>
+                  <code key={index} className="inline-flex max-w-full items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5">
+                    <span data-i18n-skip className="min-w-0 truncate" title={model}>{model}</span>
                     <CapacityBadges caps={
-                      comboByName[model]
+                      Object.hasOwn(comboByName, model)
                         ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
                         : getCaps?.(model)
                     } />
@@ -742,7 +748,9 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                   title="Pick the model that fuses panel answers"
                 >
                   <span className="material-symbols-outlined text-[13px]">gavel</span>
-                  <span className="truncate">{judge || `${translate("Auto")} — ${combo.models[0] || translate("first model")}`}</span>
+                  <span className="truncate">
+                    {judge ? <span data-i18n-skip>{judge}</span> : <><span>Auto</span> — {combo.models[0] ? <span data-i18n-skip>{combo.models[0]}</span> : <span>first model</span>}</>}
+                  </span>
                 </button>
                 {judge && (
                   <button
@@ -768,7 +776,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                     title="Pick the System One model that decides model routing"
                   >
                     <span className="material-symbols-outlined text-[13px]">psychology</span>
-                    <span className="truncate">{routerModel || `${translate("Auto")} — oc/jev-1.13-free`}</span>
+                    <span className="truncate">{!routerModel && <><span>Auto</span> — </>}<span data-i18n-skip>{routerModel || "oc/jev-1.13-free"}</span></span>
                   </button>
                   {routerStatus.ready ? (
                     <Badge variant="success" size="sm" dot>{routerStatus.label}</Badge>
@@ -812,8 +820,9 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
           {/* Strategy selector — always visible */}
           <div className="w-full sm:w-[200px]">
             <Select
-              options={STRATEGY_OPTIONS}
-              value={current}
+              options={[DEFAULT_STRATEGY_OPTION, ...STRATEGY_OPTIONS]}
+              aria-label="Routing strategy"
+              value={strategy.fallbackStrategy || "default"}
               onChange={(e) => onSetStrategy({ fallbackStrategy: e.target.value })}
               selectClassName="py-1.5 text-xs"
             />
@@ -882,7 +891,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
         <SmartPolicyModal
           isOpen={showPolicyModal}
           onClose={() => setShowPolicyModal(false)}
-          comboName={combo.name}
+          comboName={combo.displayName || combo.name}
           currentPolicy={strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart")}
           currentThreshold={strategy.confidenceThreshold ?? 80}
           models={combo.models}
@@ -928,15 +937,13 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
 
   const patch = (p) => onChange({ ...entry, ...p });
 
-  const handleAdd = (model) => {
-    const value = model?.value || model?.name || model;
-    if (!value || models.includes(value)) return;
-    patch({ models: [...models, value] });
+  const handleAdd = (items) => {
+    patch({ models: [...new Set([...models, ...items.map((model) => model.value)])] });
   };
 
-  const handleDeselect = (model) => {
-    const value = model?.value || model?.name || model;
-    const next = models.filter((m) => m !== value);
+  const handleDeselect = (items) => {
+    const removed = new Set(items.map((model) => model.value));
+    const next = models.filter((model) => !removed.has(model));
     patch({ models: next.length === 0 ? [DEFAULT_FALLBACK_MODEL] : next });
   };
 
@@ -1022,7 +1029,7 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
                   </td>
                   <td className="px-3 py-2 text-text-main">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="truncate">{model}</span>
+                      <span data-i18n-skip className="break-all">{model}</span>
                       <CapacityBadges caps={getCaps?.(model)} />
                       {model === DEFAULT_FALLBACK_MODEL && (
                         <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -1087,329 +1094,17 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
         <ModelSelectModal
           isOpen={showModelSelect}
           onClose={() => setShowModelSelect(false)}
-          onSelect={handleAdd}
-          onDeselect={handleDeselect}
+          onSelect={(model) => handleAdd([model])}
+          onDeselect={(model) => handleDeselect([model])}
+          onSelectBatch={handleAdd}
+          onDeselectBatch={handleDeselect}
           activeProviders={activeProviders}
-          title={`Add ${cap.label} Model`}
+          title={`${translate("Add")} ${translate(cap.label)} ${translate("Model")}`}
           addedModelValues={models}
           capFilter={cap.key}
           closeOnSelect={false}
         />
       )}
     </Card>
-  );
-}
-
-function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({ id });
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    // no transition — prevents the CSS settle animation fighting React's re-render on drop
-    opacity: isDragging ? 0.4 : 1,
-    zIndex: isDragging ? 999 : undefined,
-  };
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(model);
-  const commit = () => {
-    const trimmed = draft.trim();
-    if (trimmed && trimmed !== model) onEdit(trimmed);
-    else setDraft(model);
-    setEditing(false);
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") commit();
-    if (e.key === "Escape") { setDraft(model); setEditing(false); }
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 bg-black/[0.02] hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04] transition-colors ${isDragging ? "shadow-md ring-1 ring-primary/30" : ""}`}
-    >
-      {/* Drag handle */}
-      <button
-        {...attributes}
-        {...listeners}
-        type="button"
-        className="cursor-grab touch-none p-0.5 rounded text-text-muted hover:text-primary active:cursor-grabbing shrink-0"
-        title="Drag to reorder"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-          <circle cx="9" cy="4" r="2"/><circle cx="15" cy="4" r="2"/>
-          <circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/>
-          <circle cx="9" cy="20" r="2"/><circle cx="15" cy="20" r="2"/>
-        </svg>
-      </button>
-
-      {/* Index badge */}
-      <span className="text-[10px] font-medium text-text-muted w-3 text-center shrink-0">{index + 1}</span>
-
-      {/* Inline editable model value */}
-      {editing ? (
-        <input
-          autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={handleKeyDown}
-          className="min-w-0 flex-1 rounded border border-primary/40 bg-white px-1.5 py-0.5 font-mono text-xs text-text-main outline-none dark:bg-black/20"
-        />
-      ) : (
-        <div
-          className="min-w-0 flex-1 cursor-text truncate rounded px-1.5 py-0.5 font-mono text-xs text-text-main hover:bg-black/5 dark:hover:bg-white/5"
-          onClick={() => setEditing(true)}
-          title="Click to edit"
-        >
-          {model}
-        </div>
-      )}
-
-      {/* Priority arrows */}
-      <div className="flex shrink-0 items-center gap-0.5">
-        <button
-          onClick={onMoveUp}
-          disabled={isFirst}
-          className={`p-0.5 rounded ${isFirst ? "text-text-muted/20 cursor-not-allowed" : "text-text-muted hover:text-primary hover:bg-black/5 dark:hover:bg-white/5"}`}
-          title="Move up"
-        >
-          <span className="material-symbols-outlined text-[12px]">arrow_upward</span>
-        </button>
-        <button
-          onClick={onMoveDown}
-          disabled={isLast}
-          className={`p-0.5 rounded ${isLast ? "text-text-muted/20 cursor-not-allowed" : "text-text-muted hover:text-primary hover:bg-black/5 dark:hover:bg-white/5"}`}
-          title="Move down"
-        >
-          <span className="material-symbols-outlined text-[12px]">arrow_downward</span>
-        </button>
-      </div>
-
-      {/* Remove */}
-      <button
-        onClick={onRemove}
-        className="p-0.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-500 transition-all"
-        title="Remove"
-      >
-        <span className="material-symbols-outlined text-[12px]">close</span>
-      </button>
-    </div>
-  );
-}
-
-function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null }) {
-  // Initialize state with combo values - key prop on parent handles reset on remount
-  const [name, setName] = useState(combo?.name || "");
-  const [displayName, setDisplayName] = useState(combo?.displayName || "");
-  const [models, setModels] = useState(combo?.models || []);
-  const [showModelSelect, setShowModelSelect] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [nameError, setNameError] = useState("");
-  const [modelAliases, setModelAliases] = useState({});
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
-
-  // Use stable index-based IDs so duplicates and similar names are handled correctly
-  const modelItems = models.map((model, i) => ({ uid: `item-${i}`, model }));
-
-  const handleDragEnd = (event) => {
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const oldIndex = modelItems.findIndex((m) => m.uid === active.id);
-      const newIndex = modelItems.findIndex((m) => m.uid === over.id);
-      if (oldIndex !== -1 && newIndex !== -1) {
-        setModels((prev) => arrayMove(prev, oldIndex, newIndex));
-      }
-    }
-  };
-
-  const fetchModalData = async () => {
-    try {
-      const aliasesRes = await fetch("/api/models/alias");
-      if (!aliasesRes.ok) return;
-      const aliasesData = await aliasesRes.json();
-      setModelAliases(aliasesData.aliases || {});
-    } catch (error) {
-      console.error("Error fetching modal data:", error);
-    }
-  };
-
-  useEffect(() => {
-    if (isOpen) fetchModalData();
-  }, [isOpen]);
-
-  const validateName = (value) => {
-    if (!value.trim()) {
-      setNameError("Name is required");
-      return false;
-    }
-    if (!VALID_NAME_REGEX.test(value)) {
-      setNameError("Only letters, numbers, -, _ and . allowed");
-      return false;
-    }
-    setNameError("");
-    return true;
-  };
-
-  const handleNameChange = (e) => {
-    const value = e.target.value;
-    setName(value);
-    if (value) validateName(value);
-    else setNameError("");
-  };
-
-  const handleAddModel = (model) => {
-    if (!models.includes(model.value)) {
-      setModels([...models, model.value]);
-    }
-  };
-
-  const handleDeselectModel = (model) => {
-    setModels(models.filter((m) => m !== model.value));
-  };
-
-  const handleRemoveModel = (index) => {
-    setModels(models.filter((_, i) => i !== index));
-  };
-
-  const handleMoveUp = (index) => {
-    if (index === 0) return;
-    const newModels = [...models];
-    [newModels[index - 1], newModels[index]] = [newModels[index], newModels[index - 1]];
-    setModels(newModels);
-  };
-
-  const handleMoveDown = (index) => {
-    if (index === models.length - 1) return;
-    const newModels = [...models];
-    [newModels[index], newModels[index + 1]] = [newModels[index + 1], newModels[index]];
-    setModels(newModels);
-  };
-
-  const handleSave = async () => {
-    if (!isEdit && !validateName(name)) return;
-    setSaving(true);
-    await onSave({ ...(isEdit ? {} : { name: name.trim() }), displayName: displayName.trim() || null, models });
-    setSaving(false);
-  };
-
-  const isEdit = !!combo;
-
-  return (
-    <>
-      <Modal
-        isOpen={isOpen}
-        onClose={onClose}
-        title={isEdit ? "Edit Combo" : "Create Combo"}
-      >
-        <div className="flex flex-col gap-3">
-          {/* Name */}
-          <div>
-            <Input
-              label="Combo Name (routing ID)"
-              value={name}
-              onChange={handleNameChange}
-              placeholder="my-combo"
-              error={nameError}
-              readOnly={isEdit}
-              disabled={isEdit}
-            />
-            <p className="text-[10px] text-text-muted mt-0.5">
-              {isEdit ? "The routing ID is immutable and is copied into API requests unchanged." : "Only letters, numbers, -, _ and . allowed"}
-            </p>
-          </div>
-
-          <Input
-            label="Display Name (optional)"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            placeholder={isEdit ? combo.name : "Friendly combo label"}
-            maxLength={128}
-          />
-          <p className="-mt-2 text-[10px] text-text-muted">Display-only label, up to 128 characters. Leave empty to use the routing ID.</p>
-
-          {/* Models */}
-          <div>
-            <label className="text-sm font-medium mb-1.5 block">Models</label>
-
-            {models.length === 0 ? (
-              <div className="text-center py-4 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]">
-                <span className="material-symbols-outlined text-text-muted text-xl mb-1">layers</span>
-                <p className="text-xs text-text-muted">No models added yet</p>
-              </div>
-            ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} modifiers={[restrictToVerticalAxis, restrictToParentElement]}>
-              <SortableContext items={modelItems.map((m) => m.uid)} strategy={verticalListSortingStrategy}>
-                <div className="flex max-h-[55vh] min-w-0 flex-col gap-1 overflow-y-auto sm:max-h-[350px]">
-                  {modelItems.map(({ uid, model }, index) => (
-                    <ModelItem
-                      key={uid}
-                      id={uid}
-                      index={index}
-                      model={model}
-                      isFirst={index === 0}
-                      isLast={index === modelItems.length - 1}
-                      onEdit={(newVal) => {
-                        const updated = [...models];
-                        updated[index] = newVal;
-                        setModels(updated);
-                      }}
-                      onMoveUp={() => handleMoveUp(index)}
-                      onMoveDown={() => handleMoveDown(index)}
-                      onRemove={() => handleRemoveModel(index)}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
-            )}
-
-            {/* Add Model button */}
-            <button
-              onClick={() => setShowModelSelect(true)}
-              className="w-full mt-2 py-2 border border-dashed border-black/10 dark:border-white/10 rounded-lg text-xs text-primary font-medium hover:text-primary hover:border-primary/50 transition-colors flex items-center justify-center gap-1"
-            >
-              <span className="material-symbols-outlined text-[16px]">add</span>
-              Add Model
-            </button>
-          </div>
-
-          {/* Actions */}
-          <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-            <Button onClick={onClose} variant="ghost" fullWidth size="sm">
-              Cancel
-            </Button>
-            <Button
-              onClick={handleSave}
-              fullWidth
-              size="sm"
-              disabled={!name.trim() || !!nameError || saving}
-            >
-              {saving ? "Saving..." : isEdit ? "Save" : "Create"}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Model Select Modal */}
-      {showModelSelect && (
-        <ModelSelectModal
-          isOpen={showModelSelect}
-          onClose={() => setShowModelSelect(false)}
-          onSelect={handleAddModel}
-          onDeselect={handleDeselectModel}
-          activeProviders={activeProviders}
-          modelAliases={modelAliases}
-          title="Add Model to Combo"
-          kindFilter={kindFilter}
-          addedModelValues={models}
-          closeOnSelect={false}
-        />
-      )}
-    </>
   );
 }

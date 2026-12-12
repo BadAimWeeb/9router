@@ -62,7 +62,8 @@ function CollapsibleSection({ title, children, defaultOpen = false, icon = null 
       <button 
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between p-3 bg-black/[0.02] dark:bg-white/[0.02] hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors"
+        aria-expanded={isOpen}
+        className="w-full flex items-center justify-between p-3 lg-inset hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors"
       >
         <div className="flex items-center gap-2">
           {icon && <span className="material-symbols-outlined text-[18px] text-text-muted">{icon}</span>}
@@ -83,6 +84,11 @@ function CollapsibleSection({ title, children, defaultOpen = false, icon = null 
       )}
     </div>
   );
+}
+
+function withoutRetainedPayload(detail) {
+  const { request, originalRequest, providerRequest, providerResponse, response, pxpipe, promptRetentionExpiresAt, ...metadata } = detail;
+  return metadata;
 }
 
 export default function RequestDetailsTab() {
@@ -148,8 +154,21 @@ export default function RequestDetailsTab() {
     fetchDetails();
   }, [fetchDetails]);
 
+  const retentionExpiresAt = selectedDetail?.promptRetentionExpiresAt;
+  useEffect(() => {
+    if (!isDrawerOpen || !retentionExpiresAt) return;
+    const timer = setTimeout(() => {
+      setSelectedDetail((current) => current?.promptRetentionExpiresAt === retentionExpiresAt
+        ? withoutRetainedPayload(current)
+        : current);
+    }, Math.max(0, new Date(retentionExpiresAt).getTime() - Date.now()));
+    return () => clearTimeout(timer);
+  }, [isDrawerOpen, retentionExpiresAt]);
+
   const handleViewDetail = (detail) => {
-    setSelectedDetail(detail);
+    setSelectedDetail(detail.promptRetentionExpiresAt && new Date(detail.promptRetentionExpiresAt).getTime() <= Date.now()
+      ? withoutRetainedPayload(detail)
+      : detail);
     setIsDrawerOpen(true);
   };
 
@@ -339,7 +358,7 @@ export default function RequestDetailsTab() {
 
       <Drawer
         isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
+        onClose={() => { setIsDrawerOpen(false); setSelectedDetail(null); }}
         title="Request Details"
         width="xxl"
       >
@@ -432,7 +451,7 @@ export default function RequestDetailsTab() {
               )}
             </div>
 
-            {selectedDetail.pxpipe && (
+            {retentionExpiresAt && selectedDetail.pxpipe && (
               <div className="rounded-lg border border-black/5 dark:border-white/5 p-4">
                 <div className="flex items-center gap-2 mb-2">
                   <span className="material-symbols-outlined text-[18px] text-text-muted">image</span>
@@ -474,19 +493,11 @@ export default function RequestDetailsTab() {
               </div>
             )}
 
-            <div className="space-y-4">
-              <PromptChatView request={selectedDetail.request} translatedRequest={selectedDetail.providerRequest} originalRequest={selectedDetail.originalRequest} />
-
-              {selectedDetail.providerRequest && (
-                <CollapsibleSection title="1. Provider Request (Translated)" icon="translate">
-                  <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                    {JSON.stringify(selectedDetail.providerRequest, null, 2)}
-                  </pre>
-                </CollapsibleSection>
-              )}
+            {retentionExpiresAt && <div className="space-y-4">
+              <PromptChatView key={selectedDetail.id} request={selectedDetail.request} translatedRequest={selectedDetail.providerRequest} originalRequest={selectedDetail.originalRequest} />
 
               {selectedDetail.providerResponse && (
-                <CollapsibleSection title="2. Provider Response (Raw)" icon="data_object">
+                <CollapsibleSection title="Provider Response (Raw)" icon="data_object">
                   <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
                     {typeof selectedDetail.providerResponse === 'object'
                       ? JSON.stringify(selectedDetail.providerResponse, null, 2)
@@ -496,7 +507,7 @@ export default function RequestDetailsTab() {
                 </CollapsibleSection>
               )}
               
-              <CollapsibleSection title="3. Client Response (Final)" defaultOpen={true} icon="output">
+              <CollapsibleSection title="Client Response (Final)" defaultOpen={true} icon="output">
                 {selectedDetail.response?.thinking && (
                   <div className="mb-4">
                     <h4 className="font-semibold text-text-main mb-2 flex items-center gap-2 text-xs uppercase tracking-wide opacity-70">
@@ -504,7 +515,7 @@ export default function RequestDetailsTab() {
                       Thinking Process
                     </h4>
                     <pre className="max-h-[200px] max-w-full overflow-auto rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100 sm:p-4">
-                      {selectedDetail.response.thinking}
+                      {typeof selectedDetail.response.thinking === "string" ? selectedDetail.response.thinking : JSON.stringify(selectedDetail.response.thinking, null, 2)}
                     </pre>
                   </div>
                 )}
@@ -513,10 +524,12 @@ export default function RequestDetailsTab() {
                   Content
                 </h4>
                 <pre className="max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4">
-                  {selectedDetail.response?.content || "[No content]"}
+                  {typeof selectedDetail.response?.content === "string"
+                    ? selectedDetail.response.content
+                    : JSON.stringify(selectedDetail.response?.content ?? selectedDetail.response, null, 2)}
                 </pre>
               </CollapsibleSection>
-            </div>
+            </div>}
           </div>
         )}
       </Drawer>

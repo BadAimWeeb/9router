@@ -38,6 +38,9 @@ export async function GET() {
           ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
           caps: {
             vision: c.vision,
+            pdf: c.pdf,
+            audioInput: c.audioInput,
+            videoInput: c.videoInput,
             search: c.search,
             reasoning: c.reasoning,
             contextWindow: c.contextWindow,
@@ -78,6 +81,9 @@ export async function GET() {
         ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
         caps: {
           vision: c.vision,
+          pdf: c.pdf,
+          audioInput: c.audioInput,
+          videoInput: c.videoInput,
           search: c.search,
           reasoning: c.reasoning,
           contextWindow: c.contextWindow,
