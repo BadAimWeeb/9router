@@ -76,7 +76,7 @@ export default {
     { id: "dall-e-3", name: "DALL-E 3", params: ["size","quality","style","response_format"], kind: "image" },
     { id: "dall-e-2", name: "DALL-E 2", params: ["n","size","response_format"], kind: "image" },
   ],
-  serviceKinds: ["llm","embedding","tts","stt","image","imageToText","webSearch","realtime"],
+  serviceKinds: ["llm","embedding","tts","stt","image","imageToText","webSearch","realtime","batch"],
   ttsConfig: {
     baseUrl: "https://api.openai.com/v1/audio/speech",
     authType: "apikey",

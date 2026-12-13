@@ -13,14 +13,13 @@ import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
-const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "realtime", "systemone"];
+const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "realtime", "batch", "systemone"];
 // Combined entry: webSearch + webFetch share one page at /dashboard/media-providers/web
 const COMBINED_WEB_ITEM = { id: "web", label: "Web Fetch & Search", icon: "travel_explore", href: "/dashboard/media-providers/web" };
 
 const navItems = [
   { href: "/dashboard/endpoint", label: "Endpoint & Key", icon: "api" },
   { href: "/dashboard/model-groups", label: "Model Groups", icon: "folder_shared" },
-  { href: "/dashboard/batches", label: "Batch Jobs", icon: "batch_prediction" },
   { href: "/dashboard/providers", label: "Providers", icon: "dns" },
   { href: "/dashboard/browser", label: "Browser Workspace", icon: "language" },
   // { href: "/dashboard/basic-chat", label: "Basic Chat", icon: "chat" }, // Hidden

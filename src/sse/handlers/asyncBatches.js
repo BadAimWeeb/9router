@@ -1,42 +1,34 @@
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
-import { getComboByName, getProviderConnections } from "@/lib/db/index.js";
+import { getProviderConnections } from "@/lib/db/index.js";
 import { resolveOpenRouterBatchCatalog } from "open-sse/services/openrouterCatalog.js";
 import { openAiBatchModels } from "../services/openAiBatchModels.js";
-import { resolveModelAlias } from "../services/model.js";
+import { readBatchResults } from "./batchResults.js";
 import {
-  asyncError,
-  asyncJson,
-  asyncResourceConnection,
-  authenticateAsync,
-  authorizeAsyncSubmission,
-  deleteAsyncResource,
-  listAsyncResources,
-  loadAsyncResource,
-  requestAsyncUpstream,
-  saveAsyncResource,
-  selectAsyncConnection,
+  asyncError, asyncJson, asyncResourceConnection, authenticateAsync,
+  authorizeAsyncSubmission, deleteAsyncResource, listAsyncResources, loadAsyncResource,
+  requestAsyncUpstream, saveAsyncResource, selectAsyncConnection,
 } from "../services/asyncProvider.js";
 
 const OPENAI = "openai";
 const OPENROUTER = "openrouter";
+const PROVIDERS = [OPENAI, OPENROUTER];
 const MAX_BATCH_BYTES = 64 * 1024 * 1024;
 const MAX_ROW_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 50_000;
-const OPENAI_ENDPOINTS = new Set([
-  "/v1/responses", "/v1/chat/completions", "/v1/embeddings", "/v1/completions",
-  "/v1/moderations", "/v1/images/generations", "/v1/images/edits",
-]);
-const OPENROUTER_ENDPOINTS = new Set([
-  "/v1/responses", "/v1/chat/completions", "/v1/embeddings", "/v1/messages",
-  "/v1/images/generations", "/v1/audio/transcriptions",
+const RESPONSES = "/v1/responses";
+const CHAT = "/v1/chat/completions";
+const IMAGES = "/v1/images/generations";
+const TRANSCRIPTIONS = "/v1/audio/transcriptions";
+const TEXT_ENDPOINTS = [RESPONSES, CHAT];
+const ROUTER_ENDPOINTS = new Map([
+  ["text", TEXT_ENDPOINTS],
+  ["embeddings", ["/v1/embeddings"]],
+  ["image", [IMAGES]],
+  ["transcription", [TRANSCRIPTIONS]],
 ]);
 const BATCH_STATUSES = new Set(["validating", "in_progress", "finalizing", "completed", "failed", "expired", "cancelling", "cancelled"]);
-const MODEL_SLUG = /^[a-z0-9][a-z0-9_.-]{0,199}$/i;
 const ROUTER_SLUG = /^[a-z0-9][a-z0-9_.-]{0,99}\/[a-z0-9][a-z0-9_.-]{0,199}$/i;
-const RESERVED_MODEL_NAMES = new Set(Object.getOwnPropertyNames(Object.prototype));
-const OPENROUTER_ROUTING_MODELS = new Set(["openrouter/auto", "openrouter/free"]);
 const RESOURCE_ID = /^[a-z0-9_-]{1,256}$/i;
-const OPENAI_ROW_KEYS = new Set(["custom_id", "method", "url", "body"]);
 const ACCOUNT_REFERENCES = new Set([
   "file_id", "file_ids", "vector_store_id", "vector_store_ids", "previous_response_id", "conversation",
   "conversation_id", "container_id", "skill_id", "connector_id", "item_id", "response_id",
@@ -44,44 +36,54 @@ const ACCOUNT_REFERENCES = new Set([
 const MEDIA_URLS = new Set(["image_url", "file_url", "audio_url", "video_url", "mask_url"]);
 const EXTERNAL_TYPES = new Set(["mcp", "item_reference", "file_search", "skill_reference", "code_interpreter", "computer_use_preview"]);
 const SCHEMA_KEYS = new Set(["metadata", "parameters", "schema", "input_schema", "json_schema"]);
+const REQUEST_KEYS = new Set(["model", "requests"]);
+const ROW_KEYS = new Set(["custom_id", "body"]);
 
-const TEXT_BATCH_ENDPOINTS = ["/v1/responses", "/v1/chat/completions"];
-const ROUTER_BATCH_ENDPOINTS_BY_OUTPUT = new Map([
-  ["text", [...TEXT_BATCH_ENDPOINTS, "/v1/messages"]],
-  ["embeddings", ["/v1/embeddings"]],
-  ["image", ["/v1/images/generations"]],
-  ["transcription", ["/v1/audio/transcriptions"]],
-]);
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const validId = (id) => typeof id === "string" && RESOURCE_ID.test(id);
+const badRequest = (message) => asyncError(400, message);
+const tooLarge = () => asyncError(413, "Batch payload or request row exceeds the gateway size limit.");
+const invalidUpstream = () => asyncError(502, "The upstream provider returned an invalid resource.");
 
-async function loadBatchModels(request, auth, provider) {
-  let models;
-  if (provider === OPENAI) {
-    const connection = await selectAsyncConnection(auth, provider);
-    if (connection instanceof Response) return null;
-    const response = await requestAsyncUpstream(request, connection, "/models");
-    if (!response.ok) return null;
-    const catalog = await response.json();
-    if (!Array.isArray(catalog?.data)) return null;
-    const visible = new Set(catalog.data.map((model) => model?.id));
-    models = openAiBatchModels.filter(({ id }) => visible.has(id)).map(({ id, name, endpoints = TEXT_BATCH_ENDPOINTS }) => ({ id, name, endpoints }));
-  } else {
-    const connections = await getProviderConnections({ provider, isActive: true });
-    if (!connections.some(({ authType, apiKey }) => authType === "apikey" && apiKey)) return null;
-    models = [];
-    for (const model of await resolveOpenRouterBatchCatalog()) {
-      const id = model.id.slice(0, -":batch".length);
-      if (!ROUTER_SLUG.test(id) || !Array.isArray(model.endpoints) || !model.endpoints.includes("/api/v1/batches")) continue;
-      const outputs = model.architecture?.output_modalities;
-      if (!Array.isArray(outputs)) continue;
-      const endpoints = [...new Set(outputs.flatMap((output) => ROUTER_BATCH_ENDPOINTS_BY_OUTPUT.get(output) ?? []))];
-      if (endpoints.length) models.push({ id, name: typeof model.name === "string" ? model.name : id, endpoints });
-    }
+async function routerModels() {
+  const models = [];
+  for (const entry of await resolveOpenRouterBatchCatalog()) {
+    const id = entry.id.slice(0, -":batch".length);
+    if (!ROUTER_SLUG.test(id) || !Array.isArray(entry.endpoints) || !entry.endpoints.includes("/api/v1/batches")) continue;
+    const outputs = entry.architecture?.output_modalities;
+    if (!Array.isArray(outputs)) continue;
+    const endpoints = [...new Set(outputs.flatMap((output) => ROUTER_ENDPOINTS.get(output) ?? []))];
+    if (endpoints.length) models.push({ id, name: typeof entry.name === "string" ? entry.name : id, endpoints });
   }
-  const allowed = [];
-  for (const model of models) {
-    if (!(await authorizeAsyncSubmission(auth, provider, model.id))) allowed.push({ ...model, provider });
-  }
-  return allowed;
+  return models;
+}
+
+function openAiTarget(id) {
+  const model = openAiBatchModels.find((entry) => entry.id === id);
+  return model && { ...model, endpoints: model.endpoints ?? TEXT_ENDPOINTS };
+}
+
+async function loadCatalog(request, provider) {
+  if (!PROVIDERS.includes(provider)) return null;
+  const connection = (await getProviderConnections({ provider, isActive: true }))
+    .find((entry) => entry.authType === "apikey" && entry.apiKey);
+  if (!connection) return null;
+  if (provider === OPENROUTER) return routerModels();
+  const response = await requestAsyncUpstream(request, connection, "/models");
+  if (!response.ok) return null;
+  const catalog = await response.json();
+  if (!Array.isArray(catalog?.data)) return null;
+  const visible = new Set(catalog.data.map((model) => model?.id));
+  return openAiBatchModels.filter(({ id }) => visible.has(id));
+}
+
+function catalogEntry(provider, { id, name }) {
+  return { id: `${provider}/${id}`, name, provider };
+}
+
+export async function loadBatchModelCatalog(request, provider) {
+  const models = await loadCatalog(request, provider);
+  return models?.map((model) => ({ ...catalogEntry(provider, model), supportsTextInput: (model.endpoints ?? TEXT_ENDPOINTS).includes(RESPONSES) })) ?? null;
 }
 
 export async function handleBatchModels(request) {
@@ -89,77 +91,37 @@ export async function handleBatchModels(request) {
   if (auth instanceof Response) return auth;
   const denied = await authorizeAsyncSubmission(auth, OPENAI);
   if (denied) return denied;
-  const providers = [OPENAI, OPENROUTER];
-  const catalogs = await Promise.allSettled(providers.map((provider) => loadBatchModels(request, auth, provider)));
+  const catalogs = await Promise.allSettled(PROVIDERS.map((provider) => loadCatalog(request, provider)));
   const data = [];
   const unavailable = [];
   for (const [index, catalog] of catalogs.entries()) {
-    if (catalog.status === "fulfilled" && catalog.value) data.push(...catalog.value);
-    else unavailable.push(providers[index]);
+    const provider = PROVIDERS[index];
+    if (catalog.status !== "fulfilled" || !catalog.value) {
+      unavailable.push(provider);
+      continue;
+    }
+    for (const model of catalog.value) {
+      if (!(await authorizeAsyncSubmission(auth, provider, model.id))) data.push(catalogEntry(provider, model));
+    }
   }
   return asyncJson({ object: "list", data, unavailable });
 }
 
-const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const validId = (id) => typeof id === "string" && RESOURCE_ID.test(id);
-const query = (request) => new URL(request.url).searchParams;
-const badRequest = (message) => asyncError(400, message);
-const tooLarge = () => asyncError(413, "Batch payload or request row exceeds the gateway size limit.");
-const invalidUpstream = () => asyncError(502, "The upstream provider returned an invalid resource.");
-
-// Enforce the actual bytes before the multipart or JSON consumer buffers them.
-async function parseBounded(request, format, limit) {
-  if (Number(request.headers.get("content-length")) > limit) return tooLarge();
+async function parseBounded(request) {
+  if (Number(request.headers.get("content-length")) > MAX_BATCH_BYTES) return tooLarge();
   let bytes = 0;
-  let exceeded = false;
   const body = request.body?.pipeThrough(new TransformStream({
     transform(chunk, controller) {
       bytes += chunk.byteLength;
-      if (bytes > limit) {
-        exceeded = true;
-        controller.error(new RangeError("Batch payload too large"));
-      } else {
-        controller.enqueue(chunk);
-      }
+      if (bytes > MAX_BATCH_BYTES) controller.error(new RangeError("Batch payload too large"));
+      else controller.enqueue(chunk);
     },
   }));
   try {
-    const contentType = request.headers.get("content-type");
-    const response = new Response(body, { headers: contentType ? { "Content-Type": contentType } : undefined });
-    return { value: format === "json" ? await response.json() : await response.formData() };
+    return await new Response(body).json();
   } catch {
-    return exceeded ? tooLarge() : badRequest(`Invalid ${format === "json" ? "JSON" : "multipart"} batch request.`);
+    return bytes > MAX_BATCH_BYTES ? tooLarge() : badRequest("Invalid JSON batch request.");
   }
-}
-
-function readExpiration(anchor, seconds) {
-  const value = typeof seconds === "string" && /^\d+$/.test(seconds) ? Number(seconds) : seconds;
-  return anchor === "created_at" && Number.isInteger(value) && value >= 3600 && value <= 2592000
-    ? { anchor, seconds: value } : null;
-}
-
-// The shape of a native batch fixes the provider. Bare OpenAI ids must not
-// inherit chat's Codex fallback, and OpenRouter's author/model is a native slug.
-async function resolveBatchModel(provider, requested, cache) {
-  if (typeof requested !== "string" || !requested || requested.length > 320 ||
-      requested.split("/").some((segment) => RESERVED_MODEL_NAMES.has(segment))) return null;
-  if (!cache.has(requested)) {
-    let model = null;
-    if (requested.includes("/")) {
-      const prefixed = requested.startsWith(`${provider}/`);
-      model = prefixed && (provider === OPENAI || requested.indexOf("/", provider.length + 1) !== -1)
-        ? requested.slice(provider.length + 1) : requested;
-    } else if (!(await getComboByName(requested))) {
-      const alias = await resolveModelAlias(requested);
-      if (!alias) model = requested;
-      else if (alias.provider === provider && !alias.upstreamProvider) model = alias.model;
-    }
-    const valid = provider === OPENAI ? MODEL_SLUG : ROUTER_SLUG;
-    cache.set(requested, typeof model === "string" && valid.test(model) &&
-      !model.split("/").some((segment) => RESERVED_MODEL_NAMES.has(segment)) &&
-      (provider !== OPENROUTER || !OPENROUTER_ROUTING_MODELS.has(model.toLowerCase())) ? model : null);
-  }
-  return cache.get(requested);
 }
 
 function safeMediaUrl(value, provider) {
@@ -169,7 +131,7 @@ function safeMediaUrl(value, provider) {
   if (provider === OPENAI) return false;
   try {
     const parsed = new URL(url);
-    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname || parsed.username || parsed.password) return false;
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) return false;
     assertPublicUrl(parsed);
     return true;
   } catch {
@@ -177,13 +139,12 @@ function safeMediaUrl(value, provider) {
   }
 }
 
-// The configured API account may be shared by several gateway keys. Never let
-// a row fetch account-scoped resources by raw upstream id or send hosted tools
-// to a client-chosen server. URLs in ordinary prompts and schemas are just data.
+// A Batch connection can be shared by multiple gateway keys. Only inline
+// inference is permitted; references to the upstream account aren't portable.
 function safeInferenceBody(body, provider, endpoint) {
-  if (body.stream || body.models != null || body.route != null || body.provider != null || body.preset != null ||
-      body.background || body.background_options != null || (endpoint === "/v1/responses" && body.prompt != null)) return false;
-  if (provider === OPENROUTER && endpoint === "/v1/audio/transcriptions" && !safeMediaUrl(body.input_audio?.url, provider)) return false;
+  if (["model", "models", "route", "provider", "preset", "background", "background_options", "store"].some((key) => body[key] != null) ||
+      body.stream || (endpoint === RESPONSES && (body.prompt != null || body.reasoning?.experimental?.persistent !== undefined))) return false;
+  if (endpoint === TRANSCRIPTIONS && !safeMediaUrl(body.input_audio?.url, provider)) return false;
   const pending = [body];
   while (pending.length) {
     const item = pending.pop();
@@ -203,301 +164,144 @@ function safeInferenceBody(body, provider, endpoint) {
   return true;
 }
 
-function serializeRow(row) {
-  try {
-    return JSON.stringify(row);
-  } catch (error) {
-    // JSON.parse can accept nesting deeper than JSON.stringify can re-encode.
-    if (error instanceof RangeError) return null;
-    throw error;
-  }
+function inferenceEndpoint(endpoints, body) {
+  if (Array.isArray(body.messages)) return endpoints.includes(CHAT) ? CHAT : null;
+  if (typeof body.prompt === "string") return endpoints.includes(IMAGES) ? IMAGES : null;
+  if (endpoints.includes(RESPONSES)) return RESPONSES;
+  return endpoints.length === 1 ? endpoints[0] : null;
 }
 
-function uniqueCustomId(row, seen) {
-  if (!isObject(row) || typeof row.custom_id !== "string" || !row.custom_id.trim() || seen.has(row.custom_id)) return false;
-  seen.add(row.custom_id);
-  return true;
-}
-
-async function normalizeJsonl(file) {
-  const bytes = Buffer.from(await file.arrayBuffer());
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function encodeRows(requests, provider, target) {
   const seen = new Set();
-  const models = new Map();
   const lines = [];
-  let outputBytes = 0;
+  let bytes = 0;
   let endpoint;
-  let model;
-  for (let start = 0; start < bytes.length;) {
-    const newline = bytes.indexOf(10, start);
-    const end = newline === -1 ? bytes.length : newline;
-    if (end - start > MAX_ROW_BYTES || seen.size >= MAX_ROWS) return tooLarge();
-    let row;
-    try {
-      row = JSON.parse(decoder.decode(bytes.subarray(start, end)));
-    } catch {
-      return badRequest("Every line of a batch file must be a UTF-8 JSON object.");
+  for (const row of requests) {
+    if (!isObject(row) || Object.keys(row).some((key) => !ROW_KEYS.has(key)) ||
+        typeof row.custom_id !== "string" || !row.custom_id.trim() || seen.has(row.custom_id) || !isObject(row.body)) {
+      return badRequest("Every Batch row requires a unique custom_id and an inference body.");
     }
-    start = end + 1;
-    if (!uniqueCustomId(row, seen) || Object.keys(row).some((key) => !OPENAI_ROW_KEYS.has(key)) ||
-        row.method !== "POST" || !OPENAI_ENDPOINTS.has(row.url) || !isObject(row.body)) {
-      return badRequest("Every batch file row requires a unique custom_id, POST, a supported endpoint, and a request body.");
+    const next = inferenceEndpoint(target.endpoints, row.body);
+    if (!next || (endpoint && endpoint !== next) || !safeInferenceBody(row.body, provider, next)) {
+      return badRequest("Batch rows must use one supported inference format, without per-row routing or stored resources.");
     }
-    if (!safeInferenceBody(row.body, OPENAI, row.url)) return badRequest("Batch rows cannot stream or reference external or account-scoped resources.");
-    const target = await resolveBatchModel(OPENAI, row.body.model, models);
-    if (!target || (model !== undefined && target !== model) || (endpoint !== undefined && row.url !== endpoint)) {
-      return badRequest("Every batch file row must target the same native OpenAI endpoint and model; model combos are not supported.");
+    endpoint = next;
+    seen.add(row.custom_id);
+    const body = endpoint === RESPONSES ? { ...row.body, store: false } : row.body;
+    const native = provider === OPENAI
+      ? { custom_id: row.custom_id, method: "POST", url: endpoint, body: { ...body, model: target.id } }
+      : { custom_id: row.custom_id, body };
+    let line;
+    try { line = JSON.stringify(native); } catch (error) {
+      if (error instanceof RangeError) return tooLarge();
+      throw error;
     }
-    endpoint = row.url;
-    model = target;
-    row.body.model = model;
-    // Re-serialize the parsed object, never forward ambiguous duplicate keys.
-    const serialized = serializeRow(row);
-    if (serialized === null) return tooLarge();
-    const size = Buffer.byteLength(serialized);
-    outputBytes += size + 1;
-    if (size > MAX_ROW_BYTES || outputBytes > MAX_BATCH_BYTES) return tooLarge();
-    lines.push(serialized, "\n");
+    const size = Buffer.byteLength(line);
+    bytes += size + 1;
+    if (size > MAX_ROW_BYTES || bytes > MAX_BATCH_BYTES) return tooLarge();
+    lines.push(line);
   }
-  if (!model) return badRequest("The batch file must contain at least one request.");
-  return { content: new Blob(lines, { type: "application/jsonl" }), endpoint, model };
+  return { endpoint, lines, bytes };
 }
 
 async function upstreamObject(response, expectedId) {
   if (!response.ok) return response;
   const value = await response.json().catch(() => null);
-  if (!isObject(value) || !validId(value.id) || (expectedId !== undefined && value.id !== expectedId)) return invalidUpstream();
-  return value;
+  return isObject(value) && validId(value.id) && (expectedId === undefined || value.id === expectedId) ? value : invalidUpstream();
 }
 
-export async function handleBatchFileUpload(request) {
-  const auth = await authenticateAsync(request);
-  if (auth instanceof Response) return auth;
-  const denied = await authorizeAsyncSubmission(auth, OPENAI);
-  if (denied) return denied;
-  if (!/^multipart\/form-data\s*;/i.test(request.headers.get("content-type") || "")) return badRequest("Upload a multipart JSONL batch file.");
-  const parsed = await parseBounded(request, "multipart", MAX_BATCH_BYTES + 1024 * 1024);
-  if (parsed instanceof Response) return parsed;
-  const form = parsed.value;
-  const files = form.getAll("file");
-  const purposes = form.getAll("purpose");
-  const file = files[0];
-  if (purposes.length !== 1 || purposes[0] !== "batch" || files.length !== 1 || typeof file === "string" || !/\.jsonl$/i.test(file.name)) {
-    return badRequest('Upload one .jsonl file with purpose "batch".');
-  }
-  if (file.size > MAX_BATCH_BYTES) return tooLarge();
-  const anchors = form.getAll("expires_after[anchor]");
-  const seconds = form.getAll("expires_after[seconds]");
-  const expiration = readExpiration(anchors[0], seconds[0]);
-  if ((anchors.length || seconds.length) && (anchors.length !== 1 || seconds.length !== 1 || !expiration)) {
-    return badRequest("Invalid file expiration policy.");
-  }
-  const normalized = await normalizeJsonl(file);
-  if (normalized instanceof Response) return normalized;
-  const { content, endpoint, model } = normalized;
-  const selectedModels = form.getAll("model");
-  const selectedEndpoints = form.getAll("endpoint");
-  if (selectedModels.length || selectedEndpoints.length) {
-    if (selectedModels.length !== 1 || selectedEndpoints.length !== 1 || selectedModels[0] !== model || selectedEndpoints[0] !== endpoint) {
-      return badRequest("Batch file rows must match the selected model and endpoint.");
-    }
-  }
-  const connection = await selectAsyncConnection(auth, OPENAI, model);
-  if (connection instanceof Response) return connection;
-  const body = new FormData();
-  body.set("purpose", "batch");
-  body.set("file", content, file.name);
-  if (expiration) {
-    body.set("expires_after[anchor]", expiration.anchor);
-    body.set("expires_after[seconds]", String(expiration.seconds));
-  }
-  const response = await requestAsyncUpstream(request, connection, "/files", { method: "POST", body });
-  const value = await upstreamObject(response);
-  if (value instanceof Response) return value;
-  const resource = await saveAsyncResource(auth, "file", connection, value.id, { endpoint, model });
-  return asyncJson({ ...value, id: resource.id }, response.status);
+function publicBatch(resource, value) {
+  return {
+    id: resource.id,
+    object: "batch",
+    model: resource.metadata.model ?? null,
+    status: value.status,
+    created_at: value.created_at ?? resource.createdAt,
+    request_counts: value.request_counts ?? null,
+  };
 }
 
-async function rewriteBatch(auth, connection, resource, value) {
-  const batch = { ...value, id: resource.id };
-  if (resource.provider === OPENAI) {
-    batch.input_file_id = resource.metadata.inputFileId;
-    for (const key of ["output_file_id", "error_file_id"]) {
-      if (value[key] == null) continue;
-      if (!validId(value[key])) return invalidUpstream();
-      batch[key] = (await saveAsyncResource(auth, "file", connection, value[key])).id;
-    }
-  }
-  return batch;
-}
-
-async function submitBatch(request, auth, connection, body, metadata, headers) {
-  const response = await requestAsyncUpstream(request, connection, "/batches", { method: "POST", body, headers });
-  const value = await upstreamObject(response);
-  if (value instanceof Response) return value;
-  const resource = await saveAsyncResource(auth, "batch", connection, value.id, metadata);
-  const batch = await rewriteBatch(auth, connection, resource, value);
-  return batch instanceof Response ? batch : asyncJson(batch, response.status);
-}
-
-async function submitOpenAi(request, auth, body) {
-  if (!validId(body.input_file_id) || !OPENAI_ENDPOINTS.has(body.endpoint) || body.completion_window !== "24h") {
-    return badRequest("An uploaded batch input file, a supported endpoint, and completion_window of 24h are required.");
-  }
-  const file = await loadAsyncResource(auth, "file", body.input_file_id);
+async function createOpenAiBatch(request, connection, { endpoint, lines }) {
+  const upload = new FormData();
+  upload.set("purpose", "batch");
+  upload.set("expires_after[anchor]", "created_at");
+  upload.set("expires_after[seconds]", "604800");
+  upload.set("file", new Blob([lines.join("\n"), "\n"], { type: "application/jsonl" }), "batch.jsonl");
+  const file = await upstreamObject(await requestAsyncUpstream(request, connection, "/files", { method: "POST", body: upload }));
   if (file instanceof Response) return file;
-  const { endpoint, model } = file.metadata;
-  if (file.provider !== OPENAI || !model || endpoint !== body.endpoint) {
-    return badRequest("The file is not a batch input file for the requested endpoint.");
-  }
-  const denied = await authorizeAsyncSubmission(auth, OPENAI, model);
-  if (denied) return denied;
-  const connection = await asyncResourceConnection(file);
-  if (connection instanceof Response) return connection;
-  const payload = { input_file_id: file.upstreamId, endpoint, completion_window: body.completion_window };
-  if (body.metadata !== undefined) payload.metadata = body.metadata;
-  if (body.output_expires_after !== undefined) {
-    const expiration = readExpiration(body.output_expires_after?.anchor, body.output_expires_after?.seconds);
-    if (!expiration) return badRequest("Invalid output file expiration policy.");
-    payload.output_expires_after = expiration;
-  }
-  return submitBatch(request, auth, connection, payload, { inputFileId: file.id });
+  return requestAsyncUpstream(request, connection, "/batches", { method: "POST", body: {
+    input_file_id: file.id, endpoint, completion_window: "24h",
+  } });
 }
 
-function providerPreferences(preferences) {
-  if (!isObject(preferences) || Object.keys(preferences).some((key) => key !== "only" && key !== "allow_fallbacks")) return null;
-  const { only, allow_fallbacks } = preferences;
-  if (only !== undefined && (!Array.isArray(only) || only.some((item) => typeof item !== "string")) ||
-      allow_fallbacks !== undefined && typeof allow_fallbacks !== "boolean") return null;
-  return { only, allow_fallbacks };
-}
-
-async function submitOpenRouter(request, auth, body) {
-  const { endpoint, requests, completion_window } = body;
-  if (body.callback_url !== undefined) return badRequest("OpenRouter batch callbacks are not supported; poll the batch instead.");
-  if (body.input !== undefined || !OPENROUTER_ENDPOINTS.has(endpoint) || !Array.isArray(requests) || !requests.length ||
-      (completion_window !== undefined && completion_window !== "24h")) {
-    return badRequest("OpenRouter batches require a supported endpoint and inline requests; external batch inputs are not supported.");
-  }
-  if (requests.length > MAX_ROWS) return tooLarge();
-  const models = new Map();
-  const model = await resolveBatchModel(OPENROUTER, body.model, models);
-  if (!model) return badRequest("OpenRouter batches require a native author/model slug or an alias for one; model combos are not supported.");
-  const seen = new Set();
-  const serializedRows = [];
-  let rowBytes = 0;
-  for (const row of requests) {
-    if (!uniqueCustomId(row, seen) || !isObject(row.body) || row.url !== undefined && row.url !== endpoint ||
-        row.endpoint !== undefined && row.endpoint !== endpoint || row.method !== undefined && row.method !== "POST" ||
-        !safeInferenceBody(row.body, OPENROUTER, endpoint)) {
-      return badRequest("Every inline batch row requires a unique custom_id, the batch endpoint, and a non-streaming body without account-scoped references.");
-    }
-    if (row.body.model !== undefined) {
-      if (await resolveBatchModel(OPENROUTER, row.body.model, models) !== model) return badRequest("Every inline batch row must target the batch model.");
-      row.body.model = model;
-    }
-    const serialized = serializeRow({ custom_id: row.custom_id, body: row.body });
-    if (serialized === null) return tooLarge();
-    const size = Buffer.byteLength(serialized);
-    rowBytes += size + 1;
-    if (size > MAX_ROW_BYTES || rowBytes > MAX_BATCH_BYTES) return tooLarge();
-    serializedRows.push(serialized);
-  }
-  const provider = body.provider === undefined ? undefined : providerPreferences(body.provider);
-  if (provider === null) return badRequest("Invalid OpenRouter batch provider preferences.");
+async function createRouterBatch(request, connection, model, { endpoint, lines, bytes }) {
   // OpenRouter's streaming parser requires routing fields before requests.
-  const routing = JSON.stringify({ endpoint, model, provider, completion_window });
-  const prefix = `${routing.slice(0, -1)},"requests":[`;
-  if (rowBytes + Buffer.byteLength(prefix) + 1 > MAX_BATCH_BYTES) return tooLarge();
-  const connection = await selectAsyncConnection(auth, OPENROUTER, model);
-  if (connection instanceof Response) return connection;
-  const payload = `${prefix}${serializedRows.join(",")}]}`;
-  return submitBatch(request, auth, connection, payload, undefined, { "Content-Type": "application/json" });
+  const prefix = `${JSON.stringify({ endpoint, model }).slice(0, -1)},"requests":[`;
+  if (bytes + Buffer.byteLength(prefix) + 1 > MAX_BATCH_BYTES) return tooLarge();
+  return requestAsyncUpstream(request, connection, "/batches", {
+    method: "POST", body: `${prefix}${lines.join(",")}]}`, headers: { "Content-Type": "application/json" },
+  });
 }
 
 export async function handleBatchSubmit(request) {
   const auth = await authenticateAsync(request);
   if (auth instanceof Response) return auth;
-  if (auth.key.limit) return authorizeAsyncSubmission(auth, OPENAI);
-  const parsed = await parseBounded(request, "json", MAX_BATCH_BYTES);
-  if (parsed instanceof Response) return parsed;
-  const body = parsed.value;
-  if (!isObject(body) || (body.input_file_id === undefined) === (body.requests === undefined)) {
-    return badRequest("Supply either an OpenAI input_file_id or OpenRouter inline requests.");
+  const denied = await authorizeAsyncSubmission(auth, OPENAI);
+  if (denied) return denied;
+  const body = await parseBounded(request);
+  if (body instanceof Response) return body;
+  if (!isObject(body) || Object.keys(body).some((key) => !REQUEST_KEYS.has(key)) || typeof body.model !== "string" ||
+      !Array.isArray(body.requests) || !body.requests.length) return badRequest("Supply a Batch model ID and a non-empty requests array.");
+  if (body.requests.length > MAX_ROWS) return tooLarge();
+  const split = body.model.indexOf("/");
+  const provider = body.model.slice(0, split);
+  const id = body.model.slice(split + 1);
+  if (split < 1 || !PROVIDERS.includes(provider) || !id) return badRequest("Use a provider-qualified model ID from /v1/batches/models.");
+  const access = await authorizeAsyncSubmission(auth, provider, id);
+  if (access) return access;
+  let target;
+  try {
+    target = provider === OPENAI ? openAiTarget(id) : (await routerModels()).find((model) => model.id === id);
+  } catch {
+    return asyncError(503, "The upstream Batch model catalog is unavailable.");
   }
-  return body.input_file_id !== undefined ? submitOpenAi(request, auth, body) : submitOpenRouter(request, auth, body);
-}
-
-async function readResource(request, auth, kind, resource, action = "get", connection = null) {
-  if (kind === "batch" && resource.provider === OPENAI && (action === "delete" || action === "results")) {
-    return asyncError(405, action === "delete" ? "OpenAI batches do not support deletion." : "Retrieve OpenAI batch results via the output and error files.");
-  }
-  connection ??= await asyncResourceConnection(resource);
+  if (!target) return badRequest("This model does not support Batch through the selected provider.");
+  const rows = encodeRows(body.requests, provider, target);
+  if (rows instanceof Response) return rows;
+  const connection = await selectAsyncConnection(auth, provider, id);
   if (connection instanceof Response) return connection;
-  const base = `/${kind === "batch" ? "batches" : "files"}/${encodeURIComponent(resource.upstreamId)}`;
-  let path = base;
-  if (action === "results") {
-    const params = query(request);
-    const limit = boundedInt(params, "limit", 1000);
-    const cursor = params.get("cursor");
-    if (limit === null || cursor !== null && (!cursor.length || cursor.length > 128)) return badRequest("Invalid batch results pagination.");
-    const upstream = new URLSearchParams();
-    if (limit !== undefined) upstream.set("limit", String(limit));
-    if (cursor !== null) upstream.set("cursor", cursor);
-    path += `/results${upstream.size ? `?${upstream}` : ""}`;
-  } else if (action === "content" || action === "cancel") {
-    path += `/${action}`;
-  }
-  const method = action === "delete" ? "DELETE" : action === "cancel" ? "POST" : "GET";
-  const response = await requestAsyncUpstream(request, connection, path, { method });
-  if (!response.ok) return response;
-  if (action === "content" || action === "results") {
-    const headers = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-    if (action === "content") {
-      headers["Content-Type"] = "application/octet-stream";
-      headers["Content-Disposition"] = "attachment";
-      headers["Access-Control-Expose-Headers"] = "Content-Disposition";
-    } else {
-      headers["Content-Type"] = "application/json";
-    }
-    return new Response(response.body, { status: response.status, headers });
-  }
-  if (action === "delete" && response.status === 204) {
-    await deleteAsyncResource(auth, kind, resource.id);
-    return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
-  }
-  const value = await upstreamObject(response, resource.upstreamId);
+  const response = provider === OPENAI ? await createOpenAiBatch(request, connection, rows) : await createRouterBatch(request, connection, id, rows);
+  const value = await upstreamObject(response);
   if (value instanceof Response) return value;
-  if (action === "delete" && (kind === "batch" || value.deleted === true)) await deleteAsyncResource(auth, kind, resource.id);
-  if (kind === "batch" && action !== "delete") {
-    const batch = await rewriteBatch(auth, connection, resource, value);
-    if (batch instanceof Response) return batch;
-    return { value: batch, status: response.status };
-  }
-  return { value: { ...value, id: resource.id }, status: response.status };
+  const resource = await saveAsyncResource(auth, "batch", connection, value.id, { model: body.model });
+  return asyncJson(publicBatch(resource, value), 202);
 }
 
-export async function handleBatchResource(request, id, action) {
-  return handleResource(request, "batch", id, action);
+async function getNativeBatch(request, connection, resource, action = "get") {
+  const path = `/batches/${encodeURIComponent(resource.upstreamId)}`;
+  const suffix = action === "cancel" ? "/cancel" : "";
+  const method = action === "cancel" ? "POST" : action === "delete" ? "DELETE" : "GET";
+  const response = await requestAsyncUpstream(request, connection, path + suffix, { method });
+  return action === "delete" && response.status === 204 ? response : upstreamObject(response, resource.upstreamId);
 }
 
-export async function handleBatchFileResource(request, id, action) {
-  return handleResource(request, "file", id, action);
-}
-
-async function handleResource(request, kind, id, action) {
+export async function handleBatchResource(request, id, action = "get") {
   const auth = await authenticateAsync(request);
   if (auth instanceof Response) return auth;
-  const resource = await loadAsyncResource(auth, kind, id);
+  const resource = await loadAsyncResource(auth, "batch", id);
   if (resource instanceof Response) return resource;
-  const result = await readResource(request, auth, kind, resource, action);
-  return result instanceof Response ? result : asyncJson(result.value, result.status);
-}
-
-function boundedInt(params, name, max) {
-  if (!params.has(name)) return undefined;
-  const value = params.get(name);
-  return /^\d{1,10}$/.test(value) && Number(value) >= 1 && Number(value) <= max ? Number(value) : null;
+  const connection = await asyncResourceConnection(resource);
+  if (connection instanceof Response) return connection;
+  if (action === "delete" && resource.provider === OPENAI) return asyncError(405, "This provider does not support deleting Batch jobs.");
+  if (action === "results" && resource.provider === OPENROUTER) return readBatchResults(request, connection, resource, null);
+  const value = await getNativeBatch(request, connection, resource, action);
+  if (action === "delete" && (!(value instanceof Response) || value.status === 204)) {
+    await deleteAsyncResource(auth, "batch", id);
+    return asyncJson({ id, object: "batch.deleted", deleted: true });
+  }
+  if (value instanceof Response) return value;
+  if (action === "results") return readBatchResults(request, connection, resource, value);
+  return asyncJson(publicBatch(resource, value));
 }
 
 function listTime(params, name) {
@@ -507,50 +311,35 @@ function listTime(params, name) {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-export async function handleBatchList(request, kind = "batch") {
+export async function handleBatchList(request) {
   const auth = await authenticateAsync(request);
   if (auth instanceof Response) return auth;
-  const params = query(request);
-  const files = kind === "file";
-  const limit = boundedInt(params, "limit", files ? 10_000 : 100);
-  const order = files ? params.get("order") || "desc" : "desc";
-  const purpose = files ? params.get("purpose") : null;
-  const provider = params.get("provider");
-  const status = files ? [] : params.getAll("status");
-  const since = files ? undefined : listTime(params, "created_after");
-  const until = files ? undefined : listTime(params, "created_before");
-  if (limit === null || since === null || until === null || status.some((value) => !BATCH_STATUSES.has(value)) ||
-      (order !== "asc" && order !== "desc") || (provider !== null && provider !== OPENAI && (files || provider !== OPENROUTER))) {
-    return badRequest("Invalid list filters or pagination.");
-  }
-  const rows = await listAsyncResources(auth, kind);
-  if (order === "asc") rows.reverse();
+  const params = new URL(request.url).searchParams;
+  const limit = params.get("limit") ?? "20";
+  const status = params.getAll("status");
+  const since = listTime(params, "created_after");
+  const until = listTime(params, "created_before");
+  if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 100 || since === null || until === null ||
+      status.some((value) => !BATCH_STATUSES.has(value))) return badRequest("Invalid Batch list filters or pagination.");
+  const rows = await listAsyncResources(auth, "batch");
   const after = params.get("after");
-  const offset = after === null ? 0 : rows.findIndex((row) => row.id === after && (!provider || row.provider === provider)) + 1;
+  const offset = after === null ? 0 : rows.findIndex((row) => row.id === after) + 1;
   if (after !== null && offset === 0) return badRequest("Invalid list cursor.");
   const data = [];
-  const pageSize = limit ?? (files ? 10_000 : 20);
   let hasMore = false;
   for (let i = offset; i < rows.length; i++) {
     const row = rows[i];
-    if (provider && row.provider !== provider) continue;
-    if (purpose && (row.metadata.model ? "batch" : "batch_output") !== purpose) continue;
     const connection = await asyncResourceConnection(row);
     if (connection instanceof Response) continue;
-    const result = await readResource(request, auth, kind, row, "get", connection);
+    const result = await getNativeBatch(request, connection, row);
     if (result instanceof Response) {
       if (result.status === 404 || result.status === 410) continue;
       return result;
     }
-    const item = result.value;
+    const item = publicBatch(row, result);
     if ((since !== undefined && !(item.created_at > since)) || (until !== undefined && !(item.created_at < until)) ||
         (status.length && !status.includes(item.status))) continue;
-    if (data.length === pageSize) {
-      hasMore = true;
-      break;
-    }
-    // OpenRouter's native list contains metadata only, unlike its batch GET.
-    if (row.provider === OPENROUTER) item.results = null;
+    if (data.length === Number(limit)) { hasMore = true; break; }
     data.push(item);
   }
   return asyncJson({ object: "list", data, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null, has_more: hasMore });
