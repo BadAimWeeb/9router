@@ -87,6 +87,13 @@ const getPageInfo = (pathname) => {
       icon: "folder_shared",
       breadcrumbs: [],
     };
+  if (pathname === "/dashboard/batches")
+    return {
+      title: "Batch Jobs",
+      description: "Submit and manage offline jobs using Batch-capable models",
+      icon: "batch_prediction",
+      breadcrumbs: [],
+    };
   if (pathname === "/dashboard/browser" || pathname.startsWith("/dashboard/browser/"))
     return {
       title: "Browser Workspace",

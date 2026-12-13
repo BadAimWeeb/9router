@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getApiKeyByKey: vi.fn(),
   getProviderConnectionById: vi.fn(),
+  getProviderConnections: vi.fn(),
+  resolveOpenRouterBatchCatalog: vi.fn(),
   getProviderCredentials: vi.fn(),
   proxyAwareFetch: vi.fn(),
   getComboByName: vi.fn(),
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../src/lib/db/index.js", () => ({
   getApiKeyByKey: mocks.getApiKeyByKey,
   getProviderConnectionById: mocks.getProviderConnectionById,
+  getProviderConnections: mocks.getProviderConnections,
   getComboByName: mocks.getComboByName,
 }));
 vi.mock("../../src/lib/localDb.js", () => ({
@@ -36,8 +39,10 @@ vi.mock("../../src/lib/db/repos/asyncResourcesRepo.js", () => ({
 vi.mock("../../src/sse/services/auth.js", () => ({ getProviderCredentials: mocks.getProviderCredentials }));
 vi.mock("../../src/lib/network/connectionProxy.js", () => ({ resolveConnectionProxyConfig: vi.fn(async () => ({})) }));
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: mocks.proxyAwareFetch }));
+vi.mock("../../open-sse/services/openrouterCatalog.js", () => ({ resolveOpenRouterBatchCatalog: mocks.resolveOpenRouterBatchCatalog }));
 
 import { GET as listBatches, POST as submit } from "../../src/app/api/v1/batches/route.js";
+import { GET as batchModels } from "../../src/app/api/v1/batches/models/route.js";
 import { GET as getBatch, DELETE as deleteBatch } from "../../src/app/api/v1/batches/[id]/route.js";
 import { POST as cancelBatch } from "../../src/app/api/v1/batches/[id]/cancel/route.js";
 import { GET as results, OPTIONS as resultsOptions } from "../../src/app/api/v1/batches/[id]/results/route.js";
@@ -72,6 +77,7 @@ beforeEach(() => {
   mocks.getComboByName.mockImplementation(async (name) => name === "combo" ? { name, models: [`openai/${NATIVE_MODEL}`] } : null);
   mocks.getModelAliases.mockResolvedValue({ astra: `openai/${NATIVE_MODEL}`, routerAlias: `openrouter/${ROUTER_MODEL}`, otherAlias: "codex/gpt-5" });
   mocks.getProviderConnectionById.mockImplementation(async (id) => accounts[id]);
+  mocks.getProviderConnections.mockResolvedValue([accounts["account-c"]]);
   mocks.getProviderCredentials.mockImplementation(async (provider) => {
     const account = accounts[provider === "openai" ? selectedOpenAI : "account-c"];
     return { ...account, connectionId: account.id };
@@ -143,7 +149,38 @@ function expectCall(index, url, method, credential) {
   return upstream;
 }
 
+describe("Batch models", () => {
+  it("lists available eligible base models only and applies key access to both providers", async () => {
+    restrict(`openai/${NATIVE_MODEL}`, `openrouter/${ROUTER_MODEL}`);
+    mocks.proxyAwareFetch.mockResolvedValueOnce(Response.json({ data: [{ id: NATIVE_MODEL }, { id: "gpt-realtime" }, { id: "gpt-5.4" }] }));
+    mocks.resolveOpenRouterBatchCatalog.mockResolvedValue([ROUTER_MODEL, "vendor/blocked", "vendor/no-batch-route"].map((id) => ({
+      id: `${id}:batch`, endpoints: id === "vendor/no-batch-route" ? [] : ["/api/v1/batches"], architecture: { output_modalities: ["text"] },
+    })));
+    const response = await batchModels(request("/batches/models"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ unavailable: [], data: [
+      { provider: "openai", id: NATIVE_MODEL, endpoints: [ENDPOINT, "/v1/chat/completions"] },
+      { provider: "openrouter", id: ROUTER_MODEL, endpoints: [ENDPOINT, "/v1/chat/completions", "/v1/messages"] },
+    ] });
+  });
+
+  it("retains a healthy catalog when the other provider cannot load", async () => {
+    mocks.proxyAwareFetch.mockResolvedValueOnce(Response.json({ data: [{ id: NATIVE_MODEL }, { id: "gpt-realtime" }] }));
+    mocks.resolveOpenRouterBatchCatalog.mockRejectedValueOnce(new Error("synthetic failure"));
+    const response = await batchModels(request("/batches/models"));
+    expect(await response.json()).toMatchObject({ unavailable: ["openrouter"], data: [{ provider: "openai", id: NATIVE_MODEL }] });
+  });
+});
+
 describe("OpenAI JSONL batches", () => {
+  it("rejects a file that does not match the dashboard's selected model and endpoint before uploading", async () => {
+    const form = await uploadRequest([row()]).formData();
+    form.set("model", "gpt-5.4");
+    form.set("endpoint", ENDPOINT);
+    expect((await upload(request("/files", "POST", form))).status).toBe(400);
+    expect(mocks.proxyAwareFetch).not.toHaveBeenCalled();
+  });
+
   it("normalizes aliases and pins submit, cancel, poll, output/error files, and file deletion to the upload credentials", async () => {
     restrict(`openai/${NATIVE_MODEL}`);
     const file = await uploadInput([row("astra"), row(`openai/${NATIVE_MODEL}`, { custom_id: "row-two" })]);

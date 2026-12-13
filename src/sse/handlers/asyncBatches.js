@@ -1,5 +1,7 @@
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
-import { getComboByName } from "@/lib/db/index.js";
+import { getComboByName, getProviderConnections } from "@/lib/db/index.js";
+import { resolveOpenRouterBatchCatalog } from "open-sse/services/openrouterCatalog.js";
+import { openAiBatchModels } from "../services/openAiBatchModels.js";
 import { resolveModelAlias } from "../services/model.js";
 import {
   asyncError,
@@ -26,7 +28,7 @@ const OPENAI_ENDPOINTS = new Set([
 ]);
 const OPENROUTER_ENDPOINTS = new Set([
   "/v1/responses", "/v1/chat/completions", "/v1/embeddings", "/v1/messages",
-  "/v1/images/generations", "/v1/audio/speech", "/v1/audio/transcriptions",
+  "/v1/images/generations", "/v1/audio/transcriptions",
 ]);
 const BATCH_STATUSES = new Set(["validating", "in_progress", "finalizing", "completed", "failed", "expired", "cancelling", "cancelled"]);
 const MODEL_SLUG = /^[a-z0-9][a-z0-9_.-]{0,199}$/i;
@@ -42,6 +44,61 @@ const ACCOUNT_REFERENCES = new Set([
 const MEDIA_URLS = new Set(["image_url", "file_url", "audio_url", "video_url", "mask_url"]);
 const EXTERNAL_TYPES = new Set(["mcp", "item_reference", "file_search", "skill_reference", "code_interpreter", "computer_use_preview"]);
 const SCHEMA_KEYS = new Set(["metadata", "parameters", "schema", "input_schema", "json_schema"]);
+
+const TEXT_BATCH_ENDPOINTS = ["/v1/responses", "/v1/chat/completions"];
+const ROUTER_BATCH_ENDPOINTS_BY_OUTPUT = new Map([
+  ["text", [...TEXT_BATCH_ENDPOINTS, "/v1/messages"]],
+  ["embeddings", ["/v1/embeddings"]],
+  ["image", ["/v1/images/generations"]],
+  ["transcription", ["/v1/audio/transcriptions"]],
+]);
+
+async function loadBatchModels(request, auth, provider) {
+  let models;
+  if (provider === OPENAI) {
+    const connection = await selectAsyncConnection(auth, provider);
+    if (connection instanceof Response) return null;
+    const response = await requestAsyncUpstream(request, connection, "/models");
+    if (!response.ok) return null;
+    const catalog = await response.json();
+    if (!Array.isArray(catalog?.data)) return null;
+    const visible = new Set(catalog.data.map((model) => model?.id));
+    models = openAiBatchModels.filter(({ id }) => visible.has(id)).map(({ id, name, endpoints = TEXT_BATCH_ENDPOINTS }) => ({ id, name, endpoints }));
+  } else {
+    const connections = await getProviderConnections({ provider, isActive: true });
+    if (!connections.some(({ authType, apiKey }) => authType === "apikey" && apiKey)) return null;
+    models = [];
+    for (const model of await resolveOpenRouterBatchCatalog()) {
+      const id = model.id.slice(0, -":batch".length);
+      if (!ROUTER_SLUG.test(id) || !Array.isArray(model.endpoints) || !model.endpoints.includes("/api/v1/batches")) continue;
+      const outputs = model.architecture?.output_modalities;
+      if (!Array.isArray(outputs)) continue;
+      const endpoints = [...new Set(outputs.flatMap((output) => ROUTER_BATCH_ENDPOINTS_BY_OUTPUT.get(output) ?? []))];
+      if (endpoints.length) models.push({ id, name: typeof model.name === "string" ? model.name : id, endpoints });
+    }
+  }
+  const allowed = [];
+  for (const model of models) {
+    if (!(await authorizeAsyncSubmission(auth, provider, model.id))) allowed.push({ ...model, provider });
+  }
+  return allowed;
+}
+
+export async function handleBatchModels(request) {
+  const auth = await authenticateAsync(request);
+  if (auth instanceof Response) return auth;
+  const denied = await authorizeAsyncSubmission(auth, OPENAI);
+  if (denied) return denied;
+  const providers = [OPENAI, OPENROUTER];
+  const catalogs = await Promise.allSettled(providers.map((provider) => loadBatchModels(request, auth, provider)));
+  const data = [];
+  const unavailable = [];
+  for (const [index, catalog] of catalogs.entries()) {
+    if (catalog.status === "fulfilled" && catalog.value) data.push(...catalog.value);
+    else unavailable.push(providers[index]);
+  }
+  return asyncJson({ object: "list", data, unavailable });
+}
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const validId = (id) => typeof id === "string" && RESOURCE_ID.test(id);
@@ -238,6 +295,13 @@ export async function handleBatchFileUpload(request) {
   const normalized = await normalizeJsonl(file);
   if (normalized instanceof Response) return normalized;
   const { content, endpoint, model } = normalized;
+  const selectedModels = form.getAll("model");
+  const selectedEndpoints = form.getAll("endpoint");
+  if (selectedModels.length || selectedEndpoints.length) {
+    if (selectedModels.length !== 1 || selectedEndpoints.length !== 1 || selectedModels[0] !== model || selectedEndpoints[0] !== endpoint) {
+      return badRequest("Batch file rows must match the selected model and endpoint.");
+    }
+  }
   const connection = await selectAsyncConnection(auth, OPENAI, model);
   if (connection instanceof Response) return connection;
   const body = new FormData();

@@ -1,5 +1,6 @@
 # Unreleased
 
+- Use the dedicated Batch Jobs dashboard to select Batch-capable models, submit jobs, and download results separately from regular inference.
 - Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
