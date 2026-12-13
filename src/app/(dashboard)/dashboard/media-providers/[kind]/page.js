@@ -229,6 +229,11 @@ export default function MediaProviderKindPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      {kind === "batch" && (
+        <p className="text-sm text-text-muted">
+          Submit asynchronous requests using your existing provider connections. Changes to these connections also affect other services using the same provider.
+        </p>
+      )}
       {(isEmbedding || supportsCombo) && (
         <div className="flex items-center justify-end gap-2">
           {supportsCombo && (

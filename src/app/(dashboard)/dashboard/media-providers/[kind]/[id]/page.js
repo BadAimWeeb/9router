@@ -10,6 +10,7 @@ import ConnectionsCard from "@/app/(dashboard)/dashboard/providers/components/Co
 import { WEB_LOGIN_PROVIDERS } from "@/app/(dashboard)/dashboard/providers/components/WebLoginButton";
 import ModelsCard from "@/app/(dashboard)/dashboard/providers/components/ModelsCard";
 import { KIND_EXAMPLE_CONFIG } from "./components/exampleShared";
+import { BatchModelPool } from "./components/BatchModelPool";
 import { EmbeddingExampleCard } from "./components/EmbeddingExampleCard";
 import { TtsExampleCard } from "./components/TtsExampleCard";
 import { GenericExampleCard } from "./components/GenericExampleCard";
@@ -147,7 +148,7 @@ export default function MediaProviderDetailPage() {
       )}
 
       {/* Provider notice text (only when there's actual text content) */}
-      {!isCustom && provider.notice?.text && !provider.deprecated && (
+      {kind !== "batch" && !isCustom && provider.notice?.text && !provider.deprecated && (
         <div className="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
           <span className="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
           <p className="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{provider.notice.text}</p>
@@ -162,6 +163,12 @@ export default function MediaProviderDetailPage() {
             </a>
           )}
         </div>
+      )}
+
+      {kind === "batch" && (
+        <p className="text-sm text-text-muted">
+          Batch uses the same {provider.name} connections as other services. Changes here also apply to those services.
+        </p>
       )}
 
       {/* Connections */}
@@ -181,7 +188,9 @@ export default function MediaProviderDetailPage() {
       )}
 
       {/* Custom providers use their prefix as the model alias. */}
-      {kind !== "webSearch" && kind !== "webFetch" && (
+      {kind === "batch" ? (
+        <BatchModelPool key={id} providerId={id} endpoint={kindConfig.endpoint} />
+      ) : kind !== "webSearch" && kind !== "webFetch" && (
         <ModelsCard
           providerId={id}
           kindFilter={kind}
@@ -200,7 +209,7 @@ export default function MediaProviderDetailPage() {
             <dt className="text-text-muted">Endpoint</dt><dd><code className="break-all">{realtimeEndpoint || kindConfig.endpoint.path}</code></dd>
           </dl>
         </Card>
-      ) : !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.searchViaChat) && (
+      ) : kind !== "batch" && !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.searchViaChat) && (
         <ProviderInfoCard
           config={
             kind === "webFetch" ? provider.fetchConfig

@@ -110,6 +110,17 @@ describe("undici keep-alive dead-socket protection & fresh-socket retry", () => 
     expect(fetchMock.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer nvapi-test" });
   });
 
+  it("does not replay a stateful POST after an ambiguous socket failure", async () => {
+    const failure = Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+    const fetchMock = vi.fn().mockRejectedValue(failure);
+    vi.doMock("undici", async () => ({ ...await vi.importActual("undici"), fetch: fetchMock }));
+    const { proxyAwareFetch } = await import("../../open-sse/utils/proxyFetch.js");
+    await expect(proxyAwareFetch("https://api.openai.com/v1/batches", {
+      method: "POST", body: "{}", noReplay: true,
+    })).rejects.toBe(failure);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not replay on the fresh socket when the caller aborted or the body is a locked stream", async () => {
     const fetchMock = vi.fn()
       .mockRejectedValue(Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }));

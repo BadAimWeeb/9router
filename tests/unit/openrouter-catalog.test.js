@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearOpenRouterCatalog, resolveOpenRouterCatalog } from "../../open-sse/services/openrouterCatalog.js";
+import { clearOpenRouterCatalog, resolveOpenRouterCatalog, resolveOpenRouterBatchCatalog } from "../../open-sse/services/openrouterCatalog.js";
 import { readOpenRouterPricing, openRouterPricingForListing, effectiveOpenRouterInputPrice } from "../../src/shared/utils/openrouterPricing.js";
 import { readOpenRouterContextWindow } from "../../open-sse/services/modelContext.js";
 
@@ -26,6 +26,15 @@ describe("OpenRouter catalog cache", () => {
     await expect(second).resolves.toEqual([{ id: "one" }]);
     await expect(resolveOpenRouterCatalog()).resolves.toEqual([{ id: "one" }]);
     expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Batch variants out of the regular model pool and shares discovery", async () => {
+    const regular = { id: "author/model" };
+    const batch = { id: "author/model:batch" };
+    const fetch = vi.fn(async () => catalogResponse([regular, batch]));
+    vi.stubGlobal("fetch", fetch);
+    await expect(Promise.all([resolveOpenRouterCatalog(), resolveOpenRouterBatchCatalog()])).resolves.toEqual([[regular], [batch]]);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes after expiry and serves the last good value on refresh failure", async () => {

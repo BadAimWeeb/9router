@@ -35,12 +35,13 @@ vi.mock("../../open-sse/handlers/chatCore/sseToJsonHandler.js", () => ({
 
 const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
 
-async function runNativeCodexRequest(model, reasoning) {
+async function runNativeCodexRequest(model, reasoning, { userAgent = "codex-cli/0.144.1", ...extra } = {}) {
   const body = {
     model,
     input: "hello",
     stream: false,
     ...(reasoning ? { reasoning } : {}),
+    ...extra,
   };
 
   await handleChatCore({
@@ -54,13 +55,14 @@ async function runNativeCodexRequest(model, reasoning) {
     cavemanEnabled: false,
     ponytailEnabled: false,
     pxpipeEnabled: false,
+    providerThinking: extra.tools ? { mode: "high" } : null,
     sourceFormatOverride: "openai-responses",
     clientRawRequest: {
       endpoint: "/v1/responses",
       body,
       headers: {
         accept: "application/json",
-        "user-agent": "codex-cli/0.144.1",
+        "user-agent": userAgent,
       },
     },
   });
@@ -81,6 +83,15 @@ describe("native Codex passthrough thinking suffixes", () => {
       success: true,
       response: new Response("{}", { status: 200 }),
     });
+  });
+
+  it.each(["codex-cli/0.144.1", "fixture-client"])("preserves the persistence request through %s with a provider thinking default", async (userAgent) => {
+    const reasoning = { experimental: { persistent: { deadline: "24h" } } };
+    const tools = [{ type: "clock" }];
+    const body = await runNativeCodexRequest("gpt-6.3-astra", reasoning, { tools, userAgent });
+    expect(body.reasoning).toEqual(reasoning);
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.tools).toEqual(tools);
   });
 
   it("forwards Ultra for Sol", async () => {
