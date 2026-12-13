@@ -39,6 +39,7 @@ export default {
     // Public OpenAI API models; availability on Codex OAuth is not verified.
     { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
     { id: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
     { id: "gpt-5.4", name: "GPT-5.4" },
     { id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
     { id: "gpt-5.4-nano", name: "GPT-5.4 Nano" },
@@ -75,7 +76,7 @@ export default {
     { id: "dall-e-3", name: "DALL-E 3", params: ["size","quality","style","response_format"], kind: "image" },
     { id: "dall-e-2", name: "DALL-E 2", params: ["n","size","response_format"], kind: "image" },
   ],
-  serviceKinds: ["llm","embedding","tts","stt","image","imageToText","webSearch","realtime"],
+  serviceKinds: ["llm","embedding","tts","stt","image","imageToText","webSearch","realtime","batch"],
   ttsConfig: {
     baseUrl: "https://api.openai.com/v1/audio/speech",
     authType: "apikey",

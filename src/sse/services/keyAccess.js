@@ -220,14 +220,15 @@ export async function enforceKeyAccess(ctx, requested) {
  * (e.g. a multipart video body we do not parse) is denied for restricted keys:
  * an unverifiable target is not an allowed one.
  */
-export async function enforceKeyAccessResolved(ctx, requested, provider, model) {
+export async function enforceKeyAccessResolved(ctx, requested, provider, model, { quiet = false } = {}) {
   if (!ctx) return null;
   if (ctx.denied) return ctx.denied;
   if (!ctx.restricted) return null;
   const label = requested || (provider ? `${provider}/${model ?? ""}` : "");
-  if (!provider || !model) return keyAccessDeniedResponse(ctx, label);
+  const deny = () => quiet ? errorResponse(HTTP_STATUS.FORBIDDEN, "This API key cannot access the requested model.") : keyAccessDeniedResponse(ctx, label);
+  if (!provider || !model) return deny();
   const sets = await getAllowSets(ctx);
-  return sets.modelProviders.has(lower(provider)) || sets.models.has(canonicalModel(provider, model)) ? null : keyAccessDeniedResponse(ctx, label);
+  return sets.modelProviders.has(lower(provider)) || sets.models.has(canonicalModel(provider, model)) ? null : deny();
 }
 
 /**

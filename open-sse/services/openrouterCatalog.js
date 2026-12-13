@@ -16,7 +16,7 @@ export function clearOpenRouterCatalog() {
   resetCache(transcriptionCatalogCache);
 }
 
-async function resolveCatalog(cache, url) {
+async function resolveCatalog(cache, url, transform) {
   if (cache.models && cache.expiresAt > Date.now()) return cache.models;
   if (cache.pending) return cache.pending;
 
@@ -29,7 +29,7 @@ async function resolveCatalog(cache, url) {
       if (!response.ok) throw new Error(`OpenRouter catalog returned HTTP ${response.status}`);
       const data = await response.json();
       if (!Array.isArray(data?.data)) throw new Error("OpenRouter catalog returned an invalid response");
-      cache.models = data.data;
+      cache.models = transform ? transform(data.data) : data.data;
       cache.expiresAt = Date.now() + OPENROUTER_CATALOG_TTL_MS;
       return cache.models;
     } catch (error) {
@@ -46,7 +46,22 @@ async function resolveCatalog(cache, url) {
 }
 
 export function resolveOpenRouterCatalog() {
-  return resolveCatalog(catalogCache, OPENROUTER_MODELS_URL);
+  return resolveModelPools().then(({ regular }) => regular);
+}
+
+export function resolveOpenRouterBatchCatalog() {
+  return resolveModelPools().then(({ batch }) => batch);
+}
+
+function resolveModelPools() {
+  return resolveCatalog(catalogCache, OPENROUTER_MODELS_URL, (models) => {
+    const regular = [];
+    const batch = [];
+    for (const model of models) {
+      (typeof model?.id === "string" && model.id.endsWith(":batch") ? batch : regular).push(model);
+    }
+    return { regular, batch };
+  });
 }
 
 export async function resolveOpenRouterTranscriptionModels() {
