@@ -3,9 +3,9 @@
 import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
-import Badge from "@/shared/components/Badge";
 
-const fmt = (n) => new Intl.NumberFormat().format(n || 0);
+const numberFormatter = new Intl.NumberFormat();
+const fmt = (n) => numberFormatter.format(n ?? 0);
 const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
 
 function fmtTime(iso) {
@@ -43,7 +43,7 @@ function ValueCells({ item, viewMode, isSummary = false }) {
           {isSummary && item.promptTokens === undefined ? "—" : fmt(item.promptTokens)}
         </td>
         <td className={`${CELL} text-right text-text-muted`}>
-          {item.cachedTokens ? fmt(item.cachedTokens) : "—"}
+          {fmt(item.cachedTokens)}
         </td>
         <td className={`${CELL} text-right text-text-muted`}>
           {isSummary && item.completionTokens === undefined ? "—" : fmt(item.completionTokens)}
@@ -87,6 +87,7 @@ ValueCells.propTypes = {
  * @param {string} props.title - Table title
  * @param {Array} props.columns - Column definitions [{field, label}]
  * @param {Array} props.groupedData - Grouped data from groupDataByKey
+ * @param {Array} props.rows - Flat rows when grouping is not needed
  * @param {string} props.tableType - Table type key for sort URL params
  * @param {string} props.sortBy - Current sort field
  * @param {string} props.sortOrder - Current sort order
@@ -102,6 +103,7 @@ export default function UsageTable({
   title,
   columns,
   groupedData,
+  rows,
   tableType,
   sortBy,
   sortOrder,
@@ -116,6 +118,7 @@ export default function UsageTable({
 
   // Load expanded state from localStorage
   useEffect(() => {
+    if (!storageKey) return;
     try {
       const saved = localStorage.getItem(storageKey);
       if (saved) setExpanded(new Set(JSON.parse(saved)));
@@ -126,6 +129,7 @@ export default function UsageTable({
 
   // Save expanded state to localStorage
   useEffect(() => {
+    if (!storageKey) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify([...expanded]));
     } catch (e) {
@@ -144,17 +148,17 @@ export default function UsageTable({
   const valueColumns = useMemo(() => {
     if (viewMode === "tokens") {
       return [
-        { field: "promptTokens", label: "Input" },
-        { field: "cachedTokens", label: "Cached" },
-        { field: "completionTokens", label: "Output" },
-        { field: "totalTokens", label: "Total" },
+        { field: "promptTokens", label: "Input tokens" },
+        { field: "cachedTokens", label: "Cached tokens" },
+        { field: "completionTokens", label: "Output tokens" },
+        { field: "totalTokens", label: "Total tokens" },
       ];
     }
     return [
-      { field: "promptTokens", label: "Input" },
+      { field: "inputCost", label: "Input" },
       { field: "cachedCost", label: "Cached" },
-      { field: "completionTokens", label: "Output" },
-      { field: "cost", label: "Total" },
+      { field: "outputCost", label: "Output" },
+      { field: "totalCost", label: "Total" },
     ];
   }, [viewMode]);
 
@@ -179,7 +183,7 @@ export default function UsageTable({
         </div>
       ) : null}
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
+        <table className={`w-full table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden ${viewMode === "tokens" ? "min-w-[72rem]" : "min-w-[44rem]"}`}>
           <colgroup>
             {colWidths.map((width, index) => (
               <col key={index} style={{ width: `${width}%` }} />
@@ -222,24 +226,30 @@ export default function UsageTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
-            {groupedData.map((group) => (
-              <Fragment key={group.groupKey}>
+            {rows?.map((item) => (
+              <tr key={item.key} className="transition-colors hover:bg-white/25 dark:hover:bg-white/[0.03]">
+                {renderDetailCells(item)}
+                <ValueCells item={item} viewMode={viewMode} />
+              </tr>
+            ))}
+            {groupedData?.map((group) => (
+              <Fragment key={group.groupId}>
                 {/* Group summary row */}
                 <tr
                   className="group-summary cursor-pointer transition-colors hover:bg-white/40 dark:hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                   tabIndex={0}
-                  aria-expanded={expanded.has(group.groupKey)}
-                  onClick={() => toggleGroup(group.groupKey)}
+                  aria-expanded={expanded.has(group.groupId)}
+                  onClick={() => toggleGroup(group.groupId)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      toggleGroup(group.groupKey);
+                      toggleGroup(group.groupId);
                     }
                   }}
                 >
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full lg-inset transition-transform ${expanded.has(group.groupKey) ? "rotate-90" : ""}`}>
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full lg-inset transition-transform ${expanded.has(group.groupId) ? "rotate-90" : ""}`}>
                         <span className="material-symbols-outlined text-[15px] leading-none text-text-muted">
                           chevron_right
                         </span>
@@ -256,7 +266,7 @@ export default function UsageTable({
                   <ValueCells item={group.summary} viewMode={viewMode} isSummary />
                 </tr>
                 {/* Detail rows */}
-                {expanded.has(group.groupKey) && group.items.map((item) => (
+                {expanded.has(group.groupId) && group.items.map((item) => (
                   <tr
                     key={`detail-${item.key}`}
                     className="group-detail transition-colors hover:bg-white/25 dark:hover:bg-white/[0.03] [&>td:first-child]:pl-11"
@@ -267,7 +277,7 @@ export default function UsageTable({
                 ))}
               </Fragment>
             ))}
-            {groupedData.length === 0 && (
+            {!(rows ?? groupedData)?.length && (
               <tr>
                 <td colSpan={totalColSpan} className="px-3 py-8 text-center text-text-muted">
                   {emptyMessage}
@@ -288,15 +298,16 @@ UsageTable.propTypes = {
     label: PropTypes.string.isRequired,
     align: PropTypes.string,
   })).isRequired,
-  groupedData: PropTypes.array.isRequired,
+  groupedData: PropTypes.array,
+  rows: PropTypes.array,
   tableType: PropTypes.string.isRequired,
   sortBy: PropTypes.string.isRequired,
   sortOrder: PropTypes.string.isRequired,
   onToggleSort: PropTypes.func.isRequired,
   viewMode: PropTypes.string.isRequired,
-  storageKey: PropTypes.string.isRequired,
+  storageKey: PropTypes.string,
   renderDetailCells: PropTypes.func.isRequired,
-  renderSummaryCells: PropTypes.func.isRequired,
+  renderSummaryCells: PropTypes.func,
   emptyMessage: PropTypes.string.isRequired,
 };
 
