@@ -1,8 +1,9 @@
-# Unreleased
+# v0.6.2-beta.6 (2026-12-13)
 
 - Compare total usage across providers and see exact token counts in the Usage breakdown. Model rows show their provider directly, and account headers match the row order.
 - Configure Batch providers alongside TTS, STT, and Realtime. Batch reuses existing OpenAI and OpenRouter connections and has its own model pool.
 - **Breaking:** Submit `model` and `requests` to `/v1/batches` and read results from `/v1/batches/{id}/results` for either provider. The gateway chooses the provider’s inference endpoint and handles OpenAI file uploads internally. Provider-native submission formats and `/v1/files` are no longer exposed.
+- Omit the unsupported `safeguards` field from Claude passthrough requests so the Messages API accepts them.
 - Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
