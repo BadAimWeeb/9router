@@ -21,6 +21,7 @@ import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
+import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
@@ -40,10 +41,9 @@ import { resolveRouteCapabilities, resolveComboRouteCapabilities } from "../serv
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null) {
-  let body;
+export async function handleChat(request, clientRawRequest = null, body = undefined) {
   try {
-    body = await request.json();
+    if (body === undefined) body = await request.json();
   } catch {
     log.warn("CHAT", "Invalid JSON body");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
@@ -119,7 +119,7 @@ export async function handleChat(request, clientRawRequest = null) {
 
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
-  const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
+  const bypassResponse = hasAstraPersistence(body) ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
   const requiredCapabilities = detectRequiredCapabilities(body);

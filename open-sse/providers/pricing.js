@@ -227,6 +227,7 @@ export const PROVIDER_PRICING = {
   openai: {
     "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
     "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+    "gpt-6.3-astra": MODEL_PRICING["gpt-6.3-astra"],
   },
   codex: {
     "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
