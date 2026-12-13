@@ -1,4 +1,4 @@
-# Unreleased
+# v0.6.2-beta.5 (2026-12-12)
 
 - Configure Batch providers alongside TTS, STT, and Realtime. Batch reuses existing OpenAI and OpenRouter connections and has its own model pool.
 - **Breaking:** Submit `model` and `requests` to `/v1/batches` and read results from `/v1/batches/{id}/results` for either provider. The gateway chooses the provider’s inference endpoint and handles OpenAI file uploads internally. Provider-native submission formats and `/v1/files` are no longer exposed.
@@ -6,12 +6,12 @@
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
 - Keep tagged Codex progress text and policy refusals separate from Chat Completions answer text.
+- Omit the unsupported `safeguards` field from Claude passthrough requests so the Messages API accepts them.
 - Use `/v1/responses` with a public OpenAI API-key connection to create, retrieve, and cancel background responses, including eligible `2h` and `8h` completion windows.
 - Use background Responses with OpenAI-compatible providers configured for the Responses API. Pass `service_tier` on each request, or set a default in the provider’s Custom Body JSON. Supported tiers and completion windows are determined by the upstream.
 - Use GPT-6.3 Astra persistent reasoning through public OpenAI Responses with `reasoning.experimental.persistent.deadline: "24h"` and the hosted `clock` tool. Leave reasoning effort unset.
 - Request experimental Astra persistent reasoning through Codex OAuth in foreground Responses requests using the same `24h` deadline and `clock` tool. Codex backend support is not guaranteed; use public OpenAI for background jobs.
 - Async resources require an active 9Router key and are only available to their owner. Keys with spending or token limits cannot submit async work; upstream retention and billing apply.
-
 - Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
 - Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.
 - Apply Standard and long-context pricing for GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra.
