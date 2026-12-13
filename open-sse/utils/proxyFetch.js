@@ -392,7 +392,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     const dispatcher = await getDispatcher(proxyUrl, false, forceFreshSocket);
     return await rawFetch(url, { ...options, dispatcher });
   } catch (err) {
-    const isStrictSsl = options.strictTls === true || process.env.STRICT_SSL === "true" || process.env.STRICT_SSL === "1";
+    const isStrictSsl = options.noReplay || options.strictTls === true || process.env.STRICT_SSL === "true" || process.env.STRICT_SSL === "1";
     if (!isStrictSsl && isTlsCertError(err)) {
       if (!isBodyReplaySafe(options.body)) {
         throw err;
@@ -408,6 +408,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     // instead of waiting out the connect timeout.
     if (
       !forceFreshSocket
+      && !options.noReplay
       && !options.directFetch
       && !options.signal?.aborted
       && isBodyReplaySafe(options.body)
@@ -531,7 +532,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
 
   // MITM DNS bypass: for known MITM-intercepted hosts, resolve real IP to avoid DNS spoof
-  if (shouldBypassMitmDns(targetUrl)) {
+  if (!options.noReplay && shouldBypassMitmDns(targetUrl)) {
     if (proxyUrl) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
       try {
@@ -557,6 +558,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     try {
       return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket);
     } catch (proxyError) {
+      if (options.noReplay) throw proxyError;
       // If strictProxy is enabled, fail hard instead of falling back to direct
       if (proxyOptions?.strictProxy === true) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);

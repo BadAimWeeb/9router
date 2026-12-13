@@ -68,6 +68,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
   const requiredAuthType = options?.authType;
+  const quiet = options.quiet === true;
   const providerId = resolveProviderId(provider);
   const codexSettings = providerId === "codex" ? await getSettings() : null;
   const quotaWeighted = codexSettings?.providerStrategies?.codex?.fallbackStrategy === "quota-weighted";
@@ -124,7 +125,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     }
     if (providerId === "alitp-intl") connections = connections.filter((c) => !validateAlibabaStudioConnection(providerId, c.providerSpecificData, c.apiKey));
     if (requiredAuthType) connections = connections.filter((connection) => connection.authType === requiredAuthType);
-    log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
+    if (!quiet) log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {
       log.warn("AUTH", `No credentials for ${provider}`);
@@ -167,7 +168,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     });
 
     log.debug("AUTH", `${provider} | available: ${availableConnections.length}/${connections.length}`);
-    connections.forEach(c => {
+    if (!quiet) connections.forEach(c => {
       const excluded = excludeSet.has(c.id);
       const locked = isModelLockActive(c, model);
       if (excluded || locked) {
@@ -202,7 +203,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const earliest = expiries.sort()[0] || null;
       if (earliest) {
         const earliestConn = lockedConns[0];
-        log.warn("AUTH", `${provider} | all ${connections.length} accounts locked for ${model || "all"} (${formatRetryAfter(earliest)}) | lastError=${earliestConn?.lastError?.slice(0, 50)}`);
+        if (!quiet) log.warn("AUTH", `${provider} | all ${connections.length} accounts locked for ${model || "all"} (${formatRetryAfter(earliest)}) | lastError=${earliestConn?.lastError?.slice(0, 50)}`);
         return {
           allRateLimited: true,
           retryAfter: earliest,
