@@ -428,6 +428,7 @@ export const PROVIDER_CAPABILITIES = {
   openai: {
     "gpt-6.2-sol": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
     "gpt-6.2-astra": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
+    "gpt-6.3-astra": { vision: true, audioInput: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
   },
   cohere: Object.fromEntries(cohere.models.map(model => [model.id, {
     ...model.capabilities,
