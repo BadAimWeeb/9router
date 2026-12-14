@@ -50,7 +50,7 @@ const KEY_FLAGS = [
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
   const [keyFlagStatus, setKeyFlagStatus] = useState({});
-  const [showQuotaSets, setShowQuotaSets] = useState(false);
+  const [quotaManager, setQuotaManager] = useState(null);
   const [quotaExampleKey, setQuotaExampleKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1190,7 +1190,7 @@ export default function APIPageClient({ machineId }) {
             API Keys
           </h2>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" icon="data_usage" onClick={() => setShowQuotaSets(true)}>
+            <Button variant="secondary" icon="data_usage" onClick={() => setQuotaManager({})}>
               Quota sets
             </Button>
             {keys.length > 0 && (
@@ -1283,7 +1283,7 @@ export default function APIPageClient({ machineId }) {
                   </div>
                 <div className="col-span-full @min-[44rem]:col-span-1 flex min-w-0 items-center gap-3 text-xs">
                   <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Budget / Usage</span>
-                  {key.quotaSetId && <span className="shrink-0 text-text-muted">Base{key.limit && ` · ${key.baseWeight}`}</span>}
+                  {(key.personalQuotaSet || key.quotaSetIds.length > 0) && <span className="shrink-0 text-text-muted">Base{key.limit && ` · ${key.baseWeight}`}</span>}
                   <KeyLimitMeter status={key.limitStatus} />
                 </div>
                 <span className="text-xs text-text-muted"><span className="@min-[44rem]:sr-only">Created </span>{new Date(key.createdAt).toLocaleDateString()}</span>
@@ -1325,27 +1325,36 @@ export default function APIPageClient({ machineId }) {
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
                 </div>
-                {key.quotaSetId && (
-                  <details className="col-span-full min-w-0 text-xs">
+                <div className="col-span-full flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs">
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => setQuotaManager({ keyId: key.id })}>
+                    Manage key quotas
+                  </button>
+                  {(key.personalQuotaSet || key.quotaSetIds.length > 0) && (
+                  <details className="min-w-0 flex-1 basis-64">
                     <summary className="cursor-pointer break-words font-medium text-primary">
-                      Quota set: {key.quotaSetName} · {key.quotaStatuses.length === 0 ? "Pricing only" : `${key.quotaStatuses.length} ${key.quotaStatuses.length === 1 ? "quota" : "quotas"}`}
+                      {key.personalQuotaSet && `Personal: ${key.personalQuotaSet.name}`}
+                      {key.personalQuotaSet && key.quotaSetIds.length > 0 && " · "}
+                      {key.quotaSetIds.length > 0 && `Templates: ${key.quotaSetNames.join(" → ")}`}
+                      {" · "}{key.quotaStatuses.length === 0 ? "Pricing only" : `${key.quotaStatuses.length} ${key.quotaStatuses.length === 1 ? "quota" : "quotas"}`}
                       {key.quotaStatuses.some(({ status }) => status?.blocked) && (
                         <span className="ml-2 text-amber-600 dark:text-amber-400">Quota reached</span>
                       )}
                     </summary>
                     <div className="my-2 grid gap-3 rounded-xl border border-border p-3 @min-[32rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
-                      {key.quotaStatuses.map(({ id, name, weight, stopOnExhaustion, status }) => (
-                        <div key={id} role="group" aria-label={name} className="min-w-0 space-y-1">
+                      {key.quotaStatuses.map(({ id, setId, setName, name, weight, stopOnExhaustion, status }) => (
+                        <div key={`${setId}:${id}`} role="group" aria-label={`${setName}: ${name}`} className="min-w-0 space-y-1">
+                          <p className="break-words text-text-muted">{setId === key.personalQuotaSet?.id ? "Personal" : "Template"}: {setName}</p>
                           <p className="break-words font-medium">{name} <span className="text-text-muted">· Weight {weight}{stopOnExhaustion && " · Hard stop"}</span></p>
                           <KeyLimitMeter status={status} />
                         </div>
                       ))}
-                      <button type="button" className="col-span-full justify-self-start text-primary hover:underline" onClick={() => setShowQuotaSets(true)}>
-                        Manage quota sets
+                      <button type="button" className="col-span-full justify-self-start text-primary hover:underline" onClick={() => setQuotaManager({})}>
+                        Manage reusable quota sets
                       </button>
                     </div>
                   </details>
-                )}
+                  )}
+                </div>
                 <details className="col-span-full min-w-0 text-sm">
                   <summary className="cursor-pointer text-xs font-medium text-primary">Key settings &amp; access</summary>
                   {KEY_FLAGS.map(({ field, label, description }) => {
@@ -1463,16 +1472,18 @@ export default function APIPageClient({ machineId }) {
       {quotaExampleKey && (
         <QuotaConfigExamples
           baseUrl={currentEndpoint}
-          enabled={keys.find(key => key.id === quotaExampleKey)?.localQuotaAccess}
+          apiKeys={keys}
+          currentKey={keys.find(key => key.id === quotaExampleKey)?.key}
           onClose={() => setQuotaExampleKey(null)}
         />
       )}
 
-      {showQuotaSets && (
+      {quotaManager && (
         <QuotaSetManager
           keys={keys}
+          keyId={quotaManager.keyId}
           onRefreshKeys={async () => setKeys(await fetchKeys())}
-          onClose={() => setShowQuotaSets(false)}
+          onClose={() => setQuotaManager(null)}
         />
       )}
 

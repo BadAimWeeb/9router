@@ -3,7 +3,7 @@ import { getApiKeys, createApiKey, updateApiKey } from "@/lib/localDb";
 import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { getQuotaSummary } from "@/lib/db/repos/quotaUsageRepo.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
-import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { hasQuotaRules, keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 export const dynamic = "force-dynamic";
@@ -17,9 +17,9 @@ export async function GET(request) {
     for (const k of keys) {
       const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
       k.limitStatus = keyLimitStatus(k, usage);
-      if (k.quotaSetId) Object.assign(k, await getQuotaSummary(k));
+      if (hasQuotaRules(k)) Object.assign(k, await getQuotaSummary(k));
       else {
-        k.quotaSetName = null;
+        k.quotaSetNames = [];
         k.quotaStatuses = [];
       }
     }

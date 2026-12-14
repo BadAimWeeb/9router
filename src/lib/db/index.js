@@ -6,7 +6,7 @@ import { getApiKeys } from "./repos/apiKeysRepo.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { normalizeQuotaAccess } from "@/shared/utils/quotaAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
-import { validateQuotaSet } from "./repos/quotaSetsRepo.js";
+import { validQuotaSetIds, validateQuotaSet } from "./repos/quotaSetsRepo.js";
 import { upgradeQuotaSet } from "./migrations/003-quota-weights.js";
 import { purgeRetainedPrompts, recordRetentionChange } from "@/lib/promptRetention.js";
 import { normalizeDisplayName } from "@/lib/displayName";
@@ -156,19 +156,36 @@ export async function importDb(payload) {
         [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
-    const quotaSetIds = new Set();
+    const groups = payload.settings?.keyModelGroups || [];
+    const templateIds = new Set();
+    const allSetIds = new Set();
     for (const input of payload.quotaSets || []) {
-      const checked = validateQuotaSet(upgradeQuotaSet(input), { groups: payload.settings?.keyModelGroups || [] });
+      const checked = validateQuotaSet(upgradeQuotaSet(input), { groups });
       if (!checked.ok) throw new Error(`quotaSets: ${checked.error}`);
       const set = checked.value;
+      if (allSetIds.has(set.id.toLowerCase())) throw new Error("quotaSets: duplicate quota set id");
       db.run(`INSERT INTO quotaSets(id, name, data) VALUES(?, ?, ?)`, [set.id, set.name, stringifyJson(set)]);
-      quotaSetIds.add(set.id);
+      templateIds.add(set.id);
+      allSetIds.add(set.id.toLowerCase());
     }
     for (const k of payload.apiKeys || []) {
       const limits = validateKeyLimitInput(k);
       if (!limits.ok) throw new Error(`apiKeys ${k.id}: ${limits.error}`);
       const { limit, expiresAt } = limits.value;
-      if (k.quotaSetId != null && !quotaSetIds.has(k.quotaSetId)) throw new Error(`apiKeys ${k.id}: unknown quota set`);
+      const quotaSetIds = Object.hasOwn(k, "quotaSetIds") ? k.quotaSetIds : k.quotaSetId == null ? [] : [k.quotaSetId];
+      if (!validQuotaSetIds(quotaSetIds)) {
+        throw new Error(`apiKeys ${k.id}: invalid quotaSetIds`);
+      }
+      if (quotaSetIds.some(id => !templateIds.has(id))) throw new Error(`apiKeys ${k.id}: unknown quota set`);
+      let personalQuotaSet = null;
+      if (k.personalQuotaSet != null) {
+        const checked = validateQuotaSet(k.personalQuotaSet, { groups });
+        if (!checked.ok) throw new Error(`apiKeys ${k.id}: personalQuotaSet: ${checked.error}`);
+        personalQuotaSet = checked.value;
+        const id = personalQuotaSet.id.toLowerCase();
+        if (allSetIds.has(id)) throw new Error(`apiKeys ${k.id}: duplicate personalQuotaSet id`);
+        allSetIds.add(id);
+      }
       for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
         if (Object.hasOwn(k, field) && typeof k[field] !== "boolean") throw new Error(`apiKeys ${k.id}: ${field} must be a boolean`);
       }
@@ -197,9 +214,10 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, expiresAt, quotaSetId, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, expiresAt, quotaSetIds, personalQuotaSet, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, normalizeQuotaAccess(k.quotaAccess), k.promptRetentionEnabled === true ? 1 : 0, k.announce1mVariants === true ? 1 : 0, k.tokenSaverOverride === "off" ? "off" : "inherit", k.customPromptOverride ? stringifyJson(k.customPromptOverride) : null,
-          limit?.type ?? null, limit?.value ?? null, limit?.reset ?? null, expiresAt ?? null, k.quotaSetId ?? null, k.allowAsyncWithQuota ? 1 : 0,
+          limit?.type ?? null, limit?.value ?? null, limit?.reset ?? null, expiresAt ?? null,
+          stringifyJson(quotaSetIds), personalQuotaSet ? stringifyJson(personalQuotaSet) : null, k.allowAsyncWithQuota ? 1 : 0,
           (k.localQuotaAccess ?? (k.quotaAccess === "local")) ? 1 : 0]
       );
     }

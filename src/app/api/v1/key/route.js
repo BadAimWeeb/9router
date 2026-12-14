@@ -20,7 +20,7 @@ function currentKey(key, { base, quotas, usage }, effectiveStatus) {
     // metadata in an extension, never convert tokens to a fictitious price.
     // Key-scoped identifiers survive template reordering and renames without
     // exposing internal template IDs or linking different keys to each other.
-    const id = row === base ? "base" : createHash("sha256").update(`${key.id}:${row.id}`).digest("hex").slice(0, 32);
+    const id = row === base ? "base" : createHash("sha256").update(`${key.id}:${row.setId}:${row.id}`).digest("hex").slice(0, 32);
     local_quotas.push({ id, name, scope, weight, stop_on_exhaustion: stopOnExhaustion, type: limit.type,
       total: limit.value, used, remaining: Math.max(0, remaining), blocked, reset_interval: reset, resets_at: resetsAt });
     if (limit.type !== "usd") continue;
