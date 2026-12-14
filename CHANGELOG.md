@@ -1,3 +1,10 @@
+# v0.6.3-beta.3 (2026-12-14)
+
+- Manage key budgets, personal quotas and reusable templates in one place. Existing limits remain weighted.
+- Set global or model-specific hard caps in USD or tokens. Exhausted caps block matching requests, including new async jobs.
+- Distinguish hard caps from weighted budgets in local quota reports and the omp and pi extensions.
+- Compact conversation history through `/v1/responses/compact` or `/v1/compact` with OpenAI, Codex and supported Responses providers. Claude models use native compaction on `/v1/messages`.
+
 # v0.6.3-beta.2 (2026-12-14)
 
 - Combine personal quotas and multiple ordered templates on one API key. Existing assignments migrate automatically and retain their balances.
