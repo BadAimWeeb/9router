@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalizeUsage, getValidUsageCost } from "open-sse/utils/usageTracking.js";
+import { hasQuotaRules } from "@/shared/utils/keyLimits.js";
 import { saveRequestUsage } from "@/lib/db/repos/usageRepo.js";
 
 // Use the authenticated owner and pinned model, never IDs or model names from
@@ -13,7 +14,7 @@ async function debit(key, row, usage, item = null) {
     tokens.total_tokens = usage.total_tokens;
   }
   // Some providers omit usage entirely. Fixed per-invocation rules still apply.
-  if (!key.quotaSetId && !tokens.prompt_tokens && !tokens.completion_tokens && getValidUsageCost(tokens) === null) return;
+  if (!hasQuotaRules(key) && !tokens.prompt_tokens && !tokens.completion_tokens && getValidUsageCost(tokens) === null) return;
   const receipt = createHash("sha256").update(JSON.stringify([row.id, item])).digest("hex");
   await saveRequestUsage({
     apiKey: key.key, provider: row.provider, model, connectionId: row.connectionId, tokens,

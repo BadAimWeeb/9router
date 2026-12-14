@@ -16,6 +16,7 @@ import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { getApiKeyByKey } from "@/lib/localDb";
+import { hasQuotaRules } from "@/shared/utils/keyLimits.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
@@ -271,7 +272,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   }
 
   const { provider, model } = modelInfo;
-  if (!budgetChecked && keyRecord?.quotaSetId) {
+  if (!budgetChecked && hasQuotaRules(keyRecord)) {
     const denied = await enforceModelBudget(keyRecord, provider, model);
     if (denied) return denied;
   }

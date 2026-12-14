@@ -100,20 +100,48 @@ it("rejects dangling group references and protects groups used solely by a rate 
 it("bulk links and unlinks atomically, including inactive legacy keys, and prevents deletion until the last unlink", async () => {
   const set = await create();
   db.run(`INSERT INTO apiKeys(id, key, name, isActive, createdAt) VALUES ('a', 'sk-a', 'A', 1, '2026-01-01'), ('b', 'sk-b', 'B', 0, '2026-01-01')`);
-  const patch = (keyIds, quotaSetId) => api.PATCH(request("PATCH", { keyIds, quotaSetId }));
-  const links = () => db.all(`SELECT quotaSetId FROM apiKeys ORDER BY id`).map((row) => row.quotaSetId);
+  const patch = (keyIds, quotaSetId, action = "link") => api.PATCH(request("PATCH", { keyIds, quotaSetId, action }));
+  const links = () => db.all(`SELECT quotaSetIds FROM apiKeys ORDER BY id`).map((row) => JSON.parse(row.quotaSetIds));
   expect((await patch(["a", "missing"], set.id)).status).toBe(404);
   expect((await patch(["a", "b"], randomUUID())).status).toBe(404);
-  expect(links()).toEqual([null, null]);
+  expect(links()).toEqual([[], []]);
   expect(await (await patch(["a", "b"], set.id)).json()).toEqual({ ok: true });
   expect((await patch(["a"])).status).toBe(400);
-  expect((await patch(["a", "missing"], null)).status).toBe(404);
-  expect(links()).toEqual([set.id, set.id]);
-  expect((await patch(["a"], null)).status).toBe(200);
-  expect(links()).toEqual([null, set.id]);
+  const second = await create({ ...template, name: "Second" });
+  await patch(["a"], second.id);
+  await patch(["a", "b"], second.id);
+  expect((await patch(["a", "missing"], set.id, "unlink")).status).toBe(404);
+  expect(links()).toEqual([[set.id, second.id], [set.id, second.id]]);
+  expect((await patch(["a"], set.id, "unlink")).status).toBe(200);
+  expect(links()).toEqual([[second.id], [set.id, second.id]]);
   expect((await remove(set.id)).status).toBe(409);
-  expect((await patch(["b"], null)).status).toBe(200);
+  expect((await patch(["b"], set.id, "unlink")).status).toBe(200);
+  expect((await remove(second.id)).status).toBe(409);
   expect((await remove(set.id)).status).toBe(200);
   expect(await repo.getQuotaSet(set.id)).toBeNull();
   expect((await api.PUT(request("PUT", set))).status).toBe(404);
+});
+
+it("rejects ambiguous, duplicate and invalid assignments without changing personal or linked quotas", async () => {
+  db.run(`INSERT INTO apiKeys(id, key, name, createdAt) VALUES ('a','sk-a','A','2026-01-01'), ('b','sk-b','B','2026-01-01')`);
+  const set = await create();
+  const patch = body => api.PATCH(request("PATCH", { keyIds: ["a"], ...body }));
+  const read = () => db.get(`SELECT quotaSetIds, personalQuotaSet FROM apiKeys WHERE id = 'a'`);
+  const { group } = await (await groups.POST(request("POST", { name: "Private", allow: ["cx/*"] }))).json();
+  const personalQuotaSet = { ...template, quotas: [{ ...quota, scope: [`@group/${group.id}`] }] };
+  expect((await patch({ quotaSetIds: [set.id], personalQuotaSet })).status).toBe(200);
+  const before = read();
+  const personal = JSON.parse(before.personalQuotaSet);
+  for (const change of [
+    { quotaSetIds: [set.id, set.id] }, { quotaSetIds: null }, { action: "unlink", quotaSetId: set.id, quotaSetIds: [] },
+    { personalQuotaSet: null, keyIds: ["a", "b"] }, { quotaSetIds: [], personalQuotaSet: set },
+    { quotaSetIds: [], personalQuotaSet: { ...personal, quotas: set.quotas } },
+  ]) expect((await patch(change)).status).toBe(400);
+  expect((await patch({ quotaSetIds: [randomUUID()], personalQuotaSet: null })).status).toBe(404);
+  expect(read()).toEqual(before);
+  const removeGroup = () => groups.DELETE(new Request(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
+  expect((await removeGroup()).status).toBe(409);
+  expect((await patch({ personalQuotaSet: null })).status).toBe(200);
+  expect(read()).toEqual({ quotaSetIds: JSON.stringify([set.id]), personalQuotaSet: null });
+  expect((await removeGroup()).status).toBe(200);
 });

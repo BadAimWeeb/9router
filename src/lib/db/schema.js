@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -124,7 +124,8 @@ export const TABLES = {
       limitValue: "REAL",
       limitReset: "TEXT",
       expiresAt: "TEXT",
-      quotaSetId: "TEXT",
+      quotaSetIds: "TEXT NOT NULL DEFAULT '[]'",
+      personalQuotaSet: "TEXT",
       allowAsyncWithQuota: "INTEGER NOT NULL DEFAULT 0 CHECK (allowAsyncWithQuota IN (0, 1))",
       localQuotaAccess: "INTEGER NOT NULL DEFAULT 0 CHECK (localQuotaAccess IN (0, 1))",
       // Quota visibility for this key on /api/quota: "none" (default — key is

@@ -121,10 +121,7 @@ export async function saveQuotaSet(input, action) {
     } else {
       const row = db.get(`SELECT data FROM quotaSets WHERE id = ?`, [set.id]);
       if (!row) return { error: "Quota set not found", status: 404 };
-      const existing = new Set(JSON.parse(row.data).quotas.map((quota) => quota.id));
-      if (input.quotas.some((quota) => quota.id && !existing.has(quota.id))) {
-        return { error: "Unknown quota id; omit the id for a new quota", status: 400 };
-      }
+      if (hasForeignQuota(input, JSON.parse(row.data))) return unknownQuota();
       db.run(`UPDATE quotaSets SET name = ?, data = ? WHERE id = ?`, [set.name, stringifyJson(set), set.id]);
     }
     return { set };
@@ -135,7 +132,7 @@ export async function deleteQuotaSet(id) {
   if (!validId(id)) return { error: "Invalid quota set id", status: 400 };
   const db = await getAdapter();
   return db.transaction(() => {
-    if (db.get(`SELECT 1 FROM apiKeys WHERE quotaSetId = ? LIMIT 1`, [id])) {
+    if (db.get(`SELECT 1 FROM apiKeys k, json_each(k.quotaSetIds) link WHERE link.value = ? LIMIT 1`, [id])) {
       return { error: "Unlink all API keys before deleting this quota set", status: 409 };
     }
     const { changes } = db.run(`DELETE FROM quotaSets WHERE id = ?`, [id]);
@@ -143,25 +140,80 @@ export async function deleteQuotaSet(id) {
   });
 }
 
+function hasForeignQuota(input, existing) {
+  const ids = new Set(existing.quotas.map(q => q.id));
+  return input.quotas.some(q => q.id && !ids.has(q.id));
+}
+
+const unknownQuota = () => ({ error: "Unknown quota id; omit the id for a new quota", status: 400 });
+
+export function validQuotaSetIds(ids) {
+  return Array.isArray(ids) && ids.length <= KEY_ACCESS_MAX_ENTRIES && ids.every(validId) && new Set(ids).size === ids.length;
+}
+
+// Personal rules precede linked templates. Never let SQL row order decide prices.
+export function readAssignedQuotaSets(db, key) {
+  const sets = key.personalQuotaSet ? [key.personalQuotaSet] : [];
+  if (key.quotaSetIds?.length) {
+    const rows = db.all(`SELECT s.data FROM json_each(?) link
+      JOIN quotaSets s ON s.id = link.value ORDER BY link.key`, [stringifyJson(key.quotaSetIds)]);
+    if (rows.length !== key.quotaSetIds.length) throw new Error("Assigned quota set not found");
+    for (const row of rows) sets.push(JSON.parse(row.data));
+  }
+  return sets;
+}
+
+export async function hasQuotaBalances(key) {
+  return readAssignedQuotaSets(await getAdapter(), key).some(set => set.quotas.length > 0);
+}
+
 export async function assignQuotaSet(input) {
-  if (!onlyFields(input, ["keyIds", "quotaSetId"])) return { error: "Invalid assignment or unexpected field", status: 400 };
-  const { keyIds, quotaSetId } = input;
-  if (quotaSetId !== null && !validId(quotaSetId)) return { error: "Invalid quota set id", status: 400 };
+  const bad = { error: "Invalid quota assignment", status: 400 };
+  if (!onlyFields(input, ["keyIds", "action", "quotaSetId", "quotaSetIds", "personalQuotaSet"])) return bad;
+  const { keyIds, action, quotaSetId, quotaSetIds, personalQuotaSet } = input;
+  const single = action !== undefined || quotaSetId !== undefined;
+  if (single) {
+    if (!["link", "unlink"].includes(action) || !validId(quotaSetId) || quotaSetIds !== undefined || personalQuotaSet !== undefined) return bad;
+  } else if (quotaSetIds === undefined ? personalQuotaSet === undefined : !validQuotaSetIds(quotaSetIds)) return bad;
   if (!Array.isArray(keyIds) || !keyIds.length || keyIds.some((id) => typeof id !== "string" || !id.trim() || id.includes("\0"))) {
     return { error: "keyIds must be a non-empty array of key ids", status: 400 };
   }
   if (new Set(keyIds).size !== keyIds.length) return { error: "Duplicate key id", status: 400 };
+  if (personalQuotaSet !== undefined && keyIds.length !== 1) return bad;
 
   const db = await getAdapter();
   return db.transaction(() => {
-    if (quotaSetId !== null && !db.get(`SELECT 1 FROM quotaSets WHERE id = ?`, [quotaSetId])) {
+    const links = single ? [quotaSetId] : quotaSetIds;
+    if (links?.length && db.get(`SELECT COUNT(*) AS n FROM quotaSets WHERE id IN (SELECT value FROM json_each(?))`, [stringifyJson(links)]).n !== links.length) {
       return { error: "Quota set not found", status: 404 };
     }
-    // A single bound array works even for batches larger than SQLite's parameter limit.
     const ids = stringifyJson(keyIds);
-    const { count } = db.get(`SELECT COUNT(*) AS count FROM apiKeys WHERE id IN (SELECT value FROM json_each(?))`, [ids]);
+    const target = `id IN (SELECT value FROM json_each(?))`;
+    const { count } = db.get(`SELECT COUNT(*) AS count FROM apiKeys WHERE ${target}`, [ids]);
     if (count !== keyIds.length) return { error: "API key not found", status: 404 };
-    db.run(`UPDATE apiKeys SET quotaSetId = ? WHERE id IN (SELECT value FROM json_each(?))`, [quotaSetId, ids]);
+
+    if (action === "link") {
+      const missing = `NOT EXISTS (SELECT 1 FROM json_each(apiKeys.quotaSetIds) WHERE value = ?)`;
+      if (db.get(`SELECT 1 FROM apiKeys WHERE ${target} AND ${missing} AND json_array_length(quotaSetIds) >= ? LIMIT 1`, [ids, quotaSetId, KEY_ACCESS_MAX_ENTRIES])) {
+        return { error: `At most ${KEY_ACCESS_MAX_ENTRIES} templates per key`, status: 400 };
+      }
+      db.run(`UPDATE apiKeys SET quotaSetIds = json_insert(quotaSetIds, '$[#]', ?) WHERE ${target} AND ${missing}`, [quotaSetId, ids, quotaSetId]);
+    } else if (action === "unlink") {
+      db.run(`UPDATE apiKeys SET quotaSetIds = (SELECT json_group_array(value) FROM json_each(apiKeys.quotaSetIds) WHERE value != ?) WHERE ${target}`, [quotaSetId, ids]);
+    } else if (personalQuotaSet !== undefined) {
+      let data = null;
+      if (personalQuotaSet !== null) {
+        const row = db.get(`SELECT personalQuotaSet FROM apiKeys WHERE id = ?`, [keyIds[0]]);
+        const existing = JSON.parse(row.personalQuotaSet);
+        const checked = validateQuotaSet(personalQuotaSet, { action: existing ? "update" : "create", groups: readKeyModelGroups(db) });
+        if (!checked.ok) return { error: checked.error, status: 400 };
+        if (existing && checked.value.id !== existing.id) return bad;
+        if (existing && hasForeignQuota(personalQuotaSet, existing)) return unknownQuota();
+        data = stringifyJson(checked.value);
+      }
+      db.run(`UPDATE apiKeys SET personalQuotaSet = ? WHERE id = ?`, [data, keyIds[0]]);
+    }
+    if (quotaSetIds !== undefined) db.run(`UPDATE apiKeys SET quotaSetIds = ? WHERE ${target}`, [stringifyJson(quotaSetIds), ids]);
     return { ok: true };
   });
 }
