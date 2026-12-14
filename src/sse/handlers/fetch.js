@@ -13,7 +13,8 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
-import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccessProvider, enforceModelBudget } from "../services/keyAccess.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 /**
@@ -95,7 +96,8 @@ export async function handleFetch(request) {
 
   // Per-key access control: the provider IS the model here, so a
   // restricted key needs the provider id (or the combo) on its list.
-  const keyAccessDenied = await enforceKeyAccessProvider(await getKeyAccessContext(request), providerInput, comboModels);
+  const access = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccessProvider(access, providerInput, comboModels);
   if (keyAccessDenied) return keyAccessDenied;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
@@ -105,7 +107,7 @@ export async function handleFetch(request) {
     return handleComboChat({
       body,
       models: comboModels,
-      handleSingleModel: (b, m) => handleSingleProviderFetch(b, m, request, apiKey, settings),
+      handleSingleModel: (b, m) => handleSingleProviderFetch(b, m, request, apiKey, access?.budget),
       log,
       comboName: providerInput,
       comboStrategy,
@@ -113,14 +115,20 @@ export async function handleFetch(request) {
     });
   }
 
-  return handleSingleProviderFetch(body, providerInput, request, apiKey, settings);
+  return handleSingleProviderFetch(body, providerInput, request, apiKey, access?.budget);
 }
 
-async function handleSingleProviderFetch(body, providerInput, request, apiKey, settings) {
+async function handleSingleProviderFetch(body, providerInput, request, apiKey, budget) {
   const targetUrl = body.url;
   const format = body.format;
   const maxCharacters = body.max_characters;
   const providerId = resolveProviderId(providerInput);
+  if (budget) {
+    const denied = await enforceModelBudget(budget, providerId, "fetch");
+    if (denied) return denied;
+  }
+  const record = (connectionId) => saveRequestUsage({ apiKey, provider: providerId, model: "fetch", connectionId,
+    endpoint: new URL(request.url).pathname, requestId: crypto.randomUUID(), tokens: {} });
   const resolvedProvider = AI_PROVIDERS[providerId];
 
   if (!resolvedProvider) {
@@ -153,6 +161,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
       log
     });
     if (result.success) {
+      if (budget) await record();
       return new Response(JSON.stringify(result.data), {
         headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
       });
@@ -211,6 +220,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
     });
 
     if (result.success) {
+      if (budget) await record(credentials.connectionId);
       await clearAccountError(credentials.connectionId, credentials, fetchLockKey);
       return new Response(JSON.stringify(result.data), {
         headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }

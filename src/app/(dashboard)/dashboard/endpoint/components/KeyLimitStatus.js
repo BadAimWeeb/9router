@@ -1,13 +1,14 @@
 "use client";
 
-// Read-only limit state for one API key row: a status badge (next to the name)
-// and a compact usage meter + expiry line (in the row footer).
+// The badge stays next to the name even when budget details wrap on mobile.
 import PropTypes from "prop-types";
-import { KEY_LIMIT_RESETS, KEY_LIMIT_WARN_RATIO } from "@/shared/constants/apiKeys.js";
+import Tooltip from "@/shared/components/Tooltip";
+import { KEY_LIMIT_WARN_RATIO } from "@/shared/constants/apiKeys.js";
 import { formatLimitAmount } from "@/shared/utils/keyLimits.js";
 
-const fmtDate = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-const fmtFullDate = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const formatTime = (iso) => new Date(iso).toLocaleString(undefined, {
+  dateStyle: "medium", timeStyle: "short",
+});
 
 export function KeyLimitBadge({ status }) {
   if (!status?.expired && !status?.blocked) return null;
@@ -19,41 +20,37 @@ export function KeyLimitBadge({ status }) {
 }
 
 export function KeyLimitMeter({ status }) {
-  if (!status) return null;
+  if (!status) return <span className="text-text-muted">Unlimited</span>;
   const { limit, used, ratio, resetsAt, expiresAt, expired } = status;
   const pct = limit ? Math.min(100, Math.round(ratio * 100)) : 0;
-  const barColor = !limit ? "" : ratio >= 1 ? "bg-red-500" : ratio >= KEY_LIMIT_WARN_RATIO ? "bg-amber-500" : "bg-primary";
-  const resetLabel = limit && (resetsAt ? `resets ${fmtDate(resetsAt)}` : KEY_LIMIT_RESETS.find((r) => r.value === limit.reset)?.per);
+  const barColor = ratio >= 1 ? "bg-red-500" : ratio >= KEY_LIMIT_WARN_RATIO ? "bg-amber-500" : "bg-primary";
+  const reset = resetsAt ? `Resets ${formatTime(resetsAt)}` : "No reset";
+  const expiry = expiresAt ? `${expired ? "Expired" : "Expires"} ${formatTime(expiresAt)}` : "Never expires";
+  const timing = limit ? `${reset} · ${expiry}` : expiry;
 
   return (
-    <>
+    <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex items-center gap-1">
+        <span className="min-w-0 break-words tabular-nums">
+          {limit ? `${formatLimitAmount(limit.type, used, { unit: false })} / ${formatLimitAmount(limit.type, limit.value)}` : "Unlimited"}
+        </span>
+        <Tooltip text={timing}>
+          <span role="img" tabIndex={0} aria-label={timing} className="material-symbols-outlined cursor-help rounded-full text-[15px] text-text-muted focus-visible:ring-2 focus-visible:ring-primary/40">info</span>
+        </Tooltip>
+      </div>
       {limit && (
         <div
-          className="flex items-center gap-2 text-xs text-text-muted"
-          title={`${formatLimitAmount(limit.type, used)} of ${formatLimitAmount(limit.type, limit.value)} used (${pct}%)`}
+          role="progressbar"
+          aria-label="Usage limit"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          className="h-1.5 overflow-hidden rounded-full bg-black/5 dark:bg-white/10"
         >
-          <div
-            role="progressbar"
-            aria-label="Usage limit"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={pct}
-            className="h-1.5 w-20 overflow-hidden rounded-full bg-black/5 dark:bg-white/10"
-          >
-            <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
-          </div>
-          <span className="tabular-nums">
-            {formatLimitAmount(limit.type, used, { unit: false })} / {formatLimitAmount(limit.type, limit.value)}
-          </span>
-          <span>· {resetLabel}</span>
+          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
         </div>
       )}
-      {expiresAt && (
-        <span className={`text-xs ${expired ? "text-red-600 dark:text-red-400" : "text-text-muted"}`}>
-          {expired ? "Expired" : "Expires"} {fmtFullDate(expiresAt)}
-        </span>
-      )}
-    </>
+    </div>
   );
 }
 

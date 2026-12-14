@@ -9,7 +9,9 @@ import { getSettings } from "@/lib/localDb";
 import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
 import { initTranslators } from "open-sse/translator/index.js";
-import { getKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
+import { extractClientApiKey, getKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
+import { extractUsage } from "open-sse/utils/usageTracking.js";
 
 let initialized = false;
 const GEMINI_NATIVE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -124,17 +126,6 @@ export async function POST(request, { params }) {
   }
 }
 
-function extractGeminiClientApiKey(request) {
-  const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
-
-  const googleApiKey = request.headers.get("x-goog-api-key");
-  if (googleApiKey) return googleApiKey;
-
-  const url = new URL(request.url);
-  return url.searchParams.get("key");
-}
-
 function normalizeGeminiNativeModel(model) {
   return String(model || "")
     .replace(/^models\//, "")
@@ -182,7 +173,7 @@ async function validateGeminiNativeClientKey(request) {
   const settings = await getSettings();
   if (!settings.requireApiKey) return null;
 
-  const apiKey = extractGeminiClientApiKey(request);
+  const apiKey = extractClientApiKey(request);
   if (!apiKey) {
     return Response.json({ error: { message: "Missing API key" } }, { status: 401 });
   }
@@ -247,7 +238,8 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
 
   // Per-key access control: this path calls Gemini directly (not via handleChat),
   // so restricted keys are checked here, before any credential lookup.
-  const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), model, "gemini", modelId);
+  const access = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccessResolved(access, model, "gemini", modelId);
   if (keyAccessDenied) return keyAccessDenied;
   const excludeConnectionIds = new Set();
   const bodyText = JSON.stringify(body);
@@ -339,7 +331,29 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
 
     if (upstreamResponse.ok) {
       await clearAccountError(credentials.connectionId, credentials, modelId);
-      return new Response(upstreamResponse.body, {
+      let responseBody = upstreamResponse.body;
+      if (access?.budget && responseBody) {
+        // Native audio bypasses chat. Forward bytes unchanged and retain only
+        // the trailing usage metadata, never a second copy of the audio body.
+        const decoder = new TextDecoder();
+        let tail = "";
+        responseBody = responseBody.pipeThrough(new TransformStream({
+          transform(chunk, controller) {
+            tail = (tail + decoder.decode(chunk, { stream: true })).slice(-16384);
+            controller.enqueue(chunk);
+          },
+          async flush() {
+            const metadata = tail.match(/"usageMetadata"\s*:\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g)?.at(-1);
+            let tokens;
+            if (metadata) {
+              try { tokens = extractUsage(JSON.parse(`{${metadata}}`)); } catch { /* Incomplete usage block. */ }
+            }
+            await saveRequestUsage({ requestId: crypto.randomUUID(), provider: "gemini", model: modelId,
+              connectionId: credentials.connectionId, apiKey: access.budget.key, endpoint: new URL(request.url).pathname, tokens: tokens || {} });
+          },
+        }));
+      }
+      return new Response(responseBody, {
         status: upstreamResponse.status,
         statusText: upstreamResponse.statusText,
         headers: corsHeadersFrom(upstreamResponse),

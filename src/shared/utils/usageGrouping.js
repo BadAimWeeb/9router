@@ -1,9 +1,9 @@
 export const USAGE_VALUE_COLUMNS = {
   tokens: [
-    { field: "promptTokens", label: "Input" },
-    { field: "cachedTokens", label: "Cached" },
-    { field: "completionTokens", label: "Output" },
-    { field: "totalTokens", label: "Total" },
+    { field: "promptTokens", label: "Input tokens" },
+    { field: "cachedTokens", label: "Cached tokens" },
+    { field: "completionTokens", label: "Output tokens" },
+    { field: "totalTokens", label: "Total tokens" },
   ],
   costs: [
     { field: "inputCost", label: "Input" },
@@ -43,7 +43,7 @@ export function sortData(dataMap, pendingMap = {}, sortBy, sortOrder) {
 export function getGroupKey(item, keyField) {
   switch (keyField) {
     case "rawModel": return item.rawModel || "Unknown Model";
-    case "accountName": return item.accountName || `Account ${item.connectionId?.slice(0, 8)}...` || "Unknown Account";
+    case "accountName": return item.accountName || (item.connectionId ? `Account ${item.connectionId.slice(0, 8)}...` : "Unknown Account");
     case "keyName": return item.apiKeyMasked ? `${item.keyName} (${item.apiKeyMasked})` : item.keyName || "Unknown Key";
     case "endpoint": return item.endpoint || "Unknown Endpoint";
     default: return item[keyField] || "Unknown";
@@ -52,17 +52,21 @@ export function getGroupKey(item, keyField) {
 
 export function groupDataByKey(data, keyField) {
   if (!Array.isArray(data)) return [];
-  const groups = {};
+  const groups = new Map();
   data.forEach((item) => {
     const gk = getGroupKey(item, keyField);
-    if (!groups[gk]) {
-      groups[gk] = {
+    const groupId = keyField === "accountName" ? item.connectionId || gk : gk;
+    let group = groups.get(groupId);
+    if (!group) {
+      group = {
+        groupId,
         groupKey: gk,
         summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, inputCost: 0, cachedCost: 0, outputCost: 0, lastUsed: null, pending: 0 },
         items: [],
       };
+      groups.set(groupId, group);
     }
-    const s = groups[gk].summary;
+    const s = group.summary;
     s.requests += item.requests || 0;
     s.promptTokens += item.promptTokens || 0;
     s.completionTokens += item.completionTokens || 0;
@@ -76,9 +80,9 @@ export function groupDataByKey(data, keyField) {
     if (item.lastUsed && (!s.lastUsed || new Date(item.lastUsed) > new Date(s.lastUsed))) {
       s.lastUsed = item.lastUsed;
     }
-    groups[gk].items.push(item);
+    group.items.push(item);
   });
-  return Object.values(groups);
+  return [...groups.values()];
 }
 
 function compareValues(valA, valB, sortOrder) {

@@ -1,3 +1,4 @@
+import { isTunnelCreationDisabled, tunnelCreationDenied } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { enableTunnel } from "@/lib/tunnel";
 import { getSettings } from "@/lib/localDb";
@@ -6,6 +7,7 @@ import { configureTunnelMonitoring } from "@/shared/services/initializeApp";
 const DNS_WARMUP_DELAY_MS = 8000;
 
 export async function POST() {
+  if (isTunnelCreationDisabled()) return tunnelCreationDenied();
   try {
     const result = await enableTunnel();
     getSettings()

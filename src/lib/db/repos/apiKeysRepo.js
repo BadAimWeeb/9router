@@ -7,7 +7,7 @@ import { purgeRetainedPrompts } from "@/lib/promptRetention.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { isKeyExpired, limitPeriodBounds } from "@/shared/utils/keyLimits.js";
 
-function limitFromColumns(row) {
+export function limitFromColumns(row) {
   if (!row.limitType || !(row.limitValue > 0)) return null;
   return { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" };
 }
@@ -32,6 +32,9 @@ function rowToKey(row) {
     createdAt: row.createdAt,
     access: keyAccessFromColumns(row.accessRestricted, row.accessAllow),
     limit: limitFromColumns(row),
+    quotaSetId: row.quotaSetId || null,
+    allowAsyncWithQuota: !!row.allowAsyncWithQuota,
+    localQuotaAccess: row.localQuotaAccess === 1,
     expiresAt: row.expiresAt || null,
     quotaAccess: normalizeQuotaAccess(row.quotaAccess),
   };
@@ -92,6 +95,9 @@ export async function createApiKey(name, machineId, limits = {}) {
     createdAt: new Date().toISOString(),
     access: { restricted: false, allow: [] },
     limit: limits.limit || null,
+    quotaSetId: null,
+    allowAsyncWithQuota: false,
+    localQuotaAccess: false,
     expiresAt: limits.expiresAt || null,
     quotaAccess: QUOTA_ACCESS_NONE,
   };
@@ -105,6 +111,9 @@ export async function createApiKey(name, machineId, limits = {}) {
 }
 
 export async function updateApiKey(id, data) {
+  for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
+    if (Object.hasOwn(data, field) && typeof data[field] !== "boolean") throw new Error(`${field} must be a boolean`);
+  }
   if (Object.hasOwn(data, "promptRetentionEnabled") && typeof data.promptRetentionEnabled !== "boolean") {
     throw new Error("promptRetentionEnabled must be a boolean");
   }
@@ -127,7 +136,7 @@ export async function updateApiKey(id, data) {
     const cols = keyAccessToColumns(merged.access);
     const quotaAccess = normalizeQuotaAccess(data.quotaAccess !== undefined ? data.quotaAccess : row.quotaAccess);
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ?, quotaAccess = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ? WHERE id = ?`,
+      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ?, quotaAccess = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ?, allowAsyncWithQuota = ?, localQuotaAccess = ? WHERE id = ?`,
       [
         merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0,
         cols.accessRestricted, cols.accessAllow, merged.note || null, ...limitToColumns(merged.limit), merged.expiresAt || null, quotaAccess,
@@ -135,6 +144,7 @@ export async function updateApiKey(id, data) {
         merged.announce1mVariants === true ? 1 : 0,
         merged.tokenSaverOverride === "off" ? "off" : "inherit",
         merged.customPromptOverride ? stringifyJson(merged.customPromptOverride) : null,
+        merged.allowAsyncWithQuota ? 1 : 0, merged.localQuotaAccess ? 1 : 0,
         id,
       ]
     );
@@ -160,10 +170,15 @@ export async function validateApiKey(key) {
 
 /** Spend of `key` in its limit's current reset period: { cost, tokens }. */
 export async function getApiKeyPeriodUsage(key, reset, now = new Date()) {
-  const db = await getAdapter();
+  return readApiKeyPeriodUsage(await getAdapter(), key, reset, now);
+}
+
+// Also used synchronously inside the quota settlement transaction.
+export function readApiKeyPeriodUsage(db, key, reset, now) {
   const { start } = limitPeriodBounds(reset, now);
   const row = db.get(
-    `SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens
+    `SELECT COALESCE(SUM(COALESCE(baseCost, cost)), 0) AS cost,
+            COALESCE(SUM(COALESCE(baseTokens, promptTokens + completionTokens)), 0) AS tokens
      FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ?" : ""}`,
     start ? [key, start.toISOString()] : [key]
   );

@@ -60,6 +60,41 @@ describe("Schema migrations", () => {
     expect(JSON.parse(settings.data)).toEqual({ foo: "bar" });
   });
 
+  it("preserves linked balances and original independent priority on upgrade", async () => {
+    const db = await (await import("@/lib/db/driver.js")).getAdapter();
+    const quotas = ["fallback", "overlap", "separate"].map((mode, i) => ({
+      id: `q${i}`, name: mode, mode, type: "tokens", reset: "never", value: 100, scope: [],
+    }));
+    db.run("INSERT INTO quotaSets VALUES (?, ?, ?)", ["s", "Team", JSON.stringify({ id: "s", name: "Team", quotas, rates: [] })]);
+    db.run("INSERT INTO quotaUsage VALUES (?, ?, ?, ?, ?, ?)", ["k", "s", "q2", "2026-01-01", 1, 35]);
+    db.run("UPDATE _meta SET value = '2' WHERE key = 'schemaVersion'");
+    db.close();
+    delete global._dbAdapter;
+    vi.resetModules();
+    const { getQuotaSummary } = await import("@/lib/db/repos/quotaUsageRepo.js");
+    const summary = await getQuotaSummary({ id: "k", quotaSetId: "s" });
+    expect(summary.quotaStatuses.map(q => q.id)).toEqual(["q0", "q2", "q1"]);
+    expect(summary.quotaStatuses[1]).toMatchObject({ stopOnExhaustion: true, status: { used: 35 } });
+    expect(summary.quotaStatuses[2].weight).toBe(summary.baseWeight);
+  });
+
+  it("moves local-only permission off the upstream visibility field", async () => {
+    const db = await (await import("@/lib/db/driver.js")).getAdapter();
+    const keys = await import("@/lib/db/repos/apiKeysRepo.js");
+    const local = await keys.createApiKey("Local", "test");
+    const remote = await keys.createApiKey("Remote", "test");
+    db.run("UPDATE apiKeys SET quotaAccess = 'local' WHERE id = ?", [local.id]);
+    db.run("UPDATE apiKeys SET quotaAccess = 'full' WHERE id = ?", [remote.id]);
+    db.exec("ALTER TABLE apiKeys DROP COLUMN localQuotaAccess");
+    db.run("UPDATE _meta SET value = '3' WHERE key = 'schemaVersion'");
+    db.close();
+    delete global._dbAdapter;
+    vi.resetModules();
+    const { getApiKeyById } = await import("@/lib/db/repos/apiKeysRepo.js");
+    expect(await getApiKeyById(local.id)).toMatchObject({ localQuotaAccess: true, quotaAccess: "none" });
+    expect(await getApiKeyById(remote.id)).toMatchObject({ localQuotaAccess: false, quotaAccess: "full" });
+  });
+
   it("fresh DB + legacy db.json → imports data automatically", async () => {
     // Simulate user upgrading: place legacy JSON in DATA_DIR before first boot
     const legacy = {

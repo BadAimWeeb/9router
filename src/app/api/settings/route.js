@@ -1,3 +1,4 @@
+import { isTunnelCreationDisabled } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { approvedHeadroomUrl, assertPasswordUnchanged, configuredHeadroomUrl, PasswordChangedError, withoutPasswordInputs } from "@/lib/db/repos/settingsRepo.js";
@@ -45,6 +46,8 @@ export async function GET(request) {
       enableTranslator,
       show9Remote,
       show9English,
+      tunnelCreationDisabled: isTunnelCreationDisabled(),
+      hasInitialPassword: !!process.env.INITIAL_PASSWORD,
       hasPassword: !!settings.password
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch {

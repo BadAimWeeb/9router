@@ -1,5 +1,6 @@
 "use server";
 
+import { isTunnelCreationDisabled, tunnelCreationDenied } from "@/lib/tunnel/creationPolicy";
 import os from "os";
 import { execSync } from "child_process";
 import { installTailscale, loadState, generateShortId } from "@/lib/tunnel";
@@ -15,6 +16,7 @@ function hasBrew() {
 }
 
 export async function POST(request) {
+  if (isTunnelCreationDisabled()) return tunnelCreationDenied();
   const body = await request.json().catch(() => ({}));
   const platform = os.platform();
   const isWindows = platform === "win32";

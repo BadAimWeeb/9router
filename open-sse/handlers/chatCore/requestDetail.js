@@ -126,12 +126,13 @@ export function formatDoneLine({ usage, latency }) {
 }
 
 export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false }) {
-  if (!tokens || typeof tokens !== "object") return;
+  if (!tokens || typeof tokens !== "object") tokens = {};
 
   const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
   const outTokens = tokens.output_tokens ?? tokens.completion_tokens ?? 0;
 
-  if (inTokens === 0 && outTokens === 0) return;
+  const onlyIfMetered = inTokens === 0 && outTokens === 0;
+  if (onlyIfMetered && !apiKey) return;
 
   if (!silent) {
     const time = new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -147,6 +148,8 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
   };
 
   saveRequestUsage({
+    requestId: crypto.randomUUID(),
+    onlyIfMetered,
     provider: provider || "unknown",
     model: model || "unknown",
     tokens: normalized,

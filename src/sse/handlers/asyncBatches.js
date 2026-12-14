@@ -293,14 +293,14 @@ export async function handleBatchResource(request, id, action = "get") {
   const connection = await asyncResourceConnection(resource);
   if (connection instanceof Response) return connection;
   if (action === "delete" && resource.provider === OPENAI) return asyncError(405, "This provider does not support deleting Batch jobs.");
-  if (action === "results" && resource.provider === OPENROUTER) return readBatchResults(request, connection, resource, null);
+  if (action === "results" && resource.provider === OPENROUTER) return readBatchResults(request, connection, resource, null, auth.key);
   const value = await getNativeBatch(request, connection, resource, action);
   if (action === "delete" && (!(value instanceof Response) || value.status === 204)) {
     await deleteAsyncResource(auth, "batch", id);
     return asyncJson({ id, object: "batch.deleted", deleted: true });
   }
   if (value instanceof Response) return value;
-  if (action === "results") return readBatchResults(request, connection, resource, value);
+  if (action === "results") return readBatchResults(request, connection, resource, value, auth.key);
   return asyncJson(publicBatch(resource, value));
 }
 

@@ -1,9 +1,11 @@
+import { isTunnelCreationDisabled, tunnelCreationDenied } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { enableTailscale } from "@/lib/tunnel";
 import { getSettings } from "@/lib/localDb";
 import { configureTunnelMonitoring } from "@/shared/services/initializeApp";
 
 export async function POST() {
+  if (isTunnelCreationDisabled()) return tunnelCreationDenied();
   try {
     const result = await enableTailscale();
     getSettings()

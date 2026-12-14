@@ -90,6 +90,7 @@ graphify-out/*
 # Kiro local workspace state
 .kiro/
 9router-*
+!integrations/9router-usage/
 
 # Local sensitive / temp files
 .engine-token.txt

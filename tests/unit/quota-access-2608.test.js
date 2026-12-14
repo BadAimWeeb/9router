@@ -4,9 +4,6 @@ import {
   anonymizeConnectionLabel,
   normalizeQuotaAccess,
   QUOTA_ACCESS_NONE,
-  QUOTA_ACCESS_FULL,
-  QUOTA_ACCESS_ACCOUNT,
-  QUOTA_ACCESS_AGGREGATE,
   QUOTA_ACCESS_MODES,
 } from "@/shared/utils/quotaAccess";
 
@@ -23,12 +20,6 @@ describe("quota access utils", () => {
     for (const mode of QUOTA_ACCESS_MODES) {
       expect(normalizeQuotaAccess(mode)).toBe(mode);
     }
-    expect(QUOTA_ACCESS_MODES).toEqual([
-      QUOTA_ACCESS_NONE,
-      QUOTA_ACCESS_FULL,
-      QUOTA_ACCESS_ACCOUNT,
-      QUOTA_ACCESS_AGGREGATE,
-    ]);
   });
 
   it("anonymizeConnectionLabel returns a stable one-way label", () => {

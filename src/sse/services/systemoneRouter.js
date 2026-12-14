@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { saveRequestUsage } from "@/lib/usageDb.js";
 import { getModelInfo } from "../services/model.js";
+import { enforceModelBudget } from "./keyAccess.js";
 import { getProviderCredentials } from "../services/auth.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleSystemoneCore } from "open-sse/handlers/systemoneCore.js";
@@ -39,6 +40,7 @@ export async function resolveSmartChoice({
   log,
   timeoutMs = DEFAULT_SYSTEMONE_TIMEOUT_MS,
   apiKey,
+  budget,
   endpoint = "/v1/systemone",
 }) {
   if (!Array.isArray(models) || models.length <= 1) return null;
@@ -66,6 +68,7 @@ export async function resolveSmartChoice({
     }
 
     const { provider, model } = modelInfo;
+    if (budget && await enforceModelBudget(budget, provider, model)) return null;
     const credentials = await getProviderCredentials(provider, new Set(), model);
     if (!credentials || credentials.allRateLimited) {
       log?.warn?.("COMBO", `smart-router: no credentials available for router provider "${provider}"`);
