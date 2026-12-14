@@ -5,6 +5,7 @@ import { Button, Card } from "@/shared/components";
 import { getProviderAlias } from "@/shared/constants/providers";
 import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { Row, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 export function SttExampleCard({ providerId, catalogModels }) {
@@ -28,7 +29,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
   const [tagAudioEvents, setTagAudioEvents] = useState(false);
   const [diarize, setDiarize] = useState(false);
   const [numSpeakers, setNumSpeakers] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const { apiKey, curlKey, picker, preview } = useCurlExample();
   const [useTunnel, setUseTunnel] = useState(false);
   const [localEndpoint, setLocalEndpoint] = useState("");
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
@@ -41,10 +42,6 @@ export function SttExampleCard({ providerId, catalogModels }) {
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
@@ -80,7 +77,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
   if (showTimestamps && timestampOptions.includes(granularity)) fields.push([timestampKey, granularity]);
   const curlSnippet = [
     `curl -X POST ${endpoint}/v1/audio/transcriptions`,
-    `-H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"`,
+    `-H "Authorization: Bearer ${curlKey}"`,
     ...fields.map(([name, value]) => `-F "${name}=${value}"`),
     `-F "file=@${audioFile?.name || "audio.mp3"}"`,
   ].join(" \\\n  ");
@@ -165,12 +162,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
           </div>
         </Row>
 
-        {/* API Key */}
-        <Row label="API Key">
-          <span className="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
-            {apiKey ? `${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}` : <span className="text-text-muted italic">No key configured</span>}
-          </span>
-        </Row>
+        {picker}
 
         {/* Audio file */}
         <Row label="Audio File">
@@ -312,7 +304,7 @@ export function SttExampleCard({ providerId, catalogModels }) {
               </Button>
             </div>
           </div>
-          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
         </div>
 
         {error && <p className="text-xs text-red-500 break-words">{error}</p>}

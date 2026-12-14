@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import { Button, Card } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { MEDIA_FIELD_CLASS, Row } from "./exampleShared";
 
 export function BatchModelPool({ providerId, endpoint }) {
+  const { curlKey, picker, preview } = useCurlExample();
   const [catalog, setCatalog] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [modelId, setModelId] = useState("");
@@ -36,7 +38,7 @@ export function BatchModelPool({ providerId, endpoint }) {
     };
     curl = [
       `curl -X ${endpoint.method} "${catalog.origin}${endpoint.path}"`,
-      '  -H "Authorization: Bearer $NINE_ROUTER_API_KEY"',
+      `  -H "Authorization: Bearer ${curlKey}"`,
       '  -H "Content-Type: application/json"',
       "  --data-binary @- <<'JSON'",
     ].join(" \\\n") + `\n${JSON.stringify(body, null, 2)}\nJSON`;
@@ -87,9 +89,10 @@ export function BatchModelPool({ providerId, endpoint }) {
           action={<Button size="sm" variant="secondary" icon={copied ? "check" : "content_copy"} onClick={() => copy(curl)}>{copied ? "Copied" : "Copy curl"}</Button>}
         >
           <p className="mb-3 text-sm text-text-muted">
-            Set <code>NINE_ROUTER_API_KEY</code> to a 9Router API key with access to the selected model. This request submits a job; it does not wait for results.
+            Use a key with access to the selected model. This request submits a job; it does not wait for results.
           </p>
-          <pre className="lg-inset overflow-x-auto rounded-xl p-3 text-xs"><code>{curl}</code></pre>
+          {picker}
+          <pre className="lg-inset mt-3 overflow-x-auto rounded-xl p-3 text-xs"><code>{preview(curl)}</code></pre>
         </Card>
       )}
     </>
