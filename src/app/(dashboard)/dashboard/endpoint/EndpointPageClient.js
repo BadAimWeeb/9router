@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
+import QuotaConfigExamples from "@/shared/components/QuotaConfigExamples";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import {
   TUNNEL_BENEFITS,
@@ -50,6 +51,7 @@ export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
   const [keyFlagStatus, setKeyFlagStatus] = useState({});
   const [showQuotaSets, setShowQuotaSets] = useState(false);
+  const [quotaExampleKey, setQuotaExampleKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -1364,6 +1366,11 @@ export default function APIPageClient({ machineId }) {
                           {status?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
                         </label>
                         <p id={statusId} className="text-xs text-text-muted mt-1">{description}</p>
+                        {field === "localQuotaAccess" && (
+                          <button type="button" className="mt-1 text-xs font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
+                            View configuration examples
+                          </button>
+                        )}
                         {status?.error && <p role="alert" className="text-xs text-red-500 mt-1">{status.error}</p>}
                       </div>
                     );
@@ -1452,6 +1459,14 @@ export default function APIPageClient({ machineId }) {
           </div>
         )}
       </Card>
+
+      {quotaExampleKey && (
+        <QuotaConfigExamples
+          baseUrl={currentEndpoint}
+          enabled={keys.find(key => key.id === quotaExampleKey)?.localQuotaAccess}
+          onClose={() => setQuotaExampleKey(null)}
+        />
+      )}
 
       {showQuotaSets && (
         <QuotaSetManager
