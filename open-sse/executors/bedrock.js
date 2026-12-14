@@ -10,6 +10,7 @@ import { escapeUri, signAwsRequest } from "../utils/awsSigv4.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { SSE_DONE, SSE_HEADERS } from "../utils/sseConstants.js";
 import { FORMATS } from "../translator/formats.js";
+import { claudeCompactionBeta } from "../services/responsesCompaction.js";
 import { FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 
 /**
@@ -70,6 +71,8 @@ export class BedrockExecutor extends BaseExecutor {
     // spread because a claude-format client may carry its own (e.g. "2023-06-01"), and letting
     // that win earns a ValidationException.
     if (!this.isClaudeWire) return rest;
+    const beta = claudeCompactionBeta(rest);
+    if (beta) rest.anthropic_beta = [...new Set([...(rest.anthropic_beta || []), beta])];
     return { ...rest, anthropic_version: BEDROCK.anthropicVersion };
   }
 

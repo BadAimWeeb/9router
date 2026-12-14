@@ -1,4 +1,9 @@
 import { DefaultExecutor } from "./default.js";
+import { FORMATS } from "../translator/formats.js";
+
+function deploymentName(model, data) {
+  return (data?.deploymentMode === "pool" && model) || data?.deployment || model || process.env.AZURE_DEPLOYMENT || "gpt-4";
+}
 
 export class AzureExecutor extends DefaultExecutor {
   constructor() {
@@ -6,6 +11,7 @@ export class AzureExecutor extends DefaultExecutor {
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
+    if (credentials?.runtimeTransport?.format === FORMATS.OPENAI_RESPONSES) return credentials.runtimeTransport.baseUrl;
     const azureEndpoint = credentials?.providerSpecificData?.azureEndpoint
       || process.env.AZURE_ENDPOINT
       || "https://api.openai.com";
@@ -14,11 +20,7 @@ export class AzureExecutor extends DefaultExecutor {
       || process.env.AZURE_API_VERSION
       || "2024-10-01-preview";
 
-    const data = credentials?.providerSpecificData;
-    const deployment = (data?.deploymentMode === "pool" && model) || data?.deployment
-      || model
-      || process.env.AZURE_DEPLOYMENT
-      || "gpt-4";
+    const deployment = deploymentName(model, credentials?.providerSpecificData);
 
     const endpoint = azureEndpoint.replace(/\/$/, "");
     return `${endpoint}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${apiVersion}`;
@@ -53,6 +55,9 @@ export class AzureExecutor extends DefaultExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
+    if (credentials?.runtimeTransport?.format === FORMATS.OPENAI_RESPONSES) {
+      return { ...body, model: deploymentName(model, credentials.providerSpecificData) };
+    }
     return body;
   }
 }

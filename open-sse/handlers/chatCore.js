@@ -17,6 +17,7 @@ import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/
 import { getExecutor } from "../executors/index.js";
 import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
 import { hasAstraPersistence, validateCodexAstraPersistence } from "../services/astraPersistence.js";
+import { claudeCompactionBeta, compactionTransport, usesResponsesCompaction } from "../services/responsesCompaction.js";
 import { buildRequestDetail, extractRequestConfig } from "./chatCore/requestDetail.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
@@ -68,6 +69,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   const reqTag = log?.tagForSession ? log.tagForSession(sessionSeed) : (log?.nextTag ? log.nextTag() : "");
 
   const sourceFormat = sourceFormatOverride || detectFormat(body);
+  const compactContext = sourceFormat === FORMATS.OPENAI_RESPONSES && usesResponsesCompaction(body);
+  const claudeCompact = sourceFormat === FORMATS.CLAUDE && claudeCompactionBeta(body);
   const persistent = hasAstraPersistence(body);
   if (persistent) {
     const invalid = provider === "codex" && sourceFormat === FORMATS.OPENAI_RESPONSES
@@ -77,7 +80,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   }
 
   // Check for bypass patterns (warmup, skip, cc naming)
-  const bypassResponse = persistent ? null : handleBypassRequest(body, model, userAgent, ccFilterNaming);
+  const bypassResponse = persistent || compactContext || claudeCompact ? null : handleBypassRequest(body, model, userAgent, ccFilterNaming);
   if (bypassResponse) return bypassResponse;
 
   const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
@@ -88,7 +91,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   // /chat/completions), so without this guard a claude-format request would wrongly
   // route kimi to /messages.
   const modelSupportedFormats = getModelSupportedFormats(alias, model);
-  const runtimeTransport = resolveTransport(provider, sourceFormat, credentials);
+  const compactTransport = compactContext && compactionTransport(provider, credentials);
+  const runtimeTransport = compactTransport || resolveTransport(provider, sourceFormat, credentials);
   // Per-model guard: when a model declares supportedFormats, only use the
   // sourceFormat-matched transport if that format is declared (opencode-go models
   // differ — kimi/glm only do /chat/completions). Undeclared models keep the
@@ -109,6 +113,24 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   // OpenAI clients should stay on /chat/completions; other clients can fall
   // back to its declared Claude target).
   const targetFormat = useTransport?.format || modelTargetFormat || getTargetFormat(provider, credentials);
+  if (compactContext && targetFormat !== FORMATS.OPENAI_RESPONSES) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Compaction requires a native Responses transport for this model.");
+  }
+  if (claudeCompact && (targetFormat !== FORMATS.CLAUDE ||
+      (!["claude", "anthropic", "bedrock"].includes(provider) && !provider.startsWith("anthropic-compatible-")))) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Claude compaction requires a native Anthropic Messages provider.");
+  }
+  if (compactContext && provider === "xai" && body.context_management) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Use /v1/responses/compact for xAI; automatic compaction is not supported.");
+  }
+  if (compactContext && (body.previous_response_id || body.conversation || body.prompt ||
+      (Array.isArray(body.input) && body.input.some(item => item?.type === "item_reference" || item?.file_id ||
+        (Array.isArray(item?.content) && item.content.some(block => block?.file_id)))))) {
+    return createErrorResult(400, "Replay compaction checkpoints with inline input, not stored provider references.");
+  }
+  if (claudeCompact && body.compaction && body.context_management) {
+    return createErrorResult(400, "Use either on-demand compaction or context management, not both.");
+  }
   if (credentials) {
     if (useTransport) credentials.runtimeTransport = useTransport;
     else delete credentials.runtimeTransport;
@@ -154,9 +176,9 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   if (preTranslateRtkLine) console.log(preTranslateRtkLine);
 
   const clientRequestedStreaming = body.stream === true || sourceFormat === FORMATS.ANTIGRAVITY || sourceFormat === FORMATS.GEMINI || sourceFormat === FORMATS.GEMINI_CLI;
-  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true;
+  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true && !compactTransport;
   // Messages-API requests are non-streaming unless `stream: true` (OpenAI-style clients default to streaming).
-  let stream = providerRequiresStreaming ? true : (sourceFormat === FORMATS.CLAUDE ? body.stream === true : body.stream !== false);
+  let stream = providerRequiresStreaming || (sourceFormat === FORMATS.CLAUDE || compactContext ? body.stream === true : body.stream !== false);
 
   // Image generation models require non-streaming (Google v1internal:generateContent)
   const modelType = getModelType(alias, model);
@@ -224,7 +246,9 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   let translatedBody;
   let toolNameMap;
   let customToolNames;
-  if (passthrough) {
+  if (compactTransport) {
+    translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel), store: false, stream };
+  } else if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
     translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel) };
     if (provider === "codex" && !persistent) {
@@ -265,7 +289,12 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
       ? openrouterProviderDefaults[modelId]
       : undefined;
     const upstreamProvider = modelInfo.upstreamProvider || defaultProvider;
-    if (upstreamProvider) translatedBody.provider = { only: [upstreamProvider] };
+    if (compactContext) {
+      if (!modelId.startsWith("openai/") || (upstreamProvider && !["openai", "azure"].includes(upstreamProvider))) {
+        return createErrorResult(400, "OpenRouter compaction requires an OpenAI model routed through OpenAI or Azure.");
+      }
+      translatedBody.provider = { only: [upstreamProvider || "openai"], allow_fallbacks: false };
+    } else if (upstreamProvider) translatedBody.provider = { only: [upstreamProvider] };
     else delete translatedBody.provider;
   }
 
@@ -564,8 +593,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
 
   // Provider returned error
   if (!providerResponse.ok) {
-    trackPendingRequest(model, provider, connectionId, false, true);
-    const upstreamError = await parseUpstreamError(providerResponse, executor);
+    const upstreamError = await parseUpstreamError(providerResponse, executor)
+      .finally(() => pending?.finish(true));
     const { statusCode, resetsAtMs } = upstreamError;
     const message = persistent ? "Codex rejected the experimental persistent reasoning request." : upstreamError.message;
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
@@ -602,21 +631,32 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   // streams upstream (openaiToOpenAIResponsesRequest pins stream:true), so a
   // non-stream OpenAI/native client behind a Responses upstream must also take
   // this path — handleForcedSSEToJson returns null when the body is not SSE.
-  if (!clientRequestedStreaming && (providerRequiresStreaming || providerResponseFormat === FORMATS.OPENAI_RESPONSES)) {
+  const jsonFromStream = !clientRequestedStreaming && (providerRequiresStreaming || providerResponseFormat === FORMATS.OPENAI_RESPONSES);
+  if (jsonFromStream) {
     const result = await handleForcedSSEToJson({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, customToolNames, toolNameMap, trackDone, appendLog });
     if (result) { streamController.handleComplete(); return result; }
   }
 
-  // True non-streaming response
-  if (!stream) {
+  // A forced-stream provider can still reply with JSON; keep the request
+  // pending until the JSON reader consumes it, not the SSE transport.
+  if (!stream || jsonFromStream) {
     const result = await handleNonStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, toolNameMap, customToolNames, trackDone, appendLog });
     streamController.handleComplete();
     return result;
   }
 
   // Streaming response
-  const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials });
+  try {
+    const { onStreamComplete, streamDetailId } = buildOnStreamComplete(sharedCtx);
+    return await handleStreamingResponse({
+      ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent,
+      toolNameMap, customToolNames, streamController, streamDetailId, credentials,
+      onStreamComplete, onTerminal: trackDone,
+    });
+  } catch (error) {
+    pending?.finish(true);
+    throw error;
+  }
 }
 
 export function isTokenExpiringSoon(expiresAt, bufferMs = 5 * 60 * 1000) {

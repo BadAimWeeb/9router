@@ -1,6 +1,6 @@
 import { saveRequestUsage, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { COLORS } from "../../utils/stream.js";
-import { applyUsageCost, canonicalizeUsage, extractUsageCost, getValidUsageCost } from "../../utils/usageTracking.js";
+import { applyUsageCost, canonicalizeUsage, compactionUsage, extractUsageCost, getValidUsageCost } from "../../utils/usageTracking.js";
 
 
 export function extractRequestConfig(body, stream) {
@@ -34,6 +34,8 @@ export function extractUsageFromResponse(responseBody) {
   // canonicalizeUsage() passes through without folding. Reading it here keeps
   // cache accounting correct for /v1/responses and codex traffic.
   if (responseBody.usage?.input_tokens !== undefined) {
+    const billed = compactionUsage(responseBody.usage);
+    if (billed) return billed;
     return {
       prompt_tokens: responseBody.usage.input_tokens || 0,
       completion_tokens: responseBody.usage.output_tokens || 0,

@@ -39,6 +39,7 @@ const CONTENTFUL_BLOCKS = new Set([
   CLAUDE_BLOCK.IMAGE,
   CLAUDE_BLOCK.DOCUMENT,
   CLAUDE_BLOCK.CONTAINER_UPLOAD,
+  CLAUDE_BLOCK.COMPACTION,
 ]);
 
 function isContentfulBlock(block) {
@@ -425,7 +426,7 @@ function markLastCacheableBlock(msg) {
   for (let i = msg.content.length - 1; i >= 0; i--) {
     const block = msg.content[i];
     if (typeof block !== "object" || block === null) continue;
-    if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING) continue;
+    if (block.type === CLAUDE_BLOCK.THINKING || block.type === CLAUDE_BLOCK.REDACTED_THINKING || block.type === CLAUDE_BLOCK.COMPACTION) continue;
     block.cache_control = { ...CACHE_CONTROL_5M };
     return true;
   }
@@ -563,7 +564,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
   // answer 400 "context_management: Extra inputs are not permitted". Same-format
   // claude→claude requests skip body rebuilding in the translator, so the field
   // rides through to every non-Anthropic provider on the Claude transport.
-  const isAnthropicServing = provider === "claude" || provider?.startsWith?.("anthropic-compatible-");
+  const isAnthropicServing = provider === "claude" || provider === "anthropic" || provider === "bedrock" || provider?.startsWith?.("anthropic-compatible-");
   if (!isAnthropicServing) {
     delete body.context_management;
   }
@@ -671,7 +672,7 @@ export function prepareClaudeRequest(body, provider = null, apiKey = null, conne
         if (!lastAssistantProcessed && msg.content.length > 0) {
           for (let j = msg.content.length - 1; j >= 0; j--) {
             const block = msg.content[j];
-            if (block.type !== CLAUDE_BLOCK.THINKING && block.type !== CLAUDE_BLOCK.REDACTED_THINKING) {
+            if (block.type !== CLAUDE_BLOCK.THINKING && block.type !== CLAUDE_BLOCK.REDACTED_THINKING && block.type !== CLAUDE_BLOCK.COMPACTION) {
               block.cache_control = { type: "ephemeral" };
               break;
             }

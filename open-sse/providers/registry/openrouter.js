@@ -20,6 +20,7 @@ export default {
   transport: {
     thinkingReplay: { preserveDetails: true },
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    responsesUrl: "https://openrouter.ai/api/v1/responses",
     usage: { url: "https://openrouter.ai/api/v1/key", creditsUrl: "https://openrouter.ai/api/v1/credits" },
     thinkingFormat: "openai",
     headers: {

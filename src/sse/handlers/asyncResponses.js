@@ -81,6 +81,10 @@ function isInlineContent(item) {
 
 function isInlineInput(item) {
   if (!isObject(item)) return false;
+  if (item.type === "compaction") {
+    return hasOnly(item, ["type", "id", "encrypted_content", "status"]) && typeof item.encrypted_content === "string" && !!item.encrypted_content;
+  }
+  if (item.type === "compaction_trigger") return hasOnly(item, ["type"]);
   if (item.type === "message" || item.type === undefined) {
     return hasOnly(item, ["type", "role", "content", "phase", "status"]) &&
       ["user", "assistant", "system", "developer"].includes(item.role) &&
