@@ -315,7 +315,8 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
       cost: usage?.cost,
       costSource: usage?.cost_source,
     });
-    translatedResponse.usage = filterUsageForFormat(addBufferToUsage(costedUsage), sourceFormat);
+    const nativeIterations = isClaudeMessageResponse && Array.isArray(costedUsage.iterations);
+    translatedResponse.usage = filterUsageForFormat(nativeIterations ? costedUsage : addBufferToUsage(costedUsage), sourceFormat);
   }
 
   // Strip reasoning_content only when content is non-empty.

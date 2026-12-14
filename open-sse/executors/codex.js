@@ -69,7 +69,7 @@ const CODEX_PASSTHROUGH_TOOL_TYPES = new Set(["custom"]);
 const RESPONSES_API_ALLOWLIST = new Set([
   "model", "input", "instructions", "tools", "tool_choice", "stream", "store",
   "reasoning", "service_tier", "include", "prompt_cache_key", "client_metadata",
-  "text", "parallel_tool_calls"
+  "text", "parallel_tool_calls", "context_management"
 ]);
 
 // Convert role=system → role=developer in body.input (keeps content in cacheable prefix)
@@ -291,19 +291,17 @@ function codexSseErrorResponse(status, message) {
 export class CodexExecutor extends BaseExecutor {
   constructor() {
     super("codex", PROVIDERS.codex);
-    this._currentSessionId = null;
   }
 
   /**
    * Override headers to add codex-specific identity headers.
-   * transformRequest runs BEFORE buildHeaders, sets this._currentSessionId.
    */
-  buildHeaders(credentials, stream = true, _url = null, model = null, body = null) {
+  buildHeaders(credentials, stream = true, url = null, model = null, body = null) {
     const headers = super.buildHeaders(credentials, stream);
-    if (isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !hasAstraPersistence(body) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
+    if (!url?.endsWith("/compact") && isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !hasAstraPersistence(body) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
       headers["x-openai-internal-codex-responses-lite"] = "true";
     }
-    headers["session_id"] = this._currentSessionId || credentials?.connectionId || "default";
+    headers["session_id"] = body ? resolveCacheSessionId(body, credentials) : credentials?.connectionId || "default";
     // Identify client type to Codex backend (matches official codex CLI)
     if (!headers["originator"]) headers["originator"] = "codex_cli_rs";
     // Account/workspace binding header — required when multiple Codex accounts
@@ -321,9 +319,15 @@ export class CodexExecutor extends BaseExecutor {
     return headers;
   }
 
-  buildUrl(model, stream, urlIndex = 0, credentials = null) {
-    const base = super.buildUrl(model, stream, urlIndex, credentials);
-    return this._isCompact ? `${base}/compact` : base;
+  // The standalone endpoint accepts inline history, not streaming-generation defaults.
+  async prepareCompact(body) {
+    body.model = body.model.replace(/-(none|minimal|low|medium|high|xhigh)$/, "");
+    body.input = normalizeResponsesInput(body.input);
+    await this.prefetchImages(body);
+    convertSystemToDeveloperRole(body);
+    stripStoredItemReferences(body, true);
+    normalizeCodexTools(body);
+    body.instructions ??= CODEX_DEFAULT_INSTRUCTIONS;
   }
 
   async refreshCredentials(credentials, log) {
@@ -364,7 +368,7 @@ export class CodexExecutor extends BaseExecutor {
     }
     const imgCount = Array.isArray(args.body?.input) ? args.body.input.reduce((n, it) => n + (Array.isArray(it.content) ? it.content.filter(c => c.type === "image_url").length : 0), 0) : 0;
     const inputLen = Array.isArray(args.body?.input) ? args.body.input.length : 0;
-    dbg("CODEX", `execute start | inputItems=${inputLen} | images=${imgCount} | sessionId=${this._currentSessionId || "pending"}`);
+    dbg("CODEX", `execute start | inputItems=${inputLen} | images=${imgCount}`);
     if (imgCount > 0) {
       const t0 = Date.now();
       await this.prefetchImages(args.body);
@@ -389,7 +393,7 @@ export class CodexExecutor extends BaseExecutor {
     let attempt = 0;
     let earlyRetries = 0;
     // ponytail: hosted tools may have side effects before output; add retries only with upstream idempotency.
-    const earlyRetry = !persistent && CODEX_EARLY_RETRY && args.stream && !args.body?._compact && !args.body?.tools?.some(t => CODEX_HOSTED_TOOL_TYPES.has(t.type));
+    const earlyRetry = !persistent && CODEX_EARLY_RETRY && args.stream && !args.body?.tools?.some(t => CODEX_HOSTED_TOOL_TYPES.has(t.type));
     while (true) {
       const timeout = earlyRetry ? new AbortController() : null;
       const timer = timeout && setTimeout(() => timeout.abort(), CODEX_EARLY_RETRY_TIMEOUT_MS);
@@ -599,10 +603,8 @@ export class CodexExecutor extends BaseExecutor {
    * Image fetching is handled separately in prefetchImages() so this stays sync.
    */
   transformRequest(model, body, stream, credentials) {
-    this._isCompact = !!body._compact;
-    delete body._compact;
     // Resolve conversation-stable session_id (priority: body → assistant-text → workspace → machine)
-    this._currentSessionId = resolveCacheSessionId(body, credentials);
+    const sessionId = resolveCacheSessionId(body, credentials);
     // Convert string input to array format (Codex API requires input as array)
     const normalized = normalizeResponsesInput(body.input);
     if (normalized) body.input = normalized;
@@ -660,8 +662,8 @@ export class CodexExecutor extends BaseExecutor {
     body.store = false;
 
     // Inject prompt_cache_key for stable Codex prompt caching
-    if (!body.prompt_cache_key && this._currentSessionId) {
-      body.prompt_cache_key = this._currentSessionId;
+    if (!body.prompt_cache_key && sessionId) {
+      body.prompt_cache_key = sessionId;
     }
 
     // Map virtual Codex review models to the upstream Codex model before suffix parsing.
