@@ -1,0 +1,205 @@
+import { getAdapter } from "../driver.js";
+import { keyLimitStatus, limitPeriodBounds } from "@/shared/utils/keyLimits.js";
+import { getQuotaSet } from "./quotaSetsRepo.js";
+import { getKeyModelGroups } from "./keyModelGroupsRepo.js";
+import { limitFromColumns, readApiKeyPeriodUsage } from "./apiKeysRepo.js";
+
+// Match resolved models (including combo members), never client-supplied labels.
+// Resolve each distinct selector once per invocation, even across rates and quotas.
+async function matchingRules(set, provider, model, includeRates) {
+  const { getModelInfo, getComboModels } = await import("@/sse/services/model.js");
+  const target = `${provider}/${model}`.toLowerCase();
+  let groups;
+  const memo = new Map();
+  async function matches(entry, parents) {
+    if (parents?.has(entry)) return false;
+    if (memo.has(entry)) return memo.get(entry);
+    let members;
+    if (entry.toLowerCase().startsWith("@group/")) {
+      groups ??= await getKeyModelGroups();
+      members = groups.find(g => g.id.toLowerCase() === entry.slice(7).toLowerCase())?.allow || [];
+    } else if (!entry.includes("/")) {
+      members = await getComboModels(entry);
+    }
+    let match = false;
+    if (members) {
+      const path = new Set(parents).add(entry);
+      for (const member of members) {
+        if (await matches(member, path)) { match = true; break; }
+      }
+    } else {
+      const info = await getModelInfo(entry);
+      match = info?.model === "*" ? info.provider?.toLowerCase() === provider?.toLowerCase()
+        : `${info?.provider}/${info?.model}`.toLowerCase() === target;
+    }
+    memo.set(entry, match);
+    return match;
+  }
+  async function inScope(scope) {
+    if (!scope.length) return true;
+    for (const entry of scope) if (await matches(entry)) return true;
+    return false;
+  }
+  const quotas = [];
+  for (const quota of set.quotas) if (await inScope(quota.scope)) quotas.push(quota);
+  if (!includeRates) return { quotas };
+  let rate;
+  for (const rule of set.rates) {
+    if (await inScope(rule.scope)) { rate = rule; break; }
+  }
+  return { quotas, rate };
+}
+
+function quotaStatus(db, keyId, setId, quota, now) {
+  const { type, value, reset } = quota;
+  const { start, end } = limitPeriodBounds(reset, now);
+  const usage = db.get(`SELECT SUM(cost) AS cost, SUM(tokens) AS tokens FROM quotaUsage
+    WHERE keyId = ? AND setId = ? AND quotaId = ?${start ? " AND day >= ? AND day < ?" : ""}`,
+    start ? [keyId, setId, quota.id, start.toISOString(), end.toISOString()] : [keyId, setId, quota.id]);
+  return keyLimitStatus({ limit: { type, value, reset } }, usage, now);
+}
+
+export async function getQuotaSummary(key, now = new Date()) {
+  const set = await getQuotaSet(key.quotaSetId);
+  if (!set) throw new Error("Assigned quota set not found");
+  const db = await getAdapter();
+  return summarizeQuotas(db, key, set, now);
+}
+
+function summarizeQuotas(db, key, set, now) {
+  return {
+    quotaSetName: set.name,
+    baseWeight: set.baseWeight,
+    quotaStatuses: set.quotas.toSorted((a, b) => b.weight - a.weight).map(q => ({
+      id: q.id, name: q.name, weight: q.weight, stopOnExhaustion: q.stopOnExhaustion,
+      status: quotaStatus(db, key.id, set.id, q, now),
+    })),
+  };
+}
+
+// Admission and settlement must agree on which balances share a charge. Never
+// partially debit a tier, even when only one of its members is exhausted.
+function selectBalances(db, key, quotas, baseWeight, now, settling = false) {
+  return chooseTier(key.limit, quotas, baseWeight, settling,
+    q => quotaStatus(db, key.id, key.quotaSetId, q, now),
+    () => keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now), now));
+}
+
+function chooseTier(limit, quotas, baseWeight, settling, getStatus, getBaseStatus) {
+  const tiers = new Map();
+  if (limit) tiers.set(baseWeight, []);
+  for (const quota of quotas) {
+    if (!tiers.has(quota.weight)) tiers.set(quota.weight, []);
+    tiers.get(quota.weight).push(quota);
+  }
+  if (!tiers.size) return { base: true, quotas: [] };
+
+  const weights = [...tiers.keys()].sort((a, b) => b - a);
+  for (const weight of weights) {
+    const tier = tiers.get(weight);
+    const base = weight === baseWeight;
+    const last = weight === weights.at(-1);
+    // Returned jobs may exceed the last eligible tier. Charge it rather than
+    // dropping the result or recording spend against an unrelated balance.
+    if (last && settling) return { base, quotas: tier };
+    let blocked = null;
+    for (const quota of tier) {
+      const status = getStatus(quota);
+      if (!status.blocked) continue;
+      if (quota.stopOnExhaustion) return { base, quotas: tier, blocked: status };
+      blocked ??= status;
+    }
+    if (!blocked && base && limit) {
+      const status = getBaseStatus();
+      if (status.blocked) blocked = status;
+    }
+    if (!blocked || last) return { base, quotas: tier, blocked };
+  }
+}
+
+// Current-key clients need one charge per invocation, not the sum of all
+// overlapping budgets. OpenRouter's usage windows are UTC; enforced limits
+// retain the server-local reset boundaries used for request admission.
+function usageTotals(db, key, now) {
+  const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const week = day - ((now.getUTCDay() + 6) % 7) * 86400000;
+  const month = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  return db.get(`SELECT TOTAL(amount) AS usage,
+      TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_daily,
+      TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_weekly,
+      TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_monthly
+    FROM (SELECT timestamp, COALESCE(billedCost, baseCost, cost) AS amount FROM usageHistory WHERE apiKey = ?)`,
+    [new Date(day).toISOString(), new Date(week).toISOString(), new Date(month).toISOString(), key.key]);
+}
+
+export async function getLocalQuotaSnapshot(key, now) {
+  const set = key.quotaSetId ? await getQuotaSet(key.quotaSetId) : null;
+  if (key.quotaSetId && !set) throw new Error("Assigned quota set not found");
+  const db = await getAdapter();
+  const quotas = set ? summarizeQuotas(db, key, set, now).quotaStatuses : [];
+  const baseWeight = set?.baseWeight ?? 0;
+  const base = key.limit ? {
+    weight: baseWeight, name: "Base budget", stopOnExhaustion: false,
+    status: keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now), now),
+  } : null;
+  // There is no single effective budget when different models use different tiers.
+  const choice = set?.quotas.some(q => q.scope.length > 0) ? null
+    : chooseTier(key.limit, quotas, baseWeight, false, q => q.status, () => base.status);
+  if (base) {
+    const index = quotas.findIndex(q => q.weight < base.weight);
+    quotas.splice(index < 0 ? quotas.length : index, 0, base);
+  }
+  // Only the current-key and uncapped LiteLLM views need lifetime history.
+  return { base, quotas, choice, get usage() { return usageTotals(db, key, now); } };
+}
+
+export async function checkModelBudget(key, provider, model, now = new Date()) {
+  const set = await getQuotaSet(key.quotaSetId);
+  if (!set) throw new Error("Assigned quota set not found");
+  const { quotas } = await matchingRules(set, provider, model, false);
+  const db = await getAdapter();
+  return selectBalances(db, key, quotas, set.baseWeight, now);
+}
+
+async function billableCost(entry, rate, synthetic, input, output) {
+  if (rate?.mode === "fixed") return rate.value;
+  const perMillion = price => (input * price.input + output * price.output) / 1_000_000;
+  if (rate?.mode === "perMillion") return perMillion(rate);
+  let cost = entry.cost;
+  // An explicit upstream zero and a known free model are both real prices.
+  if (!cost && entry.costSource === "estimate" && (input || output)) {
+    const { getPricingForModel } = await import("./pricingRepo.js");
+    const pricing = await getPricingForModel(entry.provider, entry.model);
+    if (!pricing || !Number.isFinite(pricing.input) || !Number.isFinite(pricing.output)) cost = perMillion(synthetic);
+  }
+  return cost * (rate?.value ?? 1);
+}
+
+export async function prepareQuotaCharge(db, entry, input, output) {
+  if (!entry.apiKey) return null;
+  const row = db.get(`SELECT k.id, k.key, k.quotaSetId, k.limitType, k.limitValue, k.limitReset, s.data FROM apiKeys k
+    JOIN quotaSets s ON s.id = k.quotaSetId WHERE k.key = ?`, [entry.apiKey]);
+  if (!row) return null;
+  const set = JSON.parse(row.data);
+  const { quotas, rate } = await matchingRules(set, entry.provider, entry.model, true);
+  const success = !entry.status || entry.status === "ok" || entry.status === "success" || /^2\d\d$/.test(entry.status);
+  const cost = success ? await billableCost(entry, rate, set.synthetic, input, output) : 0;
+  const key = { id: row.id, key: row.key, quotaSetId: set.id, limit: limitFromColumns(row) };
+  return { key, baseWeight: set.baseWeight, quotas, cost, tokens: success ? input + output : 0 };
+}
+
+// Called after deduplication, inside the usage history transaction. Keep the
+// provider's actual spend intact; baseCost/baseTokens are key accounting only.
+export function settleQuotaCharge(db, charge, timestamp) {
+  const { key, quotas, cost, tokens } = charge;
+  if (!cost && !tokens) return { baseCost: 0, baseTokens: 0 };
+  const now = new Date(timestamp);
+  const choice = selectBalances(db, key, quotas, charge.baseWeight, now, true);
+  const day = limitPeriodBounds("daily", now).start.toISOString();
+  for (const q of choice.quotas) {
+    db.run(`INSERT INTO quotaUsage(keyId, setId, quotaId, day, cost, tokens) VALUES(?, ?, ?, ?, ?, ?)
+      ON CONFLICT(keyId, setId, quotaId, day) DO UPDATE SET cost = cost + excluded.cost, tokens = tokens + excluded.tokens`,
+      [key.id, key.quotaSetId, q.id, day, cost, tokens]);
+  }
+  return { baseCost: choice.base ? cost : 0, baseTokens: choice.base ? tokens : 0 };
+}
