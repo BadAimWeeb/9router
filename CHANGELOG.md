@@ -1,8 +1,17 @@
-# Unreleased
+# v0.6.2-beta.7 (2026-12-14)
+
+- Assign reusable quota sets to API keys. Scope budgets to models or groups, charge equal-weight limits together, and fall back to lower weights or stop when exhausted.
+- Customize model charges with fixed prices, token rates or multipliers. Set fallback prices for missing provider and catalog rates.
+- Opt limited keys into async jobs. Returned results debit balances once, even on repeated reads. Outstanding jobs can exceed limits.
+- Enable local quota reporting independently of upstream account visibility. Copy Kimi, LiteLLM and optional pi/omp plugin examples from the dashboard.
+- View usage in the compact API key table. Set `DISABLE_TUNNEL_CREATION=true` to block new tunnels without disabling existing connections. Login and Endpoint respect environment-configured passwords.
+
+# v0.6.2-beta.6 (2026-12-13)
 
 - Compare total usage across providers and see exact token counts in the Usage breakdown. Model rows show their provider directly, and account headers match the row order.
 - Configure Batch providers alongside TTS, STT, and Realtime. Batch reuses existing OpenAI and OpenRouter connections and has its own model pool.
 - **Breaking:** Submit `model` and `requests` to `/v1/batches` and read results from `/v1/batches/{id}/results` for either provider. The gateway chooses the provider’s inference endpoint and handles OpenAI file uploads internally. Provider-native submission formats and `/v1/files` are no longer exposed.
+- Omit the unsupported `safeguards` field from Claude passthrough requests so the Messages API accepts them.
 - Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
 - Restore document, audio, and video filtering in the Vision Adapter model pickers.
 - Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
