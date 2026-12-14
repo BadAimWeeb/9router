@@ -20,6 +20,7 @@ export default {
   category: "apikey",
   transport: {
     baseUrl: "https://ai-gateway.vercel.sh/v1/chat/completions",
+    responsesUrl: "https://ai-gateway.vercel.sh/v1/responses",
     thinkingFormat: "openai",
     retry: {
       "429": 2,
