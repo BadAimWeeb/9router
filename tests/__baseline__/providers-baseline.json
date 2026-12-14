@@ -1031,6 +1031,13 @@
       "User-Agent": "opencode/2.5.1"
     }
   },
+  "chatgpt": {
+    "baseUrl": "https://api.openai.com/v1/responses",
+    "format": "openai-responses",
+    "headers": {
+      "User-Agent": "9Router"
+    }
+  },
   "pollinations": {
     "baseUrl": "https://gen.pollinations.ai/v1/chat/completions",
     "thinkingFormat": "openai",
