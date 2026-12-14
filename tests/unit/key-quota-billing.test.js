@@ -39,18 +39,101 @@ const send = (key, model, tokens, overrides = {}) => db.saveRequestUsage({
 });
 const gate = async (key, model) => access.enforceKeyAccess(await access.buildKeyAccessContext(key), model);
 
+it("enforces a key-wide hard cap across weighted fallback, prior spend and overlapping fixed-price rules", async () => {
+  const { GET } = await import("@/app/api/v1/key/route.js");
+  const { a, b } = await configure([{ ...quota, weight: 10, value: 2 }, { ...quota, weight: 1 }],
+    [{ mode: "fixed", value: 2, scope: [] }], usd, 100);
+  await send(a, "first", { cost: 33 });
+  const key = await db.updateApiKey(a.id, { limit: { ...usd, mode: "hard", value: 6 }, localQuotaAccess: true });
+  const snapshot = async () => (await (await GET(new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } }))).json()).data;
+  expect((await snapshot()).limit_remaining).toBe(4);
+  await send(key, "second", { cost: 50 });
+  expect(await usage(key)).toEqual([2, 0]);
+  expect((await snapshot()).effective_budget).toMatchObject({ scope: "key_limit", remaining_usd: 2 });
+  await send(key, "third", { cost: 25 });
+  expect(await usage(key)).toEqual([2, 2]);
+  expect((await gate(key, "openai/any")).status).toBe(429);
+  expect(await gate(b, "openai/any")).toBeNull();
+  expect(await snapshot()).toMatchObject({ usage: 6, limit_remaining: 0, effective_budget: { scope: "key_limit", spend_usd: 6 } });
+  const list = await (await keys.GET()).json();
+  expect(list.keys.find(k => k.id === a.id).limitStatus).toMatchObject({ used: 6, blocked: true });
+});
+
+it("charges matching personal and reusable caps alongside the selected tier, not as reserves", async () => {
+  const { changeKeyModelGroup } = await import("@/lib/db/repos/keyModelGroupsRepo.js");
+  const { group } = await changeKeyModelGroup("create", { name: "Cap scope", allow: ["cx/*"] });
+  const cap = { ...quota, mode: "hard", name: "All", value: 5 };
+  const { a, b } = await configure([{ ...quota, weight: 50, value: 1 }, { ...quota, weight: 20 }, cap]);
+  expect(await sets.assignQuotaSet({ keyIds: [a.id], personalQuotaSet: {
+    name: "Scoped", rates: [], synthetic: { input: 0, output: 0 },
+    quotas: [{ ...cap, name: "Codex", scope: [`@group/${group.id}`], type: "tokens", value: 4, reset: "daily" }],
+  } })).toEqual({ ok: true });
+  const key = await db.getApiKeyById(a.id);
+  const now = new Date();
+  const event = { timestamp: now.toISOString(), requestId: randomUUID(), provider: "codex" };
+  for (let i = 0; i < 2; i++) await send(key, "special", { cost: 1, prompt_tokens: 4 }, event);
+  expect(await usage(key, now)).toEqual([1, 0, 4, 1]);
+  const blocked = await gate(key, "cx/special");
+  expect(blocked.status).toBe(429);
+  expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+  expect(await gate(key, "openai/other")).toBeNull();
+  expect(await gate(b, "cx/special")).toBeNull();
+  await send(key, "other", { cost: 4, completion_tokens: 3 });
+  expect(await usage(key, now)).toEqual([1, 4, 4, 5]);
+  expect((await gate(key, "openai/other")).status).toBe(429);
+  expect(await usage(key, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))).toEqual([1, 4, 0, 5]);
+});
+
+it("does not let hard caps fund exhausted tiers or let opt-in async jobs bypass a matching cap", async () => {
+  const { a } = await configure([{ ...quota, weight: 1, value: 1 },
+    { ...quota, name: "Special", mode: "hard", scope: ["openai/special"], value: 2 }]);
+  const key = await db.updateApiKey(a.id, { allowAsyncWithQuota: true, localQuotaAccess: true });
+  const request = new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } });
+  const auth = await asyncApi.authenticateAsync(request);
+  await send(key, "special", { cost: 1 });
+  expect((await gate(key, "openai/special")).status).toBe(429);
+  expect(await asyncApi.authorizeAsyncSubmission(auth, "openai", "special")).toBeNull();
+  await send(key, "special", { cost: 1 });
+  expect((await asyncApi.authorizeAsyncSubmission(auth, "openai", "special")).status).toBe(429);
+  expect(await asyncApi.authorizeAsyncSubmission(auth, "openai", "other")).toBeNull();
+  const { GET } = await import("@/app/api/v1/key/route.js");
+  const { data } = await (await GET(request)).json();
+  expect(data.effective_budget).toBeNull();
+  const row = data.local_quotas.find(q => q.mode === "hard");
+  expect(row).toMatchObject({ conditional: true, used: 2, blocked: true });
+  expect(JSON.stringify(data)).not.toContain("openai/special");
+  const { label } = await import("../../integrations/9router-usage/quotas.js");
+  expect(label(row)).toBe("Special · conditional cap");
+});
+
+it("blocks a standalone hard token limit for sync and async, without charging failed attempts", async () => {
+  const { POST } = keys;
+  const created = await POST(new Request("http://localhost/api/keys", { method: "POST", body: JSON.stringify({
+    name: "Global", limit: { ...usd, type: "tokens", mode: "hard" },
+  }) }));
+  expect(created.status).toBe(201);
+  const key = await db.updateApiKey((await created.json()).id, { allowAsyncWithQuota: true });
+  await send(key, "m", { prompt_tokens: 100 }, { status: "failed" });
+  expect(await gate(key, "openai/m")).toBeNull();
+  await send(key, "m", { prompt_tokens: 6, completion_tokens: 4 });
+  expect((await gate(key, "openai/m")).status).toBe(429);
+  const auth = await asyncApi.authenticateAsync(new Request("http://localhost/v1/responses", { headers: { "x-api-key": key.key } }));
+  expect((await asyncApi.authorizeAsyncSubmission(auth, "openai", "m")).status).toBe(429);
+});
+
 it("charges all matching quotas once per invocation, honors groups, and isolates keys and original provider spend", async () => {
   const { changeKeyModelGroup } = await import("@/lib/db/repos/keyModelGroupsRepo.js");
   const { group } = await changeKeyModelGroup("create", { name: "Models", allow: ["cx/*"] });
   const scope = [`@group/${group.id}`];
   const { a, b, set } = await configure([quota, { ...quota, name: "Group", type: "tokens", scope }],
     [{ mode: "multiplier", scope, value: 2 }], usd);
-  const event = { provider: "codex", timestamp: new Date().toISOString(), requestId: randomUUID() };
+  const event = { provider: "codex", connectionId: randomUUID(), timestamp: new Date().toISOString(), requestId: randomUUID() };
   for (let i = 0; i < 2; i++) await send(a, "special", { prompt_tokens: 7, completion_tokens: 3, cost: 2 }, event);
   expect(await usage(a)).toEqual([4, 10]);
   expect(await usage(b)).toEqual([0, 0]);
   expect(await db.getApiKeyPeriodUsage(a.key, "never")).toEqual({ cost: 4, tokens: 10 });
-  expect((await db.getUsageHistory({ provider: "codex" }))[0].cost).toBe(2);
+  const history = await db.getUsageHistory({ provider: "codex" });
+  expect(history.filter(row => row.connectionId === event.connectionId).map(row => row.cost)).toEqual([2]);
   expect((await gate(a, "cx/special")).status).toBe(429);
   expect(await gate(a, "openai/unrelated")).toBeNull();
   expect(await gate(b, "codex/special")).toBeNull();
@@ -217,6 +300,27 @@ it("returns Kimi rows in charging order without leaking another key or manufactu
   ] });
   await db.updateApiKey(a.id, { isActive: false });
   expect((await read()).status).toBe(401);
+});
+
+it("reports global hard caps without treating a conditional balance as a key-wide fallback", async () => {
+  const { GET: lite } = await import("@/app/api/key/info/route.js");
+  const { GET: kimi } = await import("@/app/api/v1/usages/route.js");
+  const { a } = await configure([
+    { ...quota, name: "Daily", mode: "hard", value: 5 },
+    { ...quota, name: "Special", mode: "hard", scope: ["openai/special"], value: 1 },
+  ]);
+  await db.updateApiKey(a.id, { localQuotaAccess: true });
+  const request = path => new Request(`http://localhost/${path}`, { headers: { "x-api-key": a.key } });
+  await send(a, "special", { cost: 1 });
+  expect((await gate(a, "openai/special")).status).toBe(429);
+  expect(await gate(a, "openai/other")).toBeNull();
+  expect(await (await lite(request("key/info"))).json()).toMatchObject({ info: { spend: 1, max_budget: 5 } });
+  expect(await (await kimi(request("v1/usages"))).json()).toMatchObject({ limits: [
+    { name: "Daily · global cap (USD)", detail: { remaining: 4 } },
+    { name: "Special · conditional cap (USD)", detail: { remaining: 0 } },
+  ] });
+  await send(a, "other", { cost: 4 });
+  expect((await gate(a, "openai/other")).status).toBe(429);
 });
 
 it("reports spend rather than a synthetic cap for an unlimited Kimi key", async () => {

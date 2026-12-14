@@ -6,6 +6,7 @@ import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { getAdapter } from "../driver.js";
 import { stringifyJson } from "../helpers/jsonCol.js";
 import { readKeyModelGroups } from "./keyModelGroupsRepo.js";
+import { limitToColumns } from "./apiKeysRepo.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MODEL = /^[^@/*\s]+\/(?:\*|[^/*\s]+(?:\/[^/*\s]+)*)$/;
@@ -59,9 +60,10 @@ export function validateQuotaSet(input, { groups = [], action = "import" } = {})
   const ids = new Set();
   const quotas = [];
   for (const quota of input.quotas) {
-    if (!onlyFields(quota, ["id", "name", "weight", "stopOnExhaustion", "scope", "type", "value", "reset"])) return invalid("Invalid quota or unexpected field");
+    if (!onlyFields(quota, ["id", "name", "mode", "weight", "stopOnExhaustion", "scope", "type", "value", "reset"])) return invalid("Invalid quota or unexpected field");
     if (!validName(quota.name)) return invalid(`Quota name must be between 1 and ${API_KEY_NAME_MAX_LENGTH} characters`);
-    if (!validWeight(quota.weight)) return invalid(`Weight must be an integer from 0 to ${QUOTA_WEIGHT_MAX}`);
+    const hard = quota.mode === "hard";
+    if ((!hard || quota.weight !== undefined) && !validWeight(quota.weight)) return invalid(`Weight must be an integer from 0 to ${QUOTA_WEIGHT_MAX}`);
     if (quota.stopOnExhaustion !== undefined && typeof quota.stopOnExhaustion !== "boolean") return invalid("stopOnExhaustion must be a boolean");
     if (quota.id !== undefined || action === "import") {
       if (!validId(quota.id)) return invalid("Invalid quota id");
@@ -76,7 +78,7 @@ export function validateQuotaSet(input, { groups = [], action = "import" } = {})
     if (!scope.ok) return scope;
     quotas.push({
       id: create || !quota.id ? randomUUID() : quota.id,
-      name: quota.name.trim(), weight: quota.weight, stopOnExhaustion: quota.stopOnExhaustion ?? false,
+      name: quota.name.trim(), weight: hard ? 0 : quota.weight, stopOnExhaustion: hard || !!quota.stopOnExhaustion,
       scope: scope.value, ...limit.value.limit,
     });
   }
@@ -169,17 +171,20 @@ export async function hasQuotaBalances(key) {
 
 export async function assignQuotaSet(input) {
   const bad = { error: "Invalid quota assignment", status: 400 };
-  if (!onlyFields(input, ["keyIds", "action", "quotaSetId", "quotaSetIds", "personalQuotaSet"])) return bad;
-  const { keyIds, action, quotaSetId, quotaSetIds, personalQuotaSet } = input;
+  if (!onlyFields(input, ["keyIds", "action", "quotaSetId", "quotaSetIds", "personalQuotaSet", "limit"])) return bad;
+  const { keyIds, action, quotaSetId, quotaSetIds, personalQuotaSet, limit } = input;
   const single = action !== undefined || quotaSetId !== undefined;
+  const perKey = personalQuotaSet !== undefined || limit !== undefined;
   if (single) {
-    if (!["link", "unlink"].includes(action) || !validId(quotaSetId) || quotaSetIds !== undefined || personalQuotaSet !== undefined) return bad;
-  } else if (quotaSetIds === undefined ? personalQuotaSet === undefined : !validQuotaSetIds(quotaSetIds)) return bad;
+    if (!["link", "unlink"].includes(action) || !validId(quotaSetId) || quotaSetIds !== undefined || perKey) return bad;
+  } else if (quotaSetIds === undefined ? !perKey : !validQuotaSetIds(quotaSetIds)) return bad;
   if (!Array.isArray(keyIds) || !keyIds.length || keyIds.some((id) => typeof id !== "string" || !id.trim() || id.includes("\0"))) {
     return { error: "keyIds must be a non-empty array of key ids", status: 400 };
   }
   if (new Set(keyIds).size !== keyIds.length) return { error: "Duplicate key id", status: 400 };
-  if (personalQuotaSet !== undefined && keyIds.length !== 1) return bad;
+  if (perKey && keyIds.length !== 1) return bad;
+  const checkedLimit = validateKeyLimitInput({ limit });
+  if (!checkedLimit.ok) return { error: checkedLimit.error, status: 400 };
 
   const db = await getAdapter();
   return db.transaction(() => {
@@ -214,6 +219,10 @@ export async function assignQuotaSet(input) {
       db.run(`UPDATE apiKeys SET personalQuotaSet = ? WHERE id = ?`, [data, keyIds[0]]);
     }
     if (quotaSetIds !== undefined) db.run(`UPDATE apiKeys SET quotaSetIds = ? WHERE ${target}`, [stringifyJson(quotaSetIds), ids]);
+    if (limit !== undefined) {
+      db.run(`UPDATE apiKeys SET limitType = ?, limitValue = ?, limitReset = ?, limitMode = ? WHERE id = ?`,
+        [...limitToColumns(checkedLimit.value.limit), keyIds[0]]);
+    }
     return { ok: true };
   });
 }
