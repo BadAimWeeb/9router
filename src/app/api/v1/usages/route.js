@@ -6,11 +6,11 @@ export const OPTIONS = quotaOptions;
 function kimiUsage(_key, snapshot) {
   // Kimi clients treat `usage` as a weekly balance. Keep every actual limit
   // in `limits` instead, including the base budget and non-resetting quotas.
-  const limits = snapshot.quotas.map(({ name, status }) => {
+  const limits = snapshot.quotas.map(({ name, status, mode, conditional }) => {
     const { limit, used, resetsAt } = status;
     const unit = limit.type === "usd" ? "USD" : "tokens";
     return {
-      name: `${name} (${unit})`,
+      name: `${name}${mode === "hard" ? (conditional ? " · conditional cap" : " · global cap") : ""} (${unit})`,
       detail: { limit: limit.value, used, remaining: Math.max(0, limit.value - used), resetTime: resetsAt },
     };
   });

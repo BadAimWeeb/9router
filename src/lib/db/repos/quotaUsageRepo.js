@@ -6,7 +6,7 @@ import { limitFromColumns, readApiKeyPeriodUsage } from "./apiKeysRepo.js";
 
 // Match resolved models (including combo members), never client-supplied labels.
 // Resolve each distinct selector once per invocation, even across rates and quotas.
-async function matchingRules(sets, provider, model, includeRates) {
+async function matchingRules(sets, provider, model, includeRates, capsOnly = false) {
   const { getModelInfo, getComboModels } = await import("@/sse/services/model.js");
   const target = `${provider}/${model}`.toLowerCase();
   let groups;
@@ -44,6 +44,7 @@ async function matchingRules(sets, provider, model, includeRates) {
   let rate;
   for (const set of sets) {
     for (const quota of set.quotas) {
+      if (capsOnly && quota.mode !== "hard") continue;
       if (await inScope(quota.scope)) quotas.push({ ...quota, setId: set.id });
     }
     if (!includeRates || rate) continue;
@@ -76,6 +77,7 @@ function summarizeQuotas(db, key, sets, now) {
     for (const q of set.quotas) {
       quotaStatuses.push({
         setId: set.id, setName: set.name, id: q.id, name: q.name,
+        mode: q.mode ?? "weighted", conditional: q.scope.length > 0,
         weight: q.weight, stopOnExhaustion: q.stopOnExhaustion,
         status: quotaStatus(db, key.id, set.id, q, now),
       });
@@ -90,38 +92,62 @@ function summarizeQuotas(db, key, sets, now) {
 function selectBalances(db, key, quotas, baseWeight, now, settling = false) {
   return chooseTier(key.limit, quotas, baseWeight, settling,
     q => quotaStatus(db, key.id, q.setId, q, now),
-    () => keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now), now));
+    () => baseStatus(db, key, now));
 }
 
+function baseStatus(db, key, now) {
+  return keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now, key.limit.mode), now);
+}
+
+// Caps constrain every matching tier but never create a fallback tier of their own.
+// On settlement always record a returned result, even if another request hit a cap first.
 function chooseTier(limit, quotas, baseWeight, settling, getStatus, getBaseStatus) {
   const tiers = new Map();
-  if (limit) tiers.set(baseWeight, []);
+  const hardBase = limit?.mode === "hard";
+  if (hardBase && !settling) {
+    const status = getBaseStatus();
+    if (status.blocked) return { blocked: status };
+  }
+  if (limit && !hardBase) tiers.set(baseWeight, []);
+  let caps;
   for (const quota of quotas) {
+    if (quota.mode === "hard") {
+      if (!settling) {
+        const status = getStatus(quota);
+        if (status.blocked) return { blocked: status };
+      }
+      (caps ??= []).push(quota);
+      continue;
+    }
     if (!tiers.has(quota.weight)) tiers.set(quota.weight, []);
     tiers.get(quota.weight).push(quota);
   }
-  if (!tiers.size) return { base: true, quotas: [] };
+  if (!tiers.size) return { base: true, quotas: caps ?? [] };
+
+  function selected(base, tier, blocked) {
+    return { base: hardBase || base, quotas: caps ? tier.concat(caps) : tier, blocked };
+  }
 
   const weights = [...tiers.keys()].sort((a, b) => b - a);
   for (const weight of weights) {
     const tier = tiers.get(weight);
-    const base = weight === baseWeight;
+    const base = !hardBase && weight === baseWeight;
     const last = weight === weights.at(-1);
     // Returned jobs may exceed the last eligible tier. Charge it rather than
     // dropping the result or recording spend against an unrelated balance.
-    if (last && settling) return { base, quotas: tier };
+    if (last && settling) return selected(base, tier);
     let blocked = null;
     for (const quota of tier) {
       const status = getStatus(quota);
       if (!status.blocked) continue;
-      if (quota.stopOnExhaustion) return { base, quotas: tier, blocked: status };
+      if (quota.stopOnExhaustion) return selected(base, tier, status);
       blocked ??= status;
     }
     if (!blocked && base && limit) {
       const status = getBaseStatus();
       if (status.blocked) blocked = status;
     }
-    if (!blocked || last) return { base, quotas: tier, blocked };
+    if (!blocked || last) return selected(base, tier, blocked);
   }
 }
 
@@ -145,11 +171,12 @@ export async function getLocalQuotaSnapshot(key, now) {
   const sets = readAssignedQuotaSets(db, key);
   const { quotaStatuses: quotas, baseWeight } = summarizeQuotas(db, key, sets, now);
   const base = key.limit ? {
-    weight: baseWeight, name: "Base budget", stopOnExhaustion: false,
-    status: keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now), now),
+    mode: key.limit.mode ?? "weighted", conditional: false, weight: key.limit.mode === "hard" ? 0 : baseWeight,
+    name: key.limit.mode === "hard" ? "Key cap" : "Base budget", stopOnExhaustion: key.limit.mode === "hard",
+    status: baseStatus(db, key, now),
   } : null;
   // There is no single effective budget when different models use different tiers.
-  const choice = sets.some(set => set.quotas.some(q => q.scope.length > 0)) ? null
+  const choice = quotas.some(q => q.conditional) ? null
     : chooseTier(key.limit, quotas, baseWeight, false, q => q.status, () => base.status);
   if (base) {
     const index = quotas.findIndex(q => q.weight < base.weight);
@@ -159,11 +186,12 @@ export async function getLocalQuotaSnapshot(key, now) {
   return { base, quotas, choice, get usage() { return usageTotals(db, key, now); } };
 }
 
-export async function checkModelBudget(key, provider, model, now = new Date()) {
+export async function checkModelBudget(key, provider, model, now = new Date(), capsOnly = false) {
   const db = await getAdapter();
   const sets = readAssignedQuotaSets(db, key);
-  const { quotas } = await matchingRules(sets, provider, model, false);
-  return selectBalances(db, key, quotas, sets[0].baseWeight, now);
+  const { quotas } = await matchingRules(sets, provider, model, false, capsOnly);
+  const limit = capsOnly && key.limit?.mode !== "hard" ? null : key.limit;
+  return selectBalances(db, limit === key.limit ? key : { ...key, limit }, quotas, sets[0]?.baseWeight ?? 0, now);
 }
 
 async function billableCost(entry, rate, synthetic, input, output) {
@@ -182,7 +210,7 @@ async function billableCost(entry, rate, synthetic, input, output) {
 
 export async function prepareQuotaCharge(db, entry, input, output) {
   if (!entry.apiKey) return null;
-  const row = db.get(`SELECT id, key, quotaSetIds, personalQuotaSet, limitType, limitValue, limitReset
+  const row = db.get(`SELECT id, key, quotaSetIds, personalQuotaSet, limitType, limitValue, limitReset, limitMode
     FROM apiKeys WHERE key = ? AND (quotaSetIds != '[]' OR personalQuotaSet IS NOT NULL)`, [entry.apiKey]);
   if (!row) return null;
   const sets = readAssignedQuotaSets(db, {

@@ -7,9 +7,16 @@ const durations = { daily: "1d", weekly: "7d", monthly: "1mo" };
 
 function keyInfo(key, snapshot, effective) {
   const { base, choice } = snapshot;
-  // When availability depends on the model, report only the key-wide USD
-  // budget. Token-only and uncapped keys have spend but no USD ceiling.
-  const budget = effective ?? (!choice && base?.status.limit.type === "usd" ? base.status : null);
+  // A scoped quota cannot be advertised as a key-wide ceiling. Prefer the
+  // tightest global USD cap, then the legacy key budget if no cap exists.
+  let budget = effective;
+  if (!choice) {
+    for (const row of snapshot.quotas) {
+      if (row.mode !== "hard" || row.conditional || row.status.limit.type !== "usd") continue;
+      if (!budget || row.status.limit.value - row.status.used < budget.limit.value - budget.used) budget = row.status;
+    }
+    if (!budget && base?.status.limit.type === "usd") budget = base.status;
+  }
   return { info: {
     spend: budget?.used ?? snapshot.usage.usage,
     max_budget: budget?.limit.value ?? null,

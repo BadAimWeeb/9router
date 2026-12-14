@@ -332,7 +332,7 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
     if (upstreamResponse.ok) {
       await clearAccountError(credentials.connectionId, credentials, modelId);
       let responseBody = upstreamResponse.body;
-      if (access?.budget && responseBody) {
+      if (access?.meteredKey && responseBody) {
         // Native audio bypasses chat. Forward bytes unchanged and retain only
         // the trailing usage metadata, never a second copy of the audio body.
         const decoder = new TextDecoder();
@@ -349,7 +349,7 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
               try { tokens = extractUsage(JSON.parse(`{${metadata}}`)); } catch { /* Incomplete usage block. */ }
             }
             await saveRequestUsage({ requestId: crypto.randomUUID(), provider: "gemini", model: modelId,
-              connectionId: credentials.connectionId, apiKey: access.budget.key, endpoint: new URL(request.url).pathname, tokens: tokens || {} });
+              connectionId: credentials.connectionId, apiKey: access.meteredKey, endpoint: new URL(request.url).pathname, tokens: tokens || {} });
           },
         }));
       }

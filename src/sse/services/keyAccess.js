@@ -80,7 +80,7 @@ export async function checkKeyLimits(record, now = new Date()) {
   }
   // Linked keys select a model-specific tier before checking the base budget.
   if (hasQuotaRules(record) || !record.limit) return null;
-  const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record.key, record.limit.reset, now), now);
+  const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record.key, record.limit.reset, now, record.limit.mode), now);
   if (!status.blocked) return null;
   return exhausted(name, status, now);
 }
@@ -96,9 +96,9 @@ function exhausted(name, status, now) {
     `API key "${name}" reached its ${period} limit of ${formatLimitAmount(type, value)} (${used} used).${tail}`, retryAfterSec);
 }
 
-export async function enforceModelBudget(record, provider, model) {
+export async function enforceModelBudget(record, provider, model, { capsOnly = false } = {}) {
   const now = new Date();
-  const choice = await checkModelBudget(record, provider, model, now);
+  const choice = await checkModelBudget(record, provider, model, now, capsOnly);
   if (choice.blocked) return exhausted(record.name || record.id, choice.blocked, now);
   return null;
 }
@@ -122,11 +122,12 @@ export async function buildKeyAccessContext(record) {
   const denied = await checkKeyLimits(record);
   const restricted = !!record.access?.restricted;
   const budget = hasQuotaRules(record) ? record : null;
-  if (!restricted && !denied && !budget && record.announce1mVariants !== true) return null;
+  if (!restricted && !denied && !budget && !record.limit && record.announce1mVariants !== true) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
     budget,
+    meteredKey: budget || record.limit ? record.key : null,
     restricted,
     denied,
     allow: record.access?.allow || [],

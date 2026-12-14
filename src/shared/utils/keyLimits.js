@@ -67,14 +67,17 @@ export function formatLimitAmount(type, n, { unit = true } = {}) {
 function parseLimit(input) {
   if (input === null) return { ok: true, value: null };
   if (typeof input !== "object") return { ok: false, error: "limit must be an object or null" };
-  const { type, value, reset } = input;
+  const { type, value, reset, mode = "weighted" } = input;
+  if (mode !== "weighted" && mode !== "hard") return { ok: false, error: "limit.mode must be weighted or hard" };
   if (!TYPE_VALUES.includes(type)) return { ok: false, error: `limit.type must be one of: ${TYPE_VALUES.join(", ")}` };
   if (!RESET_VALUES.includes(reset)) return { ok: false, error: `limit.reset must be one of: ${RESET_VALUES.join(", ")}` };
   const n = Number(value);
   const max = KEY_LIMIT_MAX[type];
   if (!Number.isFinite(n) || n <= 0 || n > max) return { ok: false, error: `Limit must be greater than 0 and at most ${max}` };
   if (type === "tokens" && !Number.isInteger(n)) return { ok: false, error: "Token limit must be a whole number" };
-  return { ok: true, value: { type, value: n, reset } };
+  const limit = { type, value: n, reset };
+  if (mode === "hard") limit.mode = mode;
+  return { ok: true, value: limit };
 }
 
 /** Validates `limit` / `expiresAt` from a create/update body. Only present fields are returned. */

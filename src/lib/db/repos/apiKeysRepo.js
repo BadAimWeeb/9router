@@ -5,15 +5,17 @@ import { normalizeQuotaAccess, QUOTA_ACCESS_NONE } from "@/shared/utils/quotaAcc
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { purgeRetainedPrompts } from "@/lib/promptRetention.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
-import { isKeyExpired, limitPeriodBounds } from "@/shared/utils/keyLimits.js";
+import { isKeyExpired, limitPeriodBounds, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 
 export function limitFromColumns(row) {
   if (!row.limitType || !(row.limitValue > 0)) return null;
-  return { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" };
+  const limit = { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" };
+  if (row.limitMode === "hard") limit.mode = row.limitMode;
+  return limit;
 }
 
-function limitToColumns(limit) {
-  return limit ? [limit.type, limit.value, limit.reset] : [null, null, null];
+export function limitToColumns(limit) {
+  return [limit?.type ?? null, limit?.value ?? null, limit?.reset ?? null, limit?.mode ?? "weighted"];
 }
 
 function rowToKey(row) {
@@ -79,6 +81,8 @@ export async function getApiKeyByKey(key) {
 
 export async function createApiKey(name, machineId, limits = {}) {
   if (!machineId) throw new Error("machineId is required");
+  const checked = validateKeyLimitInput(limits);
+  if (!checked.ok) throw new Error(checked.error);
   const db = await getAdapter();
   const { generateApiKeyWithMachine } = await import("@/shared/utils/apiKey");
   const result = generateApiKeyWithMachine(machineId);
@@ -95,17 +99,17 @@ export async function createApiKey(name, machineId, limits = {}) {
     customPromptOverride: null,
     createdAt: new Date().toISOString(),
     access: { restricted: false, allow: [] },
-    limit: limits.limit || null,
+    limit: checked.value.limit ?? null,
     quotaSetIds: [],
     personalQuotaSet: null,
     allowAsyncWithQuota: false,
     localQuotaAccess: false,
-    expiresAt: limits.expiresAt || null,
+    expiresAt: checked.value.expiresAt ?? null,
     quotaAccess: QUOTA_ACCESS_NONE,
   };
   const cols = keyAccessToColumns(KEY_ACCESS_UNRESTRICTED);
   db.run(
-    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, expiresAt, quotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, limitMode, expiresAt, quotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [apiKey.id, apiKey.key, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow, apiKey.note,
       ...limitToColumns(apiKey.limit), apiKey.expiresAt, apiKey.quotaAccess]
   );
@@ -113,6 +117,11 @@ export async function createApiKey(name, machineId, limits = {}) {
 }
 
 export async function updateApiKey(id, data) {
+  if (data.limit !== undefined) {
+    const checked = validateKeyLimitInput(data);
+    if (!checked.ok) throw new Error(checked.error);
+    data = { ...data, ...checked.value };
+  }
   for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
     if (Object.hasOwn(data, field) && typeof data[field] !== "boolean") throw new Error(`${field} must be a boolean`);
   }
@@ -138,7 +147,7 @@ export async function updateApiKey(id, data) {
     const cols = keyAccessToColumns(merged.access);
     const quotaAccess = normalizeQuotaAccess(data.quotaAccess !== undefined ? data.quotaAccess : row.quotaAccess);
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ?, quotaAccess = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ?, allowAsyncWithQuota = ?, localQuotaAccess = ? WHERE id = ?`,
+      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, limitMode = ?, expiresAt = ?, quotaAccess = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ?, allowAsyncWithQuota = ?, localQuotaAccess = ? WHERE id = ?`,
       [
         merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0,
         cols.accessRestricted, cols.accessAllow, merged.note || null, ...limitToColumns(merged.limit), merged.expiresAt || null, quotaAccess,
@@ -171,13 +180,24 @@ export async function validateApiKey(key) {
 }
 
 /** Spend of `key` in its limit's current reset period: { cost, tokens }. */
-export async function getApiKeyPeriodUsage(key, reset, now = new Date()) {
-  return readApiKeyPeriodUsage(await getAdapter(), key, reset, now);
+export async function getApiKeyPeriodUsage(key, reset, now = new Date(), mode) {
+  return readApiKeyPeriodUsage(await getAdapter(), key, reset, now, mode);
 }
 
 // Also used synchronously inside the quota settlement transaction.
-export function readApiKeyPeriodUsage(db, key, reset, now) {
-  const { start } = limitPeriodBounds(reset, now);
+export function readApiKeyPeriodUsage(db, key, reset, now, mode) {
+  const { start, end } = limitPeriodBounds(reset, now);
+  if (mode === "hard") {
+    // Count each successful request once, even if another tier paid for it.
+    // Older history predates billedCost; match the local spend fallback.
+    return db.get(
+      `SELECT TOTAL(COALESCE(billedCost, baseCost, cost)) AS cost,
+              TOTAL(COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0)) AS tokens
+       FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ? AND timestamp < ?" : ""}
+         AND (status IS NULL OR status IN ('', 'ok', 'success') OR status GLOB '2[0-9][0-9]')`,
+      start ? [key, start.toISOString(), end.toISOString()] : [key]
+    );
+  }
   const row = db.get(
     `SELECT COALESCE(SUM(COALESCE(baseCost, cost)), 0) AS cost,
             COALESCE(SUM(COALESCE(baseTokens, promptTokens + completionTokens)), 0) AS tokens
