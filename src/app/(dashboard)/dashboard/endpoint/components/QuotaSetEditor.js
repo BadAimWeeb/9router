@@ -4,10 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Link from "next/link";
 import { Button, Input, Modal, ModelSelectModal, Select } from "@/shared/components";
-import { API_KEY_NAME_MAX_LENGTH, KEY_LIMIT_DEFAULT_RESET, KEY_LIMIT_MAX, KEY_LIMIT_RESETS, KEY_LIMIT_TYPES, QUOTA_WEIGHT_MAX } from "@/shared/constants/apiKeys.js";
+import { API_KEY_NAME_MAX_LENGTH, KEY_LIMIT_MAX, QUOTA_WEIGHT_MAX } from "@/shared/constants/apiKeys.js";
 import { KEY_ACCESS_MAX_ENTRIES, KEY_ACCESS_MAX_ENTRY_LENGTH } from "@/shared/constants/keyAccess.js";
 import { normalizeAllowList } from "@/shared/utils/keyAccess.js";
-import { limitFormError } from "./KeyLimitFields";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { emptyLimit, QuotaLimitFields } from "./KeyLimitFields";
 
 const weightProps = { required: true, type: "number", inputMode: "numeric", min: 0, max: QUOTA_WEIGHT_MAX, step: 1 };
 const priceModes = [
@@ -15,7 +16,7 @@ const priceModes = [
   { value: "multiplier", label: "Multiplier" },
   { value: "perMillion", label: "Per million tokens" },
 ];
-const newQuota = { name: "", weight: 0, stopOnExhaustion: false, value: "", type: "usd", reset: KEY_LIMIT_DEFAULT_RESET, scope: [] };
+const newQuota = { ...emptyLimit, name: "", weight: 0, stopOnExhaustion: false, scope: [] };
 const newRate = { mode: "fixed", value: "", scope: [] };
 const priceProps = { required: true, type: "number", inputMode: "decimal", step: "any", min: 0, max: KEY_LIMIT_MAX.usd };
 
@@ -88,22 +89,24 @@ function ScopeFields({ row, groups, update, onBrowse }) {
 }
 
 function QuotaFields({ row, update }) {
-  const tokens = row.type === "tokens";
+  const hard = row.mode === "hard";
   return (
-    <div className="grid gap-3 sm:grid-cols-4">
-      <Input required className="sm:col-span-4" label="Quota name" maxLength={API_KEY_NAME_MAX_LENGTH} pattern=".*\S.*" value={row.name} onChange={(e) => update({ name: e.target.value })} />
-      <Select label="Unit" options={KEY_LIMIT_TYPES} value={row.type} onChange={(e) => update({ type: e.target.value, value: "" })} />
-      <Input
-        required label="Limit" type="number" inputMode={tokens ? "numeric" : "decimal"}
-        min={tokens ? 1 : 0} max={KEY_LIMIT_MAX[row.type]} step={tokens ? 1 : "any"}
-        value={row.value} onChange={(e) => update({ value: e.target.value })}
-      />
-      <Select label="Resets" options={KEY_LIMIT_RESETS} value={row.reset} onChange={(e) => update({ reset: e.target.value })} />
-      <Input {...weightProps} label="Weight" value={row.weight} onChange={(e) => update({ weight: e.target.value })} />
-      <label className="flex items-center gap-2 text-xs sm:col-span-4">
-        <input type="checkbox" className="accent-primary" checked={row.stopOnExhaustion} onChange={(e) => update({ stopOnExhaustion: e.target.checked })} />
-        Block matching requests when this quota runs out instead of trying lower weights
-      </label>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Input required className="col-span-full" label="Quota name" maxLength={API_KEY_NAME_MAX_LENGTH} pattern=".*\S.*" value={row.name} onChange={(e) => update({ name: e.target.value })} />
+      <QuotaLimitFields row={row} update={update} />
+      {hard ? (
+        <p className="col-span-full text-xs text-text-muted">
+          Billed usage counts toward every matching cap. Once exhausted, this cap blocks matching requests even if a weighted quota is still available.
+        </p>
+      ) : (
+        <>
+          <Input {...weightProps} label="Weight" value={row.weight} onChange={(e) => update({ weight: e.target.value })} />
+          <label className="flex items-center gap-2 text-xs lg:col-span-3">
+            <input type="checkbox" className="accent-primary" checked={row.stopOnExhaustion} onChange={(e) => update({ stopOnExhaustion: e.target.checked })} />
+            When this tier is reached and this quota is exhausted, block instead of trying lower weights.
+          </label>
+        </>
+      )}
     </div>
   );
 }
@@ -122,7 +125,7 @@ function RateFields({ row, update }) {
   );
 }
 
-function TierPreview({ draft, onChange }) {
+function TierPreview({ draft, weightedBudget, onChange }) {
   const tiers = new Map();
   const add = (weight, name) => {
     if (weight === "") return;
@@ -130,17 +133,23 @@ function TierPreview({ draft, onChange }) {
     if (!tiers.has(priority)) tiers.set(priority, []);
     tiers.get(priority).push(name);
   };
-  add(draft.baseWeight, "Base budget");
-  draft.quotas.forEach((q, i) => add(q.weight, q.name.trim() || `Quota ${i + 1}`));
+  if (weightedBudget) add(draft.baseWeight, "Key budget (if weighted)");
+  draft.quotas.forEach((q, i) => {
+    if (q.mode !== "hard") add(q.weight, q.name.trim() || `Quota ${i + 1}`);
+  });
+  if (!weightedBudget && !tiers.size) return null;
   return (
     <section className="space-y-3 rounded-2xl border border-border p-3">
-      <h3 className="font-semibold">Priority tiers in this set</h3>
+      <h3 className="font-semibold">Weighted tiers in this set</h3>
       <p className="text-xs leading-relaxed text-text-muted">
-        Highest weight first. Matching budgets with the same weight are charged together.
-        If any is exhausted, the whole tier is skipped unless that quota blocks fallback.
-        Quotas from all sets participate. The first set supplies the base weight (for keys with a limit) and missing price fallback.
+        Matching quotas across all sets share a charge at the highest available weight. If any is exhausted, the entire tier is skipped unless that quota blocks fallback. Hard caps apply independently.
       </p>
-      <Input {...weightProps} label="Base budget weight" value={draft.baseWeight} onChange={(e) => onChange({ baseWeight: e.target.value })} />
+      {weightedBudget && (
+        <Input
+          {...weightProps} label="Key budget weight" value={draft.baseWeight} onChange={(e) => onChange({ baseWeight: e.target.value })}
+          hint="Only the first set determines the weight of a weighted key budget. Personal quotas come before linked templates."
+        />
+      )}
       <ol aria-label="Charging order" className="space-y-1 text-xs">
         {[...tiers.keys()].sort((a, b) => b - a).map(weight => (
           <li key={weight} className="flex items-baseline gap-2">
@@ -199,7 +208,7 @@ function RuleList({ quotas, rows, groups, onChange, onBrowse, onAdd }) {
   );
 }
 
-export default function QuotaSetEditor({ quotaSet, personal = false, linked, busy, error, onClose, onSave }) {
+export default function QuotaSetEditor({ quotaSet, personal = false, weightedBudget = true, linked, busy, error, onClose, onSave }) {
   const formId = useId();
   const sequence = useRef(0);
   const [draft, setDraft] = useState(() => draftFromSet(quotaSet, personal));
@@ -237,19 +246,24 @@ export default function QuotaSetEditor({ quotaSet, personal = false, linked, bus
 
   const submit = (event) => {
     event.preventDefault();
+    const quotas = [];
     for (const [index, quota] of draft.quotas.entries()) {
-      const problem = limitFormError({ mode: quota.type, amount: quota.value });
-      if (problem) return setInvalid(`Quota ${index + 1}: ${problem}`);
+      const parsed = validateKeyLimitInput({ limit: quota });
+      if (!parsed.ok) return setInvalid(`Quota ${index + 1}: ${parsed.error}`);
+      const hard = quota.mode === "hard";
+      quotas.push({
+        ...(quota.id && { id: quota.id }),
+        ...parsed.value.limit,
+        name: quota.name.trim(), scope: scopeOf(quota),
+        weight: hard ? 0 : Number(quota.weight),
+        stopOnExhaustion: hard || quota.stopOnExhaustion,
+      });
     }
     onSave({
       ...(quotaSet?.id && { id: quotaSet.id }),
       name: draft.name.trim(),
       baseWeight: Number(draft.baseWeight),
-      quotas: draft.quotas.map((quota) => ({
-        ...(quota.id && { id: quota.id }),
-        name: quota.name.trim(), weight: Number(quota.weight), stopOnExhaustion: quota.stopOnExhaustion,
-        type: quota.type, value: Number(quota.value), reset: quota.reset, scope: scopeOf(quota),
-      })).sort((a, b) => b.weight - a.weight),
+      quotas: quotas.sort((a, b) => b.weight - a.weight),
       rates: draft.rates.map((rate) => ({
         mode: rate.mode, scope: scopeOf(rate),
         ...(rate.mode === "perMillion" ? pricesOf(rate) : { value: Number(rate.value) }),
@@ -276,11 +290,11 @@ export default function QuotaSetEditor({ quotaSet, personal = false, linked, bus
             <Input label="Set name" required pattern=".*\S.*" maxLength={API_KEY_NAME_MAX_LENGTH} value={draft.name} onChange={(e) => change({ name: e.target.value })} />
             {linked > 0 && <p className="text-sm text-amber-700 dark:text-amber-400">Saving updates all linked keys ({linked}).</p>}
             <p className="text-xs text-text-muted">
-              Leave a rule’s scope empty for all models. Rules match individual models, including those selected by a combo. Groups follow changes to their members. {" "}
+              Leave the scope empty for all models, or choose models, providers (provider/*) or groups. Quotas and prices match the individual model used by a combo. Groups follow membership changes. {" "}
               <Link href="/dashboard/model-groups" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Manage model groups</Link>
             </p>
             {groupError && <p role="alert" className="text-sm text-red-500">{groupError}</p>}
-            <TierPreview draft={draft} onChange={change} />
+            <TierPreview draft={draft} weightedBudget={weightedBudget} onChange={change} />
             {["quotas", "rates"].map((list) => (
               <RuleList
                 key={list} quotas={list === "quotas"} rows={draft[list]} groups={groups}
@@ -295,7 +309,7 @@ export default function QuotaSetEditor({ quotaSet, personal = false, linked, bus
             <section className="space-y-3">
               <h3 className="font-semibold">Missing price fallback</h3>
               <p className="text-xs text-text-muted">
-                When upstream pricing is unavailable, use these synthetic USD prices per million tokens. Multipliers apply to these prices too.
+                The first set supplies these USD prices when upstream pricing is unavailable. Multipliers apply to fallback prices too.
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <PriceFields prices={draft.synthetic} update={(patch) => change({ synthetic: { ...draft.synthetic, ...patch } })} />
@@ -320,6 +334,7 @@ export default function QuotaSetEditor({ quotaSet, personal = false, linked, bus
 QuotaSetEditor.propTypes = {
   quotaSet: PropTypes.object,
   personal: PropTypes.bool,
+  weightedBudget: PropTypes.bool,
   linked: PropTypes.number.isRequired,
   busy: PropTypes.bool.isRequired,
   error: PropTypes.string.isRequired,

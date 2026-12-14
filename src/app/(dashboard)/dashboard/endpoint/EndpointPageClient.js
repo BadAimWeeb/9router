@@ -21,7 +21,9 @@ import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
 import KeyAccessControls from "./components/KeyAccessControls";
-import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields";
+import KeyLimitFields from "./components/KeyLimitFields";
+import KeyExpiryFields, { expiryFormFromKey, expiryFormError, expiryFromForm } from "./components/KeyExpiryFields";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { KeyLimitBadge, KeyLimitMeter } from "./components/KeyLimitStatus";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 import QuotaAccessControls from "./components/QuotaAccessControls";
@@ -38,7 +40,7 @@ const KEY_FLAGS = [
   {
     field: "allowAsyncWithQuota",
     label: "Allow async jobs with quotas",
-    description: "Jobs are charged when results return. They may exceed spending or token limits.",
+    description: "Jobs are charged when results return and may exceed spending or token limits. An exhausted hard cap still blocks new jobs that match its scope.",
   },
   {
     field: "localQuotaAccess",
@@ -55,7 +57,8 @@ export default function APIPageClient({ machineId }) {
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyLimits, setNewKeyLimits] = useState(() => limitFormFromKey(null));
+  const [newBudget, setNewBudget] = useState(null);
+  const [newExpiry, setNewExpiry] = useState(expiryFormFromKey);
   const [createError, setCreateError] = useState("");
   const [createdKey, setCreatedKey] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
@@ -63,7 +66,7 @@ export default function APIPageClient({ machineId }) {
   const [editName, setEditName] = useState("");
   const [editNote, setEditNote] = useState("");
   const [editError, setEditError] = useState("");
-  const [editLimits, setEditLimits] = useState(() => limitFormFromKey(null));
+  const [editExpiry, setEditExpiry] = useState(expiryFormFromKey);
   // Recent prompt-retention consent changes (ENABLED/DISABLED/revoked).
   const [retentionEvents, setRetentionEvents] = useState([]);
   const [showRetentionLog, setShowRetentionLog] = useState(false);
@@ -662,20 +665,22 @@ export default function APIPageClient({ machineId }) {
   const closeAddModal = () => {
     setShowAddModal(false);
     setNewKeyName("");
-    setNewKeyLimits(limitFormFromKey(null));
+    setNewBudget(null);
+    setNewExpiry(expiryFormFromKey());
     setCreateError("");
   };
 
   const handleCreateKey = async () => {
     if (!newKeyName.trim()) return;
-    const invalid = limitFormError(newKeyLimits);
+    const budget = validateKeyLimitInput({ limit: newBudget });
+    const invalid = budget.error || expiryFormError(newExpiry);
     if (invalid) return setCreateError(invalid);
 
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName, ...limitPayloadFromForm(newKeyLimits) }),
+        body: JSON.stringify({ name: newKeyName, limit: budget.value.limit, expiresAt: expiryFromForm(newExpiry) }),
       });
       const data = await res.json().catch(() => ({}));
 
@@ -775,24 +780,22 @@ export default function APIPageClient({ machineId }) {
     setEditKey(key);
     setEditName(key.name || "");
     setEditNote(key.note || "");
-    setEditLimits(limitFormFromKey(key));
+    setEditExpiry(expiryFormFromKey(key));
     setEditError("");
   };
 
-  // Save the key's editable metadata (name + free-text note).
   const handleSaveKeyEdit = async () => {
     if (!editKey || !editName.trim()) return;
-    const invalid = limitFormError(editLimits);
+    const invalid = expiryFormError(editExpiry);
     if (invalid) return setEditError(invalid);
     try {
       const res = await fetch(`/api/keys/${editKey.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName.trim(), note: editNote.trim(), ...limitPayloadFromForm(editLimits) }),
+        body: JSON.stringify({ name: editName.trim(), note: editNote.trim(), expiresAt: expiryFromForm(editExpiry) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.key) {
-        // Refetch so the usage meter reflects the new limit's period.
         await fetchData();
         setEditKey(null);
         setEditError("");
@@ -1234,7 +1237,7 @@ export default function APIPageClient({ machineId }) {
         ) : (
           <div className="@container flex flex-col">
             <div className="hidden @min-[44rem]:grid grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_minmax(10rem,1fr)_6rem_7rem] gap-3 pb-2 text-xs font-medium text-text-muted border-b border-border">
-              <span>Name</span><span>API key</span><span>Budget / Usage</span><span>Created</span><span className="text-right">Actions</span>
+              <span>Name</span><span>API key</span><span>Key budget</span><span>Created</span><span className="text-right">Actions</span>
             </div>
             {keys.map((key) => (
               <div
@@ -1282,9 +1285,18 @@ export default function APIPageClient({ machineId }) {
                     </div>
                   </div>
                 <div className="col-span-full @min-[44rem]:col-span-1 flex min-w-0 items-center gap-3 text-xs">
-                  <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Budget / Usage</span>
-                  {(key.personalQuotaSet || key.quotaSetIds.length > 0) && <span className="shrink-0 text-text-muted">Base{key.limit && ` · ${key.baseWeight}`}</span>}
-                  <KeyLimitMeter status={key.limitStatus} />
+                  <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Key budget</span>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {key.limit && (
+                      <p className="text-text-muted">
+                        {key.limit.mode === "hard" ? "Global hard cap" : key.baseWeight == null ? "Weighted" : `Weight ${key.baseWeight}`}
+                        {key.limit.mode !== "hard" && key.limitStatus.blocked && (
+                          <span className="ml-1 text-amber-600 dark:text-amber-400">Exhausted</span>
+                        )}
+                      </p>
+                    )}
+                    <KeyLimitMeter status={key.limitStatus} />
+                  </div>
                 </div>
                 <span className="text-xs text-text-muted"><span className="@min-[44rem]:sr-only">Created </span>{new Date(key.createdAt).toLocaleDateString()}</span>
                 <div className="col-start-2 row-start-1 @min-[44rem]:col-start-5 flex items-center justify-end gap-1.5">
@@ -1336,15 +1348,20 @@ export default function APIPageClient({ machineId }) {
                       {key.personalQuotaSet && key.quotaSetIds.length > 0 && " · "}
                       {key.quotaSetIds.length > 0 && `Templates: ${key.quotaSetNames.join(" → ")}`}
                       {" · "}{key.quotaStatuses.length === 0 ? "Pricing only" : `${key.quotaStatuses.length} ${key.quotaStatuses.length === 1 ? "quota" : "quotas"}`}
-                      {key.quotaStatuses.some(({ status }) => status?.blocked) && (
-                        <span className="ml-2 text-amber-600 dark:text-amber-400">Quota reached</span>
+                      {key.quotaStatuses.some(({ mode, status }) => mode === "hard" && status.blocked) && (
+                        <span className="ml-2 text-amber-600 dark:text-amber-400">Hard cap reached</span>
                       )}
                     </summary>
                     <div className="my-2 grid gap-3 rounded-xl border border-border p-3 @min-[32rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
-                      {key.quotaStatuses.map(({ id, setId, setName, name, weight, stopOnExhaustion, status }) => (
+                      {key.quotaStatuses.map(({ id, setId, setName, name, mode, conditional, weight, stopOnExhaustion, status }) => (
                         <div key={`${setId}:${id}`} role="group" aria-label={`${setName}: ${name}`} className="min-w-0 space-y-1">
                           <p className="break-words text-text-muted">{setId === key.personalQuotaSet?.id ? "Personal" : "Template"}: {setName}</p>
-                          <p className="break-words font-medium">{name} <span className="text-text-muted">· Weight {weight}{stopOnExhaustion && " · Hard stop"}</span></p>
+                          <p className="break-words font-medium">
+                            {name} <span className="text-text-muted">
+                              · {mode === "hard" ? (conditional ? "Scoped hard cap" : "Global hard cap") : `Weight ${weight}${stopOnExhaustion ? " · No fallback" : ""}`}
+                            </span>
+                            {status.blocked && <span className="ml-1 text-amber-600 dark:text-amber-400">Exhausted</span>}
+                          </p>
                           <KeyLimitMeter status={status} />
                         </div>
                       ))}
@@ -1500,9 +1517,9 @@ export default function APIPageClient({ machineId }) {
             onChange={(e) => setNewKeyName(e.target.value)}
             placeholder="Production Key"
           />
-          <div className="border-t border-black/5 pt-4 dark:border-white/10">
-            <KeyLimitFields idPrefix="new-key" value={newKeyLimits} onChange={(v) => { setNewKeyLimits(v); setCreateError(""); }} />
-          </div>
+          <KeyExpiryFields idPrefix="new-key" value={newExpiry} onChange={(v) => { setNewExpiry(v); setCreateError(""); }} />
+          <KeyLimitFields value={newBudget} onChange={(v) => { setNewBudget(v); setCreateError(""); }} />
+          <p className="text-xs text-text-muted">After creation, use “Manage key quotas” to change this budget, add model-specific caps or link templates.</p>
           {createError && <p className="text-xs text-red-500">{createError}</p>}
           <div className="flex gap-2">
             <Button onClick={handleCreateKey} fullWidth disabled={!newKeyName.trim()}>
@@ -1544,7 +1561,7 @@ export default function APIPageClient({ machineId }) {
             <p className="text-xs text-text-muted">{editNote.length}/{API_KEY_NOTE_MAX_LENGTH}</p>
           </div>
           <div className="border-t border-black/5 pt-4 dark:border-white/10">
-            <KeyLimitFields idPrefix="edit-key" value={editLimits} onChange={(v) => { setEditLimits(v); setEditError(""); }} />
+            <KeyExpiryFields idPrefix="edit-key" value={editExpiry} onChange={(v) => { setEditExpiry(v); setEditError(""); }} />
           </div>
           {editError && <p className="text-xs text-red-500">{editError}</p>}
           <div className="flex gap-2">

@@ -61,6 +61,7 @@ it("preserves quota balances by id across renames and reordering, without accept
 it("rejects invalid limits, price shapes and accidental all-model scopes without changing the stored set", async () => {
   const set = await create();
   const badQuotas = [
+    { mode: null }, { mode: "conditional" },
     { name: " " }, { type: "requests" }, { weight: -1 }, { weight: 1.5 }, { weight: "10" }, { weight: 1000001 },
     { weight: null }, { stopOnExhaustion: "false" }, { reset: "annual" }, { value: 0 },
     { value: true }, { value: 0.5 }, { value: 1e13 }, { scope: [""] }, { scope: ["model"] },
@@ -78,6 +79,27 @@ it("rejects invalid limits, price shapes and accidental all-model scopes without
     expect((await api.PUT(request("PUT", { ...set, ...patch }))).status, JSON.stringify(patch)).toBe(400);
   }
   expect(await repo.getQuotaSet(set.id)).toEqual(set);
+});
+
+it("saves the key budget and personal caps together without losing links or partially applying invalid changes", async () => {
+  db.run(`INSERT INTO apiKeys(id, key, createdAt) VALUES ('a', 'sk-a', '2026-01-01'), ('b', 'sk-b', '2026-01-01')`);
+  const set = await create();
+  const patch = changes => api.PATCH(request("PATCH", { keyIds: ["a"], ...changes }));
+  const read = () => db.get(`SELECT limitValue, limitMode, quotaSetIds, personalQuotaSet FROM apiKeys WHERE id = 'a'`);
+  const limit = { type: "usd", value: 12, reset: "weekly", mode: "hard" };
+  const personalQuotaSet = { ...template, quotas: [{ ...quota, mode: "hard", weight: undefined }] };
+  expect((await patch({ limit, personalQuotaSet, quotaSetIds: [set.id] })).status).toBe(200);
+  const before = read();
+  expect(before).toMatchObject({ limitMode: "hard", limitValue: 12, quotaSetIds: JSON.stringify([set.id]) });
+  expect(JSON.parse(before.personalQuotaSet).quotas[0]).toMatchObject({ mode: "hard", stopOnExhaustion: true });
+  for (const input of [
+    { limit: null, keyIds: ["a", "b"] }, { limit, action: "link", quotaSetId: set.id },
+    { limit: { ...limit, mode: "typo" }, personalQuotaSet: null, quotaSetIds: [] },
+    { limit: null, personalQuotaSet: { ...personalQuotaSet, name: "" } },
+  ]) expect((await patch(input)).status).toBe(400);
+  expect(read()).toEqual(before);
+  expect((await patch({ limit: null })).status).toBe(200);
+  expect(read()).toEqual({ ...before, limitValue: null, limitMode: "weighted" });
 });
 
 it("rejects dangling group references and protects groups used solely by a rate or an unassigned quota", async () => {

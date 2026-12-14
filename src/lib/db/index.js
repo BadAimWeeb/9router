@@ -2,7 +2,7 @@
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
 import { keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
-import { getApiKeys } from "./repos/apiKeysRepo.js";
+import { getApiKeys, limitToColumns } from "./repos/apiKeysRepo.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { normalizeQuotaAccess } from "@/shared/utils/quotaAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
@@ -214,9 +214,9 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, expiresAt, quotaSetIds, personalQuotaSet, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, limitMode, expiresAt, quotaSetIds, personalQuotaSet, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, normalizeQuotaAccess(k.quotaAccess), k.promptRetentionEnabled === true ? 1 : 0, k.announce1mVariants === true ? 1 : 0, k.tokenSaverOverride === "off" ? "off" : "inherit", k.customPromptOverride ? stringifyJson(k.customPromptOverride) : null,
-          limit?.type ?? null, limit?.value ?? null, limit?.reset ?? null, expiresAt ?? null,
+          ...limitToColumns(limit), expiresAt ?? null,
           stringifyJson(quotaSetIds), personalQuotaSet ? stringifyJson(personalQuotaSet) : null, k.allowAsyncWithQuota ? 1 : 0,
           (k.localQuotaAccess ?? (k.quotaAccess === "local")) ? 1 : 0]
       );

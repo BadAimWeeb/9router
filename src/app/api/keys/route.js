@@ -14,10 +14,11 @@ export async function GET(request) {
   try {
     const keys = await getApiKeys();
     // Current-period usage for the dashboard meter; only keys with a limit/expiry.
+    const now = new Date();
     for (const k of keys) {
-      const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
-      k.limitStatus = keyLimitStatus(k, usage);
-      if (hasQuotaRules(k)) Object.assign(k, await getQuotaSummary(k));
+      const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset, now, k.limit.mode) : null;
+      k.limitStatus = keyLimitStatus(k, usage, now);
+      if (hasQuotaRules(k)) Object.assign(k, await getQuotaSummary(k, now));
       else {
         k.quotaSetNames = [];
         k.quotaStatuses = [];
