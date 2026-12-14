@@ -1,171 +1,87 @@
 "use client";
 
-// Usage limit (USD or tokens per reset period) + expiry fields, shared by the
-// Create and Edit API key modals. Form state is kept as strings; the helpers
-// below convert it to/from the API shape ({ limit, expiresAt }).
 import PropTypes from "prop-types";
+import { Input, SegmentedControl, Select } from "@/shared/components";
 import styles from "./KeyEditor.module.css";
-import { Input, Select, SegmentedControl } from "@/shared/components";
-import {
-  KEY_LIMIT_RESETS,
-  KEY_LIMIT_DEFAULT_RESET,
-  KEY_LIMIT_MAX,
-  KEY_EXPIRY_PRESETS,
-} from "@/shared/constants/apiKeys.js";
-import { formatLimitAmount } from "@/shared/utils/keyLimits.js";
+import { KEY_LIMIT_DEFAULT_RESET, KEY_LIMIT_MAX, KEY_LIMIT_RESETS, KEY_LIMIT_TYPES } from "@/shared/constants/apiKeys.js";
 
-const NO_LIMIT = "none";
-const MODE_OPTIONS = [
-  { value: NO_LIMIT, label: "No limit" },
+export const emptyLimit = { type: "usd", value: "", reset: KEY_LIMIT_DEFAULT_RESET, mode: "weighted" };
+const modes = [
+  { value: "weighted", label: "Weighted" },
+  { value: "hard", label: "Hard cap" },
+];
+const budgetModes = [modes[0], { value: "hard", label: "Global hard cap" }];
+const budgetTypes = [
+  { value: "none", label: "No limit" },
   { value: "usd", label: "USD" },
   { value: "tokens", label: "Tokens" },
 ];
-const RESET_OPTIONS = KEY_LIMIT_RESETS.map(({ value, label }) => ({ value, label }));
-const EXPIRY_OPTIONS = KEY_EXPIRY_PRESETS.map(({ value, label }) => ({ value, label }));
 
-const pad = (n) => String(n).padStart(2, "0");
-const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const fmtDate = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-export function limitFormFromKey(key) {
-  const expires = key?.expiresAt ? new Date(key.expiresAt) : null;
-  return {
-    mode: key?.limit?.type || NO_LIMIT,
-    amount: key?.limit ? String(key.limit.value) : "",
-    reset: key?.limit?.reset || KEY_LIMIT_DEFAULT_RESET,
-    expiry: expires ? "custom" : "never",
-    customDate: expires ? toDateInput(expires) : "",
-    originalExpiresAt: key?.expiresAt || null,
-  };
-}
-
-// Custom date = usable through the end of that local day.
-function expiryDate(form) {
-  const preset = KEY_EXPIRY_PRESETS.find((p) => p.value === form.expiry);
-  if (preset?.days) return new Date(Date.now() + preset.days * 86400000);
-  if (form.expiry !== "custom" || !form.customDate) return null;
-  const original = form.originalExpiresAt ? new Date(form.originalExpiresAt) : null;
-  if (original && toDateInput(original) === form.customDate) return original;
-  const [y, m, d] = form.customDate.split("-").map(Number);
-  return new Date(y, m - 1, d, 23, 59, 59, 999);
-}
-
-export function limitFormError(form) {
-  if (form.mode !== NO_LIMIT) {
-    const n = Number(form.amount);
-    if (form.amount === "" || !Number.isFinite(n) || n <= 0) return "Enter a limit greater than 0.";
-    if (form.mode === "tokens" && !Number.isInteger(n)) return "Token limit must be a whole number.";
-    if (n > KEY_LIMIT_MAX[form.mode]) return `Limit must be at most ${formatLimitAmount(form.mode, KEY_LIMIT_MAX[form.mode])}.`;
-  }
-  if (form.expiry === "custom") {
-    if (!form.customDate) return "Pick an expiry date.";
-    const isOriginal = form.originalExpiresAt && toDateInput(new Date(form.originalExpiresAt)) === form.customDate;
-    if (!isOriginal && expiryDate(form) <= new Date()) return "Expiry date must be in the future.";
-  }
-  return null;
-}
-
-export function limitPayloadFromForm(form) {
-  const expires = expiryDate(form);
-  return {
-    limit: form.mode === NO_LIMIT ? null : { type: form.mode, value: Number(form.amount), reset: form.reset },
-    expiresAt: expires ? expires.toISOString() : null,
-  };
-}
-
-function summary(form) {
-  const parts = [];
-  if (form.mode !== NO_LIMIT && Number(form.amount) > 0) {
-    const amount = formatLimitAmount(form.mode, Number(form.amount));
-    const per = KEY_LIMIT_RESETS.find((r) => r.value === form.reset)?.per || "";
-    parts.push(`Requests are blocked once this key uses ${amount} ${per}.`);
-  }
-  const expires = expiryDate(form);
-  if (expires) parts.push(`Expires ${fmtDate(expires)}.`);
-  return parts.join(" ");
-}
-
-export default function KeyLimitFields({ value, onChange, idPrefix }) {
-  const set = (patch) => onChange({ ...value, ...patch });
-  const hasLimit = value.mode !== NO_LIMIT;
-  const custom = value.expiry === "custom";
-  const description = summary(value);
-
+export function QuotaLimitFields({ row, update, global = false }) {
+  const tokens = row.type === "tokens";
   return (
-    <div className="flex flex-col gap-3">
-      <div className={styles.fields}>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <span className="text-sm font-medium text-text-main">Usage limit</span>
-          <SegmentedControl
-            size="sm"
-            ariaLabel="Usage limit type"
-            options={MODE_OPTIONS}
-            value={value.mode}
-            onChange={(mode) => set({ mode, amount: mode === value.mode ? value.amount : "" })}
-            className={styles.segments}
-          />
-        </div>
-        <Select
-          id={`${idPrefix}-expiry`}
-          label="Expires"
-          options={EXPIRY_OPTIONS}
-          value={value.expiry}
-          onChange={(e) => set({ expiry: e.target.value })}
-        />
-      </div>
-
-      {(hasLimit || custom) && (
-        <div className={hasLimit && custom ? styles.details : styles.fields}>
-          {hasLimit && (
-            <>
-              <Input
-                id={`${idPrefix}-limit-amount`}
-                label={value.mode === "usd" ? "Amount (USD)" : "Amount (tokens)"}
-                type="number"
-                inputMode={value.mode === "usd" ? "decimal" : "numeric"}
-                min="0"
-                step={value.mode === "usd" ? "any" : "1"}
-                placeholder={value.mode === "usd" ? "10.00" : "1000000"}
-                value={value.amount}
-                onChange={(e) => set({ amount: e.target.value })}
-              />
-              <Select
-                id={`${idPrefix}-limit-reset`}
-                label="Resets"
-                options={RESET_OPTIONS}
-                value={value.reset}
-                onChange={(e) => set({ reset: e.target.value })}
-              />
-            </>
-          )}
-          {custom && (
-            <Input
-              id={`${idPrefix}-expiry-date`}
-              label="Expiry date"
-              className={!hasLimit ? styles.dateOnly : undefined}
-              type="date"
-              min={toDateInput(new Date())}
-              value={value.customDate}
-              onChange={(e) => set({ customDate: e.target.value })}
-            />
-          )}
-        </div>
-      )}
-
-      {description && <p className="text-xs text-text-muted">{description}</p>}
-    </div>
+    <>
+      <Select label="Mode" options={global ? budgetModes : modes} value={row.mode ?? "weighted"} onChange={(e) => update({ mode: e.target.value })} />
+      {!global && <Select label="Unit" options={KEY_LIMIT_TYPES} value={row.type} onChange={(e) => update({ type: e.target.value, value: "" })} />}
+      <Input
+        required label={global ? (tokens ? "Amount (tokens)" : "Amount (USD)") : "Amount"} type="number" inputMode={tokens ? "numeric" : "decimal"}
+        placeholder={tokens ? "1000000" : "10.00"}
+        min={tokens ? 1 : 0} max={KEY_LIMIT_MAX[row.type]} step={tokens ? 1 : "any"}
+        value={row.value} onChange={(e) => update({ value: e.target.value })}
+      />
+      <Select label="Resets" options={KEY_LIMIT_RESETS} value={row.reset} onChange={(e) => update({ reset: e.target.value })} />
+    </>
   );
 }
 
+export default function KeyLimitFields({ value, onChange, weightSource }) {
+  const changeType = (type) => {
+    if (type === "none") onChange(null);
+    else if (type !== value?.type) onChange({ ...(value || emptyLimit), type, value: "" });
+  };
+  return (
+    <section className="@container space-y-3 rounded-2xl border border-border p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">Key budget · All models</h3>
+        <SegmentedControl
+          size="sm" ariaLabel="Usage limit type" options={budgetTypes}
+          value={value?.type ?? "none"} onChange={changeType} className={styles.segments}
+        />
+      </div>
+      {value && (
+        <>
+          <div className={styles.details}>
+            <QuotaLimitFields global row={value} update={(patch) => onChange({ ...value, ...patch })} />
+          </div>
+          <p className="break-words text-xs leading-relaxed text-text-muted">
+            {value.mode === "hard" ? (
+              "Counts all billed usage in the current period, including earlier usage. Once exhausted, this cap blocks every model even if other quotas remain."
+            ) : (
+              <>
+                {weightSource && `Weight ${weightSource.baseWeight} from ${weightSource.name}. `}
+                This budget can share charges with other weighted quotas or fall back to a lower weight. Choose a global hard cap to limit total usage.
+              </>
+            )}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const limitShape = PropTypes.shape({
+  mode: PropTypes.oneOf(["weighted", "hard"]),
+  type: PropTypes.string.isRequired,
+  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  reset: PropTypes.string.isRequired,
+});
+QuotaLimitFields.propTypes = {
+  row: limitShape.isRequired,
+  update: PropTypes.func.isRequired,
+  global: PropTypes.bool,
+};
 KeyLimitFields.propTypes = {
-  value: PropTypes.shape({
-    mode: PropTypes.string.isRequired,
-    amount: PropTypes.string.isRequired,
-    reset: PropTypes.string.isRequired,
-    expiry: PropTypes.string.isRequired,
-    customDate: PropTypes.string.isRequired,
-    originalExpiresAt: PropTypes.string,
-  }).isRequired,
+  value: limitShape,
   onChange: PropTypes.func.isRequired,
-  idPrefix: PropTypes.string.isRequired,
+  weightSource: PropTypes.object,
 };

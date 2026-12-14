@@ -5,6 +5,10 @@ import PropTypes from "prop-types";
 import { Button, ConfirmModal, Modal, Select } from "@/shared/components";
 import { KEY_ACCESS_MAX_ENTRIES } from "@/shared/constants/keyAccess.js";
 import QuotaSetEditor from "./QuotaSetEditor";
+import KeyLimitFields from "./KeyLimitFields";
+import { keyBudgetChanged } from "./keyAccessDraft";
+import styles from "./KeyEditor.module.css";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 
 const endpoint = "/api/keys/quota-sets";
 
@@ -49,7 +53,7 @@ function AssignKeys({ quotaSet, unlink, keys, onSave, onClose, busy, error }) {
         {unlink ? "Unlink selected keys from " : "Link selected keys to "}<strong>{quotaSet.name}</strong>.
       </p>
       <p className="mt-1 text-xs text-text-muted">
-        {unlink ? "Only this template is removed." : "This template is appended after existing templates."} Personal quotas and base limits stay in place.
+        {unlink ? "Only this template is removed." : "This template is appended after existing templates."} Personal quotas and key budgets stay in place.
       </p>
       {!eligible.length && <p className="mt-2 text-sm">All remaining keys are at the template limit.</p>}
       <fieldset disabled={busy} className="mt-4 min-w-0 divide-y divide-border text-sm">
@@ -88,40 +92,51 @@ function AssignKeys({ quotaSet, unlink, keys, onSave, onClose, busy, error }) {
 function KeyQuotas({ apiKey, sets, byId, busy, error, onSave, onClose }) {
   const [ids, setIds] = useState(apiKey.quotaSetIds);
   const [personal, setPersonal] = useState(apiKey.personalQuotaSet);
+  const [budgetDraft, setBudget] = useState();
+  const budget = budgetDraft === undefined ? apiKey.limit : budgetDraft;
+  const [invalid, setInvalid] = useState("");
   const [editing, setEditing] = useState(false);
   const linked = new Set(ids);
   const selected = ids.map((id) => byId.get(id));
   const sources = personal ? [personal, ...selected] : selected;
   const personalChanged = personal !== apiKey.personalQuotaSet;
+  const budgetChanged = keyBudgetChanged(apiKey.limit, budget);
   const orderChanged = ids.length !== apiKey.quotaSetIds.length || ids.some((id, i) => apiKey.quotaSetIds[i] !== id);
   const move = (index, offset) => {
     const next = [...ids];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     setIds(next);
   };
-  const save = () => onSave({
-    keyIds: [apiKey.id],
-    ...(orderChanged && { quotaSetIds: ids }),
-    ...(personalChanged && { personalQuotaSet: personal }),
-  });
+  const save = () => {
+    const parsed = validateKeyLimitInput({ limit: budget });
+    if (!parsed.ok) return setInvalid(parsed.error);
+    onSave({
+      keyIds: [apiKey.id],
+      ...(budgetChanged && { limit: parsed.value.limit }),
+      ...(orderChanged && { quotaSetIds: ids }),
+      ...(personalChanged && { personalQuotaSet: personal }),
+    });
+  };
 
   return (
     <>
       <Modal
         isOpen title="Manage key quotas" size="lg" onClose={onClose} closeOnOverlay={false}
+        className={styles.editor} inert={editing}
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
-            {error && <p role="alert" className="min-w-0 flex-1 basis-48 break-words text-xs text-red-500">{error}</p>}
+            {(invalid || error) && <p role="alert" className="min-w-0 flex-1 basis-48 break-words text-xs text-red-500">{invalid || error}</p>}
             <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button loading={busy} disabled={!orderChanged && !personalChanged} onClick={save}>Save changes</Button>
+            <Button loading={busy} disabled={!budgetChanged && !orderChanged && !personalChanged} onClick={save}>Save changes</Button>
           </div>
         }
       >
         <fieldset disabled={busy} className="min-w-0 space-y-4 text-sm">
           <p className="break-words font-semibold">{apiKey.name} <code className="text-xs text-text-muted">••••{apiKey.key.slice(-4)}</code></p>
           <p className="text-xs leading-relaxed text-text-muted">
-            Personal quotas come first, then templates in the order below. The first set supplies the base weight and missing price fallback. The first matching price rule wins. Quotas from all sets compete by weight, highest first; matching quotas at the same weight are charged together.
+            Every matching hard cap counts billed usage. Any exhausted cap blocks matching requests. Weighted quotas share charges at the highest available weight, then fall back to lower weights unless stopped.
           </p>
+          <KeyLimitFields value={budget} weightSource={sources[0]} onChange={(value) => { setBudget(value); setInvalid(""); }} />
           <section className="space-y-2 rounded-2xl border border-border p-3">
             <h3 className="font-semibold">Personal quotas · This key only</h3>
             {personal && <p className="break-words">{personal.name} · Quotas: {personal.quotas.length} · Price rules: {personal.rates.length}</p>}
@@ -160,14 +175,18 @@ function KeyQuotas({ apiKey, sets, byId, busy, error, onSave, onClose }) {
             )}
           </section>
           <p className="break-words text-xs text-text-muted">
-            Total quotas: {sources.reduce((sum, set) => sum + set.quotas.length, 0)} · Price rules: {sources.reduce((sum, set) => sum + set.rates.length, 0)}
-            {sources.length > 0 && ` · Base weight: ${sources[0].baseWeight} (${sources[0].name})`}
+            Total quotas: {sources.reduce((sum, set) => sum + set.quotas.length, budget ? 1 : 0)} · Price rules: {sources.reduce((sum, set) => sum + set.rates.length, 0)}
           </p>
+          {sources.length > 0 && (
+            <p className="break-words text-xs text-text-muted">
+              The first matching price rule wins, starting with personal rules and then templates in order. {sources[0].name} supplies the fallback for missing prices.
+            </p>
+          )}
         </fieldset>
       </Modal>
       {editing && (
         <QuotaSetEditor
-          personal quotaSet={personal} linked={0} busy={false} error="" onClose={() => setEditing(false)}
+          personal weightedBudget={!!budget && budget.mode !== "hard"} quotaSet={personal} linked={0} busy={false} error="" onClose={() => setEditing(false)}
           onSave={(draft) => { setPersonal(draft); setEditing(false); }}
         />
       )}
@@ -260,10 +279,10 @@ export default function QuotaSetManager({ keys, keyId, onRefreshKeys, onClose })
 
   return (
     <>
-      <Modal isOpen title="Quota sets" size="xl" onClose={close}>
+      <Modal isOpen title="Quota sets" size="xl" onClose={close} inert={!!dialog}>
         <div className="space-y-4">
           <p className="text-sm text-text-muted">
-            Link multiple templates to a key. Each key has its own balances. Editing a template updates all linked keys. Use “Manage key quotas” on a key to reorder templates or add personal quotas.
+            Each linked key has its own balances. Editing a template updates all linked keys. Use “Manage key quotas” on a key to set its budget, add personal quotas or reorder templates.
           </p>
           {!dialog && error && <p role="alert" className="text-sm text-red-500">{error}</p>}
           {refreshAlert}

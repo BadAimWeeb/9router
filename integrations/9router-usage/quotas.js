@@ -38,5 +38,6 @@ function spendOnly(used) {
 
 export function label(row) {
   const name = row.name.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+  if (row.mode === "hard") return `${name} · ${row.conditional ? "conditional cap" : "global cap"}`;
   return row.weight === undefined ? name : `${name} · ${row.weight}${row.stop_on_exhaustion ? " · hard stop" : ""}`;
 }

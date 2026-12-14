@@ -88,6 +88,57 @@ describe("Schema migrations", () => {
     expect(summary.quotaStatuses[2].weight).toBe(summary.baseWeight);
   });
 
+  it("keeps pre-mode limits weighted on upgrade and round-trips hard limits", async () => {
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const adapter = await getAdapter();
+    adapter.exec("ALTER TABLE apiKeys DROP COLUMN limitMode");
+    adapter.run(`INSERT INTO apiKeys(id, key, createdAt, limitType, limitValue, limitReset)
+      VALUES ('legacy', 'old-key', '2026-01-01', 'tokens', 100, 'daily')`);
+    adapter.close?.();
+    delete global._dbAdapter;
+    vi.resetModules();
+
+    const db = await import("@/lib/db/index.js");
+    const weighted = { type: "tokens", value: 100, reset: "daily" };
+    const hard = { ...weighted, mode: "hard" };
+    expect((await db.getApiKeyById("legacy")).limit).toEqual(weighted);
+    const created = await db.createApiKey("Hard", "machine", { limit: hard });
+    expect((await db.getApiKeyByKey(created.key)).limit).toEqual(hard);
+    const backup = await db.exportDb();
+    await db.importDb(backup);
+    expect((await db.getApiKeyById("legacy")).limit).toEqual(weighted);
+    expect((await db.updateApiKey(created.id, { name: "Renamed" })).limit).toEqual(hard);
+    expect((await db.updateApiKey(created.id, { limit: { ...weighted, mode: "weighted" } })).limit).toEqual(weighted);
+    expect((await db.updateApiKey(created.id, { limit: hard })).limit).toEqual(hard);
+    const invalid = { ...created, limit: { ...weighted, mode: "unknown" } };
+    await expect(db.importDb({ apiKeys: [invalid] })).rejects.toThrow(/limit.mode/);
+    expect((await db.getApiKeyById(created.id)).limit).toEqual(hard);
+    expect((await db.updateApiKey(created.id, { limit: null })).limit).toBeNull();
+  });
+
+  it("counts successful historical charges once per key and hard-limit period", async () => {
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const db = await getAdapter();
+    const { getApiKeyPeriodUsage } = await import("@/lib/db/index.js");
+    const now = new Date(2026, 0, 5, 12);
+    const day = n => new Date(2026, 0, n).toISOString();
+    for (const row of [
+      [day(5), "k", null, 1, null, null],
+      [day(5), "k", "success", 9, 2, null],
+      [day(5), "k", "201", 9, 0, 3],
+      [day(5), "k", "ok", 9, 0, 0],
+      [day(5), "k", "failed", 9, null, null],
+      [day(5), "other", "ok", 9, null, null],
+      [day(4), "k", "ok", 9, null, null],
+      [day(6), "k", "ok", 9, null, null],
+    ]) {
+      db.run(`INSERT INTO usageHistory(timestamp, apiKey, status, cost, baseCost, billedCost, promptTokens, completionTokens)
+        VALUES (?, ?, ?, ?, ?, ?, 5, 2)`, row);
+    }
+    expect(await getApiKeyPeriodUsage("k", "daily", now, "hard")).toEqual({ cost: 6, tokens: 28 });
+    expect(await getApiKeyPeriodUsage("k", "never", now, "hard")).toEqual({ cost: 24, tokens: 42 });
+  });
+
   it("imports legacy links and round-trips ordered templates and personal balances", async () => {
     const db = await import("@/lib/db/index.js");
     const set = {
