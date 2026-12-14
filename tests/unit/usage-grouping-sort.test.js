@@ -59,6 +59,16 @@ describe("Usage table sort fields", () => {
       .toEqual(["carol", "alice", "bob"]);
   });
 
+  it("keeps same-name accounts independently expandable and sorts by each account's total", () => {
+    const groups = buildUsageGroups({
+      a: { connectionId: "first", accountName: "Shared", cost: 3 },
+      b: { connectionId: "second", accountName: "Shared", cost: 5 },
+      c: { connectionId: "first", accountName: "Shared", cost: 3 },
+    }, {}, "cost", "desc", "accountName");
+    expect(groups.map(({ groupId, summary }) => [groupId, summary.cost]))
+      .toEqual([["first", 6], ["second", 5]]);
+  });
+
   it("orders displayed group names rather than raw account names", () => {
     const data = {
       a: { accountName: "Zed" },

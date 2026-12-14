@@ -1,3 +1,4 @@
+import { isTunnelCreationDisabled } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
@@ -34,6 +35,8 @@ export async function GET() {
       enableTranslator,
       show9Remote,
       show9English,
+      tunnelCreationDisabled: isTunnelCreationDisabled(),
+      hasInitialPassword: !!process.env.INITIAL_PASSWORD,
       hasPassword: !!password
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {

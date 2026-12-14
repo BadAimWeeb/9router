@@ -148,6 +148,7 @@ export function isLocalRequest(request) {
 }
 
 function isPublicLlmApi(pathname) {
+  if (pathname === "/key/info" || pathname === "/api/key/info") return true;
   return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 

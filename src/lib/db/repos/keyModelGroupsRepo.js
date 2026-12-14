@@ -4,11 +4,15 @@ import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
 const MAX_GROUPS = 100;
 
-export async function getKeyModelGroups() {
-  const db = await getAdapter();
+// Also used inside the quota-set write transaction to keep references valid.
+export function readKeyModelGroups(db) {
   const row = db.get(`SELECT data FROM settings WHERE id = 1`);
   const settings = row ? parseJson(row.data, {}) : {};
   return Array.isArray(settings.keyModelGroups) ? settings.keyModelGroups : [];
+}
+
+export async function getKeyModelGroups() {
+  return readKeyModelGroups(await getAdapter());
 }
 
 export async function changeKeyModelGroup(action, data) {
@@ -42,6 +46,15 @@ export async function changeKeyModelGroup(action, data) {
         });
         if (referenced) {
           result = { error: "Group is referenced by an API key and cannot be deleted", status: 409 };
+          return;
+        }
+        const usesGroup = (rule) => rule.scope.some((entry) => entry.toLowerCase() === reference);
+        const linked = db.all(`SELECT data FROM quotaSets`).some(({ data }) => {
+          const set = JSON.parse(data);
+          return set.quotas.some(usesGroup) || set.rates.some(usesGroup);
+        });
+        if (linked) {
+          result = { error: "Group is referenced by a quota set and cannot be deleted", status: 409 };
           return;
         }
         result = { group: groups[index] };
