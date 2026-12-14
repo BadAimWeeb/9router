@@ -22,6 +22,10 @@ export function isKeyExpired(key, now = new Date()) {
   return !!key?.expiresAt && new Date(key.expiresAt) <= now;
 }
 
+export function hasQuotaRules(key) {
+  return !!(key?.personalQuotaSet || key?.quotaSetIds?.length);
+}
+
 /** Usage figure the limit is measured in, from { cost, tokens }. */
 export function usageForLimit(limit, usage) {
   if (!limit) return 0;

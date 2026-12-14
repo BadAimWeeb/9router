@@ -104,7 +104,7 @@ it.each(["openai", "openrouter"])("debits returned %s batch rows once, skipping 
   const { set } = await saveQuotaSet({ name: "Model budget", synthetic: { input: 2, output: 3 },
     quotas: [{ name: "Per row", scope, weight: 10, reset: "never", type: "usd", value: 1 }],
     rates: [{ mode: "fixed", scope, value: 1 }] }, "create");
-  await assignQuotaSet({ keyIds: [key.id], quotaSetId: set.id });
+  await assignQuotaSet({ keyIds: [key.id], quotaSetIds: [set.id] });
   const updated = await db.updateApiKey(key.id, { allowAsyncWithQuota: true });
   const connection = await db.createProviderConnection({ provider, authType: "apikey", name: "Test", apiKey: "synthetic" });
   const auth = await api.authenticateAsync(request(key.key));

@@ -25,7 +25,7 @@
 // x-should-retry:false so SDK clients do not hammer a hard limit.
 import { getApiKeyByKey, getApiKeyPeriodUsage } from "@/lib/db/repos/apiKeysRepo.js";
 import { checkModelBudget } from "@/lib/db/repos/quotaUsageRepo.js";
-import { isKeyExpired, keyLimitStatus, formatLimitAmount } from "@/shared/utils/keyLimits.js";
+import { hasQuotaRules, isKeyExpired, keyLimitStatus, formatLimitAmount } from "@/shared/utils/keyLimits.js";
 import { getKeyModelGroups } from "@/lib/db/repos/keyModelGroupsRepo.js";
 import { getCombos } from "@/lib/db/repos/combosRepo.js";
 import { getModelInfo, getComboModels } from "./model.js";
@@ -79,7 +79,7 @@ export async function checkKeyLimits(record, now = new Date()) {
       `API key "${name}" expired at ${record.expiresAt}.`);
   }
   // Linked keys select a model-specific tier before checking the base budget.
-  if (record.quotaSetId || !record.limit) return null;
+  if (hasQuotaRules(record) || !record.limit) return null;
   const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record.key, record.limit.reset, now), now);
   if (!status.blocked) return null;
   return exhausted(name, status, now);
@@ -121,11 +121,12 @@ export async function getKeyAccessContext(request) {
 export async function buildKeyAccessContext(record) {
   const denied = await checkKeyLimits(record);
   const restricted = !!record.access?.restricted;
-  if (!restricted && !denied && !record.quotaSetId && record.announce1mVariants !== true) return null;
+  const budget = hasQuotaRules(record) ? record : null;
+  if (!restricted && !denied && !budget && record.announce1mVariants !== true) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
-    budget: record.quotaSetId ? record : null,
+    budget,
     restricted,
     denied,
     allow: record.access?.allow || [],

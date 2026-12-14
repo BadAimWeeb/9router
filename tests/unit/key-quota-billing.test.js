@@ -30,7 +30,7 @@ async function configure(quotas, rates = [], limit = null, baseWeight = 0) {
   const b = await db.createApiKey("B", "test", { limit });
   const { set, error } = await sets.saveQuotaSet({ name: "Team", baseWeight, quotas, rates, synthetic: { input: 2, output: 4 } }, "create");
   expect(error).toBeUndefined();
-  expect(await sets.assignQuotaSet({ keyIds: [a.id, b.id], quotaSetId: set.id })).toEqual({ ok: true });
+  expect(await sets.assignQuotaSet({ keyIds: [a.id, b.id], quotaSetIds: [set.id] })).toEqual({ ok: true });
   return { a: await db.getApiKeyById(a.id), b: await db.getApiKeyById(b.id), set };
 }
 const usage = async (key, now) => (await engine.getQuotaSummary(key, now)).quotaStatuses.map(q => q.status.used);
@@ -60,7 +60,7 @@ it("charges all matching quotas once per invocation, honors groups, and isolates
   expect(await gate(a, "cx/special")).toBeNull();
   const list = await (await keys.GET(new Request("http://localhost/api/keys"))).json();
   const saved = list.keys.find(k => k.id === a.id);
-  expect(saved.quotaSetName).toBe("Team");
+  expect(saved.quotaSetNames).toEqual(["Team"]);
   expect(saved.quotaStatuses[0].status.used).toBe(10);
 });
 
@@ -366,4 +366,53 @@ it("allows async only by explicit opt-in for a quota set, retaining access contr
   expect(await submit("allowed")).toBeNull();
   expect((await submit("not-allowed")).status).toBe(403);
   expect((await gate(await db.getApiKeyById(a.id), "openai/allowed")).status).toBe(429);
+});
+
+it("charges matching weights across templates once, using ordered rates and retaining spent balances after relinking", async () => {
+  const fixed = value => ({ mode: "fixed", value, scope: [] });
+  const { a, b, set } = await configure([{ ...quota, weight: 10, value: 5 }], [fixed(2)], usd);
+  const { set: more } = await sets.saveQuotaSet({ name: "Additional", baseWeight: 10,
+    quotas: [{ ...quota, weight: 10 }, { ...quota, weight: 1, value: 3, stopOnExhaustion: true }],
+    rates: [fixed(3)], synthetic: { input: 0, output: 0 } }, "create");
+  const assign = async quotaSetIds => {
+    expect(await sets.assignQuotaSet({ keyIds: [a.id], quotaSetIds })).toEqual({ ok: true });
+    return db.getApiKeyById(a.id);
+  };
+  const linked = await assign([set.id, more.id]);
+  await send(linked, "model", { cost: 50 });
+  expect(await usage(linked)).toEqual([2, 2, 0]);
+  expect((await db.getApiKeyPeriodUsage(a.key, "never")).cost).toBe(0);
+  const reordered = await assign([more.id, set.id]);
+  await send(reordered, "model", { cost: 50 });
+  expect(await usage(reordered)).toEqual([5, 5, 0]);
+  expect((await db.getApiKeyPeriodUsage(a.key, "never")).cost).toBe(3);
+  await send(reordered, "model", { cost: 50 });
+  expect(await usage(reordered)).toEqual([5, 5, 3]);
+  expect((await gate(reordered, "openai/model")).status).toBe(429);
+  expect(await usage(await assign([more.id]))).toEqual([5, 3]);
+  expect(await usage(await assign([set.id, more.id]))).toEqual([5, 5, 3]);
+  expect(await usage(b)).toEqual([0]);
+});
+
+it("applies personal rates before templates and retains per-key quota IDs when edited without templates", async () => {
+  const { a, set } = await configure([quota], [{ mode: "fixed", value: 2, scope: [] }]);
+  const save = async changes => {
+    expect(await sets.assignQuotaSet({ keyIds: [a.id], ...changes })).toEqual({ ok: true });
+    return db.getApiKeyById(a.id);
+  };
+  const scoped = ["openai/special"];
+  let key = await save({ personalQuotaSet: { name: "Private", synthetic: { input: 1, output: 1 },
+    quotas: [{ ...quota, value: 4 }, { ...quota, type: "tokens", scope: scoped }],
+    rates: [{ mode: "fixed", value: 1, scope: scoped }] } });
+  await send(key, "special", { prompt_tokens: 4, cost: 20 });
+  await send(key, "other", { cost: 20 });
+  expect(await usage(key)).toEqual([3, 4, 3]);
+  expect((await engine.getQuotaSummary(key)).quotaStatuses.map(q => q.setId)).toEqual([key.personalQuotaSet.id, key.personalQuotaSet.id, set.id]);
+  key = await save({ quotaSetIds: [], personalQuotaSet: { ...key.personalQuotaSet, name: "Renamed" } });
+  await send(key, "special", { prompt_tokens: 2 });
+  expect(await usage(key)).toEqual([4, 6]);
+  expect((await gate(key, "openai/special")).status).toBe(429);
+  const req = new Request("http://localhost/v1/responses", { headers: { "x-api-key": key.key } });
+  expect((await asyncApi.authorizeAsyncSubmission(await asyncApi.authenticateAsync(req), "openai", "special")).status).toBe(403);
+  expect(await gate(await save({ personalQuotaSet: null }), "openai/special")).toBeNull();
 });
