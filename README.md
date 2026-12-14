@@ -675,7 +675,7 @@ Combo: "my-coding-stack"
 
 ### API key budgets and quota sets
 
-Under **Endpoint & Key → API Keys**, link a quota set to one or more keys. Each key has its own balances. Editing a linked set changes the rules for everyone using it, not previously recorded charges. Scope each quota to all models, specific `provider/model` IDs, `provider/*`, or model groups. Combos are metered by the models actually used. Limits can reset daily, weekly (Monday), monthly in server time, or never.
+Under **Endpoint & Key → API Keys → Manage key quotas**, combine personal quotas with multiple reusable templates. Each key has independent balances. Personal pricing rules come first, followed by templates in the listed order. The first set supplies the base weight and missing-price fallback. Editing a linked template changes the rules for everyone using it, not previously recorded charges. Scope each quota to all models, specific `provider/model` IDs, `provider/*`, or model groups. Combos are metered by the models actually used. Limits can reset daily, weekly (Monday), monthly in server time, or never.
 
 Set a **weight** from 0 to 1,000,000 for each quota and for the base budget. Higher weights go first. Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity, requests return HTTP 429. Keys without a base limit skip the base budget.
 
@@ -693,7 +693,7 @@ This endpoint uses local records only and remains readable when a budget runs ou
 
 Enable **Show local quotas** for the key, set `NINEROUTER_API_KEY` in your shell, and replace the example host with your 9Router server. Keep the key out of config files. All three formats use the same local balances and permission, not upstream credentials.
 
-Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. Quota examples reference the environment variable rather than copying the key.
+Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. The **Default demo key** selector is shared across these examples and the media provider, batch and combo curl examples in this browser. It remembers only the key ID. Selecting a key masks its preview but includes the actual key when you copy a configuration or curl command. Browser tests also use the selected key. Use a limited demo key and a trusted endpoint. Choose **Use NINEROUTER_API_KEY** to clear the selection: curl then reads the shell variable, and browser tests send no key unless you supply a one-time override. The setup prompt for omp never includes the key.
 
 **Native omp, multiple balances (Kimi format).** The built-in resolver needs a stored API key, not just `apiKey` in `models.yml`. Use a disposable profile with its own `kimi-code` base URL so the key never shares a profile with real Kimi credentials. Run in Bash with Node.js and omp installed:
 
@@ -733,10 +733,26 @@ providers:
 
 With **Show local quotas** enabled, `omp usage` reads `GET /key/info` for `sk-` keys. This shows one USD budget: the tightest one in the active tier, or the base USD limit when the tier depends on the model. Without a representable USD limit, only spend is reported. Use the OpenRouter endpoint for all named balances and token limits.
 
-**Optional plugins.** Keep the files in [integrations/9router-usage](integrations/9router-usage) together. The plugins read `data.local_quotas` via `GET /api/v1/key`, including typed units, weights and hard stops. They fall back to LiteLLM when the detailed endpoint is absent, never after an authorization failure.
+**9Router extension for omp.** Use this for named USD and token balances, weights, reset windows and hard stops in `/usage`. It changes usage reporting, not model routing. You do not need a local 9Router checkout.
 
-- **omp:** use the `9router` configuration above. From this repository run `omp usage --provider 9router -e ./integrations/9router-usage/omp.js`, or `omp -e ./integrations/9router-usage/omp.js` and open `/usage`. This overrides usage reporting only. Unlike native Kimi, the plugin keeps the same quota IDs across renames and reordering.
-- **pi:** use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Run `pi -e ./integrations/9router-usage/pi.js --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/v0.6.3-beta.2/integrations/9router-usage). Install the two files from the same release, keeping `quotas.js` next to `omp.js`:
+
+   ```bash
+   (
+     set -eu
+     dir="$HOME/.local/share/9router/v0.6.3-beta.2"
+     mkdir -p "$dir"
+     for file in omp.js quotas.js; do
+       curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/v0.6.3-beta.2/integrations/9router-usage/$file" -o "$dir/$file"
+     done
+   )
+   ```
+
+2. Merge the `9router` provider above into `~/.omp/agent/models.yml`, using `discovery.type: openai-models-list` instead of `litellm` for model discovery. Keep your other providers. Export `NINEROUTER_API_KEY` in the shell that starts omp.
+3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"`. Compare the balances with the key's dashboard. An uncapped key shows spend only. For interactive use, start `omp -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"` and enter `/usage`.
+4. On HTTP 401, check that the key is active and unexpired. On 403, enable **Show local quotas** for that key. Both extensions read `GET /api/v1/key` and fall back to `GET /key/info` when the detailed endpoint is absent, not on an authorization error.
+
+**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` instead of `omp.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/v0.6.3-beta.2/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
 
 ```json
 {

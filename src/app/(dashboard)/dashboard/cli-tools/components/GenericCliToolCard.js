@@ -383,9 +383,9 @@ export default function GenericCliToolCard({
     }
   };
 
-  const getManualConfigContent = () => {
+  const getManualConfigContent = (exampleKey = selectedApiKey) => {
     const effectiveUrl = getEffectiveBaseUrl();
-    const key = selectedApiKey || "sk_9router";
+    const key = exampleKey || "sk_9router";
     const mod = selectedModel || "provider/model-id";
 
     switch (tool.id) {
@@ -415,7 +415,7 @@ export default function GenericCliToolCard({
         return [
           {
             filename: "~/.omp/agent/models.yml",
-            content: `providers:\n  9router:\n    baseUrl: ${effectiveUrl}\n    apiKey: ${key}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: openai-models-list`,
+            content: `providers:\n  9router:\n    baseUrl: ${JSON.stringify(effectiveUrl)}\n    apiKey: ${JSON.stringify(key)}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: openai-models-list`,
           },
         ];
       case "crush":
@@ -832,8 +832,9 @@ export default function GenericCliToolCard({
           tool={tool}
           onClose={() => setShowManualConfigModal(false)}
           baseUrl={getEffectiveBaseUrl()}
-          enabled={apiKeys?.find(k => k.key === selectedApiKey)?.localQuotaAccess}
-          standard={getManualConfigContent()}
+          apiKeys={apiKeys}
+          currentKey={selectedApiKey}
+          standard={getManualConfigContent}
           models={selectedModels.map(id => buildPiModelEntry(id, modelCaps[id]))}
         />
       ) : (

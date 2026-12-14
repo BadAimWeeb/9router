@@ -5,6 +5,7 @@ import { Button, Card, Modal } from "@/shared/components";
 import { AI_PROVIDERS, getProviderAlias } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { TTS_PROVIDER_CONFIG } from "@/shared/constants/ttsProviders";
 import { translate } from "@/i18n/runtime";
 import { getTtsVoicesForModel } from "open-sse/config/ttsModels.js";
@@ -58,7 +59,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   // Form state
   const [input, setInput]               = useState("Hello, this is a text to speech test.");
   const [style, setStyle]               = useState(""); // style/voice instructions (e.g. MiMo voicedesign)
-  const [apiKey, setApiKey]             = useState("");
+  const { apiKey, curlKey, picker, preview } = useCurlExample();
   const [useTunnel, setUseTunnel]       = useState(false);
   const [localEndpoint, setLocalEndpoint]   = useState("");
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
@@ -95,10 +96,6 @@ export function TtsExampleCard({ providerId, catalogModels }) {
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/providers", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => { setConnectionCount((d.connections || []).filter((c) => c.provider === providerId && c.isActive !== false).length); })
@@ -243,7 +240,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const curlSnippet = [
     `curl -X POST ${endpoint}${speechPath}`,
     '-H "Content-Type: application/json"',
-    `-H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"`,
+    `-H "Authorization: Bearer ${curlKey}"`,
     `-d '${JSON.stringify(ttsBody)}'`,
     ...(responseFormat === "json" ? [] : [`--output speech.${responseFormat}`]),
   ].join(" \\\n  ");
@@ -316,15 +313,8 @@ export function TtsExampleCard({ providerId, catalogModels }) {
               )}
             </div>
           </Row>
-          <Row label="API Key">
-            <span className="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
-              {apiKey
-                ? `${apiKey.slice(0, 8)}${"•".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}`
-                : connectionCount > 0
-                  ? <span className="text-text-muted italic">Using stored key(s) · {connectionCount} connection{connectionCount > 1 ? "s" : ""}</span>
-                  : <span className="text-text-muted italic">No key configured</span>}
-            </span>
-          </Row>
+          {picker}
+          {!apiKey && connectionCount > 0 && <span className="text-xs text-text-muted">{connectionCount} stored provider connection{connectionCount > 1 ? "s" : ""}</span>}
 
           {/* Model selector — prefer PROVIDER_MODELS[kind=tts], else providerModels via modelKey */}
           {providerId === "selfhosted-tts" && (
@@ -544,7 +534,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                 </Button>
               </div>
             </div>
-            <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+            <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
           </div>
 
           {error && <p className="text-xs text-red-500 break-words">{error}</p>}
