@@ -24,6 +24,7 @@
 // expired key gets 401, a key over its USD/token limit gets 429. Both carry
 // x-should-retry:false so SDK clients do not hammer a hard limit.
 import { getApiKeyByKey, getApiKeyPeriodUsage } from "@/lib/db/repos/apiKeysRepo.js";
+import { checkModelBudget } from "@/lib/db/repos/quotaUsageRepo.js";
 import { isKeyExpired, keyLimitStatus, formatLimitAmount } from "@/shared/utils/keyLimits.js";
 import { getKeyModelGroups } from "@/lib/db/repos/keyModelGroupsRepo.js";
 import { getCombos } from "@/lib/db/repos/combosRepo.js";
@@ -44,11 +45,7 @@ const canonicalModel = (provider, model, region) => lower(`${provider}/${provide
   ? formatAlibabaStudioModel(region || ALIBABA_STUDIO_DEFAULT_REGION, model) : model}`);
 
 /**
- * The client key, read from the same places and in the same order as the
- * middleware (src/dashboardGuard.js) reads the key it authorizes a remote
- * /v1 call with: Bearer, x-api-key, x-goog-api-key, ?key=. Handlers' own
- * extractApiKey() only reads the first two, so using it here would let a
- * restricted key sent as x-goog-api-key look like "no key" (= unrestricted).
+ * Keep credential precedence identical for admission and usage attribution.
  */
 export function extractClientApiKey(request) {
   const headers = request?.headers;
@@ -81,10 +78,15 @@ export async function checkKeyLimits(record, now = new Date()) {
     return keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "key_expired",
       `API key "${name}" expired at ${record.expiresAt}.`);
   }
-  if (!record.limit) return null;
+  // Linked keys select a model-specific tier before checking the base budget.
+  if (record.quotaSetId || !record.limit) return null;
   const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record.key, record.limit.reset, now), now);
   if (!status.blocked) return null;
-  const { type, value, reset } = record.limit;
+  return exhausted(name, status, now);
+}
+
+function exhausted(name, status, now) {
+  const { type, value, reset } = status.limit;
   const period = reset === "never" ? "total" : reset;
   const used = formatLimitAmount(type, status.used);
   log.warn("AUTH", `key-limits: key "${name}" used ${used} of its ${period} limit ${formatLimitAmount(type, value)}`);
@@ -92,6 +94,13 @@ export async function checkKeyLimits(record, now = new Date()) {
   const retryAfterSec = status.resetsAt ? Math.max(1, Math.ceil((new Date(status.resetsAt) - now) / 1000)) : null;
   return keyLimitResponse(HTTP_STATUS.RATE_LIMITED, "rate_limit_error", "quota_exceeded",
     `API key "${name}" reached its ${period} limit of ${formatLimitAmount(type, value)} (${used} used).${tail}`, retryAfterSec);
+}
+
+export async function enforceModelBudget(record, provider, model) {
+  const now = new Date();
+  const choice = await checkModelBudget(record, provider, model, now);
+  if (choice.blocked) return exhausted(record.name || record.id, choice.blocked, now);
+  return null;
 }
 
 /**
@@ -112,10 +121,11 @@ export async function getKeyAccessContext(request) {
 export async function buildKeyAccessContext(record) {
   const denied = await checkKeyLimits(record);
   const restricted = !!record.access?.restricted;
-  if (!restricted && !denied && record.announce1mVariants !== true) return null;
+  if (!restricted && !denied && !record.quotaSetId && record.announce1mVariants !== true) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
+    budget: record.quotaSetId ? record : null,
     restricted,
     denied,
     allow: record.access?.allow || [],
@@ -211,10 +221,17 @@ export async function isRestrictedKeyModelAllowed(ctx, requested) {
 export async function enforceKeyAccess(ctx, requested) {
   if (!ctx) return null;
   if (ctx.denied) return ctx.denied;
-  if (!ctx.restricted) return null;
-  return await isRestrictedKeyModelAllowed(ctx, requested)
-    ? null
-    : keyAccessDeniedResponse(ctx, String(requested ?? ""));
+  if (!ctx.restricted && !ctx.budget) return null;
+  if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
+  const combo = await getComboModels(requested);
+  if (ctx.restricted) {
+    const allowed = combo ? (await getAllowSets(ctx)).combos.has(lower(requested)) : await isModelStringAllowed(ctx, requested);
+    if (!allowed) return keyAccessDeniedResponse(ctx, requested);
+  }
+  // Combo members are metered immediately before each actual dispatch.
+  if (!ctx.budget || combo) return null;
+  const { provider, model } = await getModelInfo(requested);
+  return provider ? enforceModelBudget(ctx.budget, provider, model) : null;
 }
 
 /**
@@ -226,12 +243,15 @@ export async function enforceKeyAccess(ctx, requested) {
 export async function enforceKeyAccessResolved(ctx, requested, provider, model, { quiet = false } = {}) {
   if (!ctx) return null;
   if (ctx.denied) return ctx.denied;
-  if (!ctx.restricted) return null;
+  if (!ctx.restricted && !ctx.budget) return null;
   const label = requested || (provider ? `${provider}/${model ?? ""}` : "");
   const deny = () => quiet ? errorResponse(HTTP_STATUS.FORBIDDEN, "This API key cannot access the requested model.") : keyAccessDeniedResponse(ctx, label);
   if (!provider || !model) return deny();
-  const sets = await getAllowSets(ctx);
-  return sets.modelProviders.has(lower(provider)) || sets.models.has(canonicalModel(provider, model)) ? null : deny();
+  if (ctx.restricted) {
+    const sets = await getAllowSets(ctx);
+    if (!sets.modelProviders.has(lower(provider)) && !sets.models.has(canonicalModel(provider, model))) return deny();
+  }
+  return ctx.budget ? enforceModelBudget(ctx.budget, provider, model) : null;
 }
 
 /**

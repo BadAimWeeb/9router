@@ -50,6 +50,13 @@ export async function PUT(request, { params }) {
     }
 
     const updateData = {};
+    for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
+      if (!Object.hasOwn(body, field)) continue;
+      if (typeof body[field] !== "boolean") {
+        return NextResponse.json({ error: `${field} must be a boolean` }, { status: 400 });
+      }
+      updateData[field] = body[field];
+    }
     if (isActive !== undefined) updateData.isActive = isActive;
     if (name !== undefined) {
       if (typeof name !== "string" || !name.trim()) {

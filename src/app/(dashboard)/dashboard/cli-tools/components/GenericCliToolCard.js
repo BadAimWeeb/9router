@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
+import QuotaConfigExamples from "@/shared/components/QuotaConfigExamples";
 import Image from "next/image";
 import BaseUrlSelect from "./BaseUrlSelect";
 import { rememberEndpoint } from "./cliEndpointPresets";
@@ -535,7 +536,7 @@ export default function GenericCliToolCard({
                     <p className="text-sm text-text-muted">Manual configuration is still available if 9router is deployed on a remote server.</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 pl-9">
+                <div className="flex flex-wrap items-center gap-2 sm:pl-9">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -826,12 +827,23 @@ export default function GenericCliToolCard({
         activeProviders={activeProviders}
       />
 
-      <ManualConfigModal
-        isOpen={showManualConfigModal}
-        onClose={() => setShowManualConfigModal(false)}
-        title={`${tool.name} Configuration`}
-        configs={getManualConfigContent()}
-      />
+      {showManualConfigModal && (tool.id === "omp" || tool.id === "pi" ? (
+        <QuotaConfigExamples
+          tool={tool}
+          onClose={() => setShowManualConfigModal(false)}
+          baseUrl={getEffectiveBaseUrl()}
+          enabled={apiKeys?.find(k => k.key === selectedApiKey)?.localQuotaAccess}
+          standard={getManualConfigContent()}
+          models={selectedModels.map(id => buildPiModelEntry(id, modelCaps[id]))}
+        />
+      ) : (
+        <ManualConfigModal
+          isOpen
+          onClose={() => setShowManualConfigModal(false)}
+          title={`${tool.name} Configuration`}
+          configs={getManualConfigContent()}
+        />
+      ))}
     </Card>
   );
 }

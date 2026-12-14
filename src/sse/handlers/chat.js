@@ -34,7 +34,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, enforceModelBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { requiresVisionWithTools, mixedModalityErrorMessage } from "open-sse/services/mixedModality.js";
@@ -271,6 +271,10 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   }
 
   const { provider, model } = modelInfo;
+  if (!budgetChecked && keyRecord?.quotaSetId) {
+    const denied = await enforceModelBudget(keyRecord, provider, model);
+    if (denied) return denied;
+  }
   const mixedModalityRequest = requiresVisionWithTools(body);
   const routeCapabilities = mixedModalityRequest
     ? await resolveRouteCapabilities(provider, model)

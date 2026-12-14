@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 12;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -88,6 +88,23 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_pp_status ON proxyPools(testStatus)",
     ],
   },
+  asyncUsageReceipts: {
+    columns: { id: "TEXT PRIMARY KEY" },
+  },
+  quotaSets: {
+    columns: { id: "TEXT PRIMARY KEY", name: "TEXT NOT NULL", data: "TEXT NOT NULL" },
+  },
+  quotaUsage: {
+    columns: {
+      keyId: "TEXT NOT NULL",
+      setId: "TEXT NOT NULL",
+      quotaId: "TEXT NOT NULL",
+      day: "TEXT NOT NULL",
+      cost: "REAL NOT NULL",
+      tokens: "INTEGER NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (keyId, setId, quotaId, day)",
+  },
   apiKeys: {
     columns: {
       id: "TEXT PRIMARY KEY",
@@ -107,6 +124,9 @@ export const TABLES = {
       limitValue: "REAL",
       limitReset: "TEXT",
       expiresAt: "TEXT",
+      quotaSetId: "TEXT",
+      allowAsyncWithQuota: "INTEGER NOT NULL DEFAULT 0 CHECK (allowAsyncWithQuota IN (0, 1))",
+      localQuotaAccess: "INTEGER NOT NULL DEFAULT 0 CHECK (localQuotaAccess IN (0, 1))",
       // Quota visibility for this key on /api/quota: "none" (default — key is
       // denied), "full", "anonymized-account" or "anonymized-aggregate".
       // Additive column, synced on boot; legacy/empty rows read as "none".
@@ -186,6 +206,11 @@ export const TABLES = {
       promptTokens: "INTEGER DEFAULT 0",
       completionTokens: "INTEGER DEFAULT 0",
       cost: "REAL DEFAULT 0",
+      // Local price once per request, independent of the number of balances debited.
+      billedCost: "REAL",
+      // NULL preserves original pricing/counts on rows without a quota set.
+      baseCost: "REAL",
+      baseTokens: "INTEGER",
       status: "TEXT",
       tokens: "TEXT",
       meta: "TEXT",

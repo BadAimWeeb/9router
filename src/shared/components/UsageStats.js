@@ -15,7 +15,7 @@ import Card from "./Card";
 import { Skeleton } from "./Loading";
 import OverviewCardsBase from "@/app/(dashboard)/dashboard/usage/components/OverviewCards";
 import UsageTableBase, { fmt, fmtTime } from "@/app/(dashboard)/dashboard/usage/components/UsageTable";
-import { buildUsageGroups } from "@/shared/utils/usageGrouping";
+import { buildUsageGroups, sortData } from "@/shared/utils/usageGrouping";
 import dynamic from "next/dynamic";
 const TOPOLOGY_SKELETON_NODES = [
   { left: "24%", top: "24%" },
@@ -275,10 +275,15 @@ const MODEL_COLUMNS = [
   { field: "lastUsed", label: "Last", align: "right" },
 ];
 
+const PROVIDER_COLUMNS = [
+  { field: "provider", label: "Provider" },
+  { field: "requests", label: "Requests", align: "right" },
+];
+
 const ACCOUNT_COLUMNS = [
+  { field: "accountName", label: "Account" },
   { field: "rawModel", label: "Model" },
   { field: "provider", label: "Provider" },
-  { field: "accountName", label: "Account" },
   { field: "requests", label: "Requests", align: "right" },
   { field: "lastUsed", label: "Last", align: "right" },
 ];
@@ -303,6 +308,7 @@ const MIN_ACTIVITY_FLASH_MS = 120;
 
 const TABLE_OPTIONS = [
   { value: "model", label: "Usage by Model" },
+  { value: "provider", label: "Usage by Provider" },
   { value: "account", label: "Usage by Account" },
   { value: "apiKey", label: "Usage by API Key" },
   { value: "endpoint", label: "Usage by Endpoint" },
@@ -321,18 +327,15 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const sortBy = searchParams.get("sortBy") || "rawModel";
-  const sortOrder = searchParams.get("sortOrder") || "asc";
-
-  const [periodStats, setPeriodStats] = useState(null);
+  const [stats, setPeriodStats] = useState(null);
   const [liveStats, setLiveStats] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
-  // Keep period data stable so live pending/recent updates do not recompute tables and charts.
-  const stats = periodStats;
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
+  const sortBy = searchParams.get("sortBy") || (tableView === "provider" ? "provider" : "rawModel");
+  const sortOrder = searchParams.get("sortOrder") || "asc";
   const [providers, setProviders] = useState([]);
   const [periodLocal, setPeriodLocal] = useState("today");
   const isInitialLoad = useRef(true);
@@ -510,22 +513,32 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         const pendingMap = liveStats?.pending?.byModel || stats.pending?.byModel || {};
         return {
           columns: MODEL_COLUMNS,
-          groupedData: buildUsageGroups(stats.byModel, pendingMap, sortBy, sortOrder, "rawModel"),
-          storageKey: "usage-stats:expanded-models",
+          rows: sortData(stats.byModel, pendingMap, sortBy, sortOrder),
           emptyMessage: "No usage recorded yet.",
-          renderSummaryCells: (group) => (
-            <>
-              <td className="px-3 py-2.5 text-text-muted">—</td>
-              <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
-              <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
-            </>
-          ),
           renderDetailCells: (item) => (
             <>
               <td title={item.rawModel} className={`px-3 py-2.5 font-medium transition-colors ${item.pending > 0 ? "text-primary" : ""}`}>{item.rawModel}</td>
               <td className="px-3 py-2.5"><Badge variant={item.pending > 0 ? "primary" : "neutral"} size="sm">{item.provider}</Badge></td>
               <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(item.lastUsed)}</td>
+            </>
+          ),
+        };
+      }
+      case "provider": {
+        const names = new Map(providers.map((connection) => [connection.provider, connection.nodeName]));
+        const totals = Object.fromEntries(Object.entries(stats.byProvider || {}).map(([id, data]) => [id, {
+          ...data,
+          provider: names.get(id) || AI_PROVIDERS[id]?.name || id,
+        }]));
+        return {
+          columns: PROVIDER_COLUMNS,
+          rows: sortData(totals, {}, sortBy, sortOrder),
+          emptyMessage: "No provider usage recorded yet.",
+          renderDetailCells: (item) => (
+            <>
+              <td className="px-3 py-2.5 font-medium" title={item.provider}>{item.provider}</td>
+              <td className="px-3 py-2.5 text-right">{fmt(item.requests)}</td>
             </>
           ),
         };
@@ -618,16 +631,16 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         };
       }
     }
-  }, [stats, liveStats?.pending, tableView, sortBy, sortOrder]);
+  }, [stats, liveStats?.pending, tableView, sortBy, sortOrder, providers]);
 
   const livePanel = (
     <div className="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
       <MemoProviderTopology
         providers={providers}
         activeProviders={activeProviders}
-        errorProvider={liveStats?.errorProvider ?? periodStats?.errorProvider ?? ""}
+        errorProvider={liveStats?.errorProvider ?? stats?.errorProvider ?? ""}
       />
-      <RecentRequests requests={liveStats?.recentRequests ?? periodStats?.recentRequests ?? []} />
+      <RecentRequests requests={liveStats?.recentRequests ?? stats?.recentRequests ?? []} />
     </div>
   );
 
@@ -694,6 +707,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <select
+            aria-label="Usage breakdown"
             value={tableView}
             onChange={(e) => setTableView(e.target.value)}
             className="h-9 w-full cursor-pointer rounded-full px-3 text-sm font-medium text-text-main lg-inset outline-none transition-colors hover:bg-black/5 focus:ring-2 focus:ring-primary/30 dark:hover:bg-white/10 sm:w-auto"
@@ -722,6 +736,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
             title=""
             columns={activeTableConfig.columns}
             groupedData={activeTableConfig.groupedData}
+            rows={activeTableConfig.rows}
             tableType={tableView}
             sortBy={sortBy}
             sortOrder={sortOrder}

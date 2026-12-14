@@ -1,3 +1,4 @@
+import { debitAsyncResponse } from "../services/asyncUsage.js";
 import { createHash } from "node:crypto";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
@@ -175,6 +176,7 @@ function isNativeResponse(result, provider) {
 }
 
 function rewriteResponse(result, row) {
+  // Only validated, locally owned responses are eligible for settlement.
   if (!isNativeResponse(result, row.provider) || result.id !== row.upstreamId) return false;
   result.id = row.id;
   if (result.previous_response_id != null) result.previous_response_id = row.metadata.previousId ?? null;
@@ -222,7 +224,7 @@ async function* readEventLines(reader) {
 
 const STREAM_ERROR = 'event: error\ndata: {"type":"error","code":"server_error","message":"The upstream response stream failed."}\n\n';
 
-async function* rewriteEvents(reader, identify, row, provider) {
+async function* rewriteEvents(reader, identify, row, provider, key) {
   let type = "";
   let id = "";
   let retry = "";
@@ -261,6 +263,7 @@ async function* rewriteEvents(reader, identify, row, provider) {
             row = await identify(event.response.id);
           }
           if (!rewriteResponse(event.response, row)) throw new Error(INVALID_UPSTREAM);
+          await debitAsyncResponse(key, row, event.response);
         }
         if (!row) throw new Error(INVALID_UPSTREAM);
         if (event.response_id != null) {
@@ -281,9 +284,9 @@ async function* rewriteEvents(reader, identify, row, provider) {
   if (!row) throw new Error(INVALID_UPSTREAM);
 }
 
-function streamResponse(upstream, identify, row, provider) {
+function streamResponse(upstream, identify, row, provider, key) {
   const reader = upstream.body.getReader();
-  const events = rewriteEvents(reader, identify, row, provider);
+  const events = rewriteEvents(reader, identify, row, provider, key);
   const encoder = new TextEncoder();
   const abort = () => reader.cancel().catch(() => {});
   let canceled = false;
@@ -312,11 +315,11 @@ function streamResponse(upstream, identify, row, provider) {
   return new Response(stream, { status: upstream.status, headers: STREAM_HEADERS });
 }
 
-async function deliverResponse(upstream, stream, identify, row, provider = row?.provider) {
+async function deliverResponse(key, upstream, stream, identify, row, provider = row?.provider) {
   if (!upstream.ok) return upstream;
   if (stream) {
     if (upstream.body && /^text\/event-stream(?:\s*;|$)/i.test(upstream.headers.get("content-type") || "")) {
-      return streamResponse(upstream, identify, row, provider);
+      return streamResponse(upstream, identify, row, provider, key);
     }
     await upstream.body?.cancel();
     return asyncError(502, INVALID_UPSTREAM);
@@ -330,7 +333,9 @@ async function deliverResponse(upstream, stream, identify, row, provider = row?.
       return asyncError(502, "The response could not be registered with the gateway.");
     }
   }
-  return rewriteResponse(result, row) ? asyncJson(result, upstream.status) : asyncError(502, INVALID_UPSTREAM);
+  if (!rewriteResponse(result, row)) return asyncError(502, INVALID_UPSTREAM);
+  await debitAsyncResponse(key, row, result);
+  return asyncJson(result, upstream.status);
 }
 
 // Returning null leaves the regular Responses handler in charge.
@@ -421,7 +426,7 @@ export async function maybeCreateAsyncResponse(request, body) {
   const identify = (id) => saveAsyncResource(auth, KIND, connection, id, {
     model, ...(previous && { previousId: previous.id }), ...(group && { group }),
   });
-  return deliverResponse(upstream, stream, identify, null, provider);
+  return deliverResponse(auth.key, upstream, stream, identify, null, provider);
 }
 
 function parseRetrieveQuery(request) {
@@ -470,7 +475,7 @@ export async function handleAsyncResponse(request, id, method) {
   const upstream = await requestAsyncUpstream(request, connection, path, {
     method, headers: { accept: stream ? "text/event-stream" : "application/json" },
   });
-  if (method !== "DELETE" || !upstream.ok) return deliverResponse(upstream, stream, null, row);
+  if (method !== "DELETE" || !upstream.ok) return deliverResponse(auth.key, upstream, stream, null, row);
 
   const result = await upstreamJson(upstream);
   if (result?.id !== row.upstreamId || result.object !== "response.deleted" || result.deleted !== true) {

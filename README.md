@@ -673,6 +673,84 @@ Combo: "my-coding-stack"
 - Cost estimation for paid tiers
 - Monthly spending reports
 
+### API key budgets and quota sets
+
+Under **Endpoint & Key → API Keys**, link a quota set to one or more keys. Each key has its own balances. Editing a linked set changes the rules for everyone using it, not previously recorded charges. Scope each quota to all models, specific `provider/model` IDs, `provider/*`, or model groups. Combos are metered by the models actually used. Limits can reset daily, weekly (Monday), monthly in server time, or never.
+
+Set a **weight** from 0 to 1,000,000 for each quota and for the base budget. Higher weights go first. Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity, requests return HTTP 429. Keys without a base limit skip the base budget.
+
+For example, set two model quotas to weight 100, the base budget to 50 and a reserve to 10. Both matching model quotas are charged together until one runs out, then the base budget is charged, then the reserve. A single request is never split between tiers. Changing weights does not reset usage.
+
+The first matching pricing rule sets a fixed USD charge per successful invocation, custom input/output rates per million tokens, or a multiplier on the original price. If neither the provider nor the price catalog has a price, the set's synthetic input/output rates apply before the multiplier. Explicit zero prices remain zero. Rates affect USD budgets, not token counts or provider spend reports. Use fixed charges for models without token counts. Usage is recorded on completion: concurrent requests or a final large request can cross a limit.
+
+**Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it allows background and batch submissions even when a budget is exhausted. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
+
+Enable **Key settings & access → Show local quotas** (`localQuotaAccess: true`, off by default) to let a key holder call `GET /api/v1/key` with `Authorization: Bearer <key>`. The [OpenRouter current-key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) response reports the base USD limit, UTC usage totals and USD budgets. `effective_budget` is null when the applicable budget depends on the model. `data.local_quotas` adds named token and USD balances, weights, reset timestamps and hard stops. Usage counts a request once even when multiple budgets are charged. For older records without a separate billed amount, totals use the recorded base charge or original cost.
+
+This endpoint uses local records only and remains readable when a budget runs out. **Upstream quota view** (`quotaAccess`) independently controls provider visibility at `GET /api/quota`. Existing local-only keys keep local access without gaining upstream access.
+
+#### Local quota reporting in omp and pi
+
+Enable **Show local quotas** for the key, set `NINEROUTER_API_KEY` in your shell, and replace the example host with your 9Router server. Keep the key out of config files. All three formats use the same local balances and permission, not upstream credentials.
+
+Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. Quota examples reference the environment variable rather than copying the key.
+
+**Native omp, multiple balances (Kimi format).** The built-in resolver needs a stored API key, not just `apiKey` in `models.yml`. Use a disposable profile with its own `kimi-code` base URL so the key never shares a profile with real Kimi credentials. Run in Bash with Node.js and omp installed:
+
+```bash
+(
+  set -eu
+  : "${NINEROUTER_API_KEY:?Set NINEROUTER_API_KEY first}"
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  export PI_CODING_AGENT_DIR="$tmp/agent" KIMI_CODE_BASE_URL='http://localhost:20127/v1'
+  cd "$tmp"
+  mkdir "$PI_CODING_AGENT_DIR"
+  node -e '
+    const fs = require("node:fs");
+    const provider = {baseUrl: process.env.KIMI_CODE_BASE_URL};
+    fs.writeFileSync("agent/models.yml", JSON.stringify({providers: {"kimi-code": provider}}));
+    const credential = {type: "api_key", key: process.env.NINEROUTER_API_KEY};
+    console.log(JSON.stringify({version: 1, credentials: [{provider: "kimi-code", credential}]}));
+  ' | omp auth import -
+  omp usage --no-extensions --provider kimi-code
+)
+```
+
+`GET /v1/usages` reports each named quota and the base budget in descending weight order. Kimi shows percentages, with units in the labels. An unlimited key reports spend. Keep your normal provider for inference.
+
+**Native omp fallback (LiteLLM).** To keep the `9router` provider name, use this in `~/.omp/agent/models.yml` instead. These are alternative native configurations, not automatic retries between providers.
+
+```yaml
+providers:
+  9router:
+    baseUrl: http://localhost:20127/v1
+    api: openai-completions
+    apiKey: NINEROUTER_API_KEY
+    discovery:
+      type: litellm
+```
+
+With **Show local quotas** enabled, `omp usage` reads `GET /key/info` for `sk-` keys. This shows one USD budget: the tightest one in the active tier, or the base USD limit when the tier depends on the model. Without a representable USD limit, only spend is reported. Use the OpenRouter endpoint for all named balances and token limits.
+
+**Optional plugins.** Keep the files in [integrations/9router-usage](integrations/9router-usage) together. The plugins read `data.local_quotas` via `GET /api/v1/key`, including typed units, weights and hard stops. They fall back to LiteLLM when the detailed endpoint is absent, never after an authorization failure.
+
+- **omp:** use the `9router` configuration above. From this repository run `omp usage --provider 9router -e ./integrations/9router-usage/omp.js`, or `omp -e ./integrations/9router-usage/omp.js` and open `/usage`. This overrides usage reporting only. Unlike native Kimi, the plugin keeps the same quota IDs across renames and reordering.
+- **pi:** use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Run `pi -e ./integrations/9router-usage/pi.js --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+
+```json
+{
+  "providers": {
+    "9router": {
+      "baseUrl": "http://localhost:20127/v1",
+      "api": "openai-completions",
+      "apiKey": "$NINEROUTER_API_KEY",
+      "models": [{ "id": "openai/gpt-4o" }]
+    }
+  }
+}
+```
+
 ### 🔄 Format Translation
 
 Seamless translation between formats:
@@ -1368,6 +1446,7 @@ docker pull decolua/9router:latest   # update to latest
 | ---------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------- |
 | `JWT_SECRET`                                         | Auto-generated (`~/.9router/jwt-secret`) | JWT signing secret for dashboard auth cookie (override to share across instances)   |
 | `INITIAL_PASSWORD`                                   | `123456`                                 | First login password when no saved hash exists                                      |
+| `DISABLE_TUNNEL_CREATION` | `false` | Set to `true` to hide and block new Cloudflare Tunnel and Tailscale setup without stopping existing connections or recovery. |
 | `DATA_DIR`                                           | `~/.9router`                             | Main app data location (SQLite at `$DATA_DIR/db/data.sqlite`)                       |
 | `PORT`                                               | framework default                        | Service port (`20128` in examples)                                                  |
 | `HOSTNAME`                                           | framework default                        | Bind host (Docker defaults to `0.0.0.0`)                                            |

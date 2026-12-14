@@ -140,6 +140,13 @@ it("enforces active-key and model access before submitting", async () => {
   expect(fx.fetch).not.toHaveBeenCalled();
 });
 
+it("submits a batch with an explicitly opted-in capped key", async () => {
+  owner = key("alice", { limit: { type: "tokens", value: 10 }, allowAsyncWithQuota: true });
+  fx.fetch.mockResolvedValueOnce(native("batch-native"));
+  expect((await post(job(OR_MODEL))).status).toBe(202);
+  expect(saved).toHaveLength(1);
+});
+
 it("pins cancel and polling to the owner and original upstream connection", async () => {
   const { id } = await create();
   const path = `/batches/${id}`;

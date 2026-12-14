@@ -1,9 +1,13 @@
 // Public API barrel — all DB functions
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
-import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
+import { keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
+import { getApiKeys } from "./repos/apiKeysRepo.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { normalizeQuotaAccess } from "@/shared/utils/quotaAccess.js";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { validateQuotaSet } from "./repos/quotaSetsRepo.js";
+import { upgradeQuotaSet } from "./migrations/003-quota-weights.js";
 import { purgeRetainedPrompts, recordRetentionChange } from "@/lib/promptRetention.js";
 import { normalizeDisplayName } from "@/lib/displayName";
 
@@ -83,7 +87,8 @@ export async function exportDb() {
     providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, note: r.note || null, machineId: r.machineId, isActive: r.isActive === 1, promptRetentionEnabled: r.promptRetentionEnabled === 1 || r.promptRetentionEnabled === true, announce1mVariants: r.announce1mVariants === 1 || r.announce1mVariants === true, tokenSaverOverride: r.tokenSaverOverride === "off" ? "off" : "inherit", customPromptOverride: parseJson(r.customPromptOverride, null), createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), quotaAccess: normalizeQuotaAccess(r.quotaAccess) })),
+    apiKeys: await getApiKeys(),
+    quotaSets: db.all(`SELECT data FROM quotaSets`).map((r) => JSON.parse(r.data)),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, displayName: r.displayName || null, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
     modelDisplayNames: [],
@@ -121,6 +126,7 @@ export async function importDb(payload) {
     db.run(`DELETE FROM providerNodes`);
     db.run(`DELETE FROM proxyPools`);
     db.run(`DELETE FROM apiKeys`);
+    db.run(`DELETE FROM quotaSets`);
     db.run(`DELETE FROM combos`);
     db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing', 'providerModels')`);
 
@@ -150,7 +156,22 @@ export async function importDb(payload) {
         [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
+    const quotaSetIds = new Set();
+    for (const input of payload.quotaSets || []) {
+      const checked = validateQuotaSet(upgradeQuotaSet(input), { groups: payload.settings?.keyModelGroups || [] });
+      if (!checked.ok) throw new Error(`quotaSets: ${checked.error}`);
+      const set = checked.value;
+      db.run(`INSERT INTO quotaSets(id, name, data) VALUES(?, ?, ?)`, [set.id, set.name, stringifyJson(set)]);
+      quotaSetIds.add(set.id);
+    }
     for (const k of payload.apiKeys || []) {
+      const limits = validateKeyLimitInput(k);
+      if (!limits.ok) throw new Error(`apiKeys ${k.id}: ${limits.error}`);
+      const { limit, expiresAt } = limits.value;
+      if (k.quotaSetId != null && !quotaSetIds.has(k.quotaSetId)) throw new Error(`apiKeys ${k.id}: unknown quota set`);
+      for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
+        if (Object.hasOwn(k, field) && typeof k[field] !== "boolean") throw new Error(`apiKeys ${k.id}: ${field} must be a boolean`);
+      }
       if (Object.hasOwn(k, "promptRetentionEnabled") && typeof k.promptRetentionEnabled !== "boolean") {
         throw new Error(`apiKeys ${k.id}: promptRetentionEnabled must be a boolean`);
       }
@@ -176,8 +197,10 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, normalizeQuotaAccess(k.quotaAccess), k.promptRetentionEnabled === true ? 1 : 0, k.announce1mVariants === true ? 1 : 0, k.tokenSaverOverride === "off" ? "off" : "inherit", k.customPromptOverride ? stringifyJson(k.customPromptOverride) : null]
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, expiresAt, quotaSetId, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, normalizeQuotaAccess(k.quotaAccess), k.promptRetentionEnabled === true ? 1 : 0, k.announce1mVariants === true ? 1 : 0, k.tokenSaverOverride === "off" ? "off" : "inherit", k.customPromptOverride ? stringifyJson(k.customPromptOverride) : null,
+          limit?.type ?? null, limit?.value ?? null, limit?.reset ?? null, expiresAt ?? null, k.quotaSetId ?? null, k.allowAsyncWithQuota ? 1 : 0,
+          (k.localQuotaAccess ?? (k.quotaAccess === "local")) ? 1 : 0]
       );
     }
     for (const c of payload.combos || []) {
