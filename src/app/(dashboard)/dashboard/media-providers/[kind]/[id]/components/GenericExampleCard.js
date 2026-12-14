@@ -5,6 +5,7 @@ import { Button, Card } from "@/shared/components";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, getProviderAlias, resolveProviderId } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { Row, KIND_EXAMPLE_CONFIG, MEDIA_FIELD_CLASS } from "./exampleShared";
 
 const CLOUDFLARE_TEST_IMAGE_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog.png";
@@ -66,7 +67,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const [extraValues, setExtraValues] = useState(() =>
     extraFields.reduce((acc, f) => { acc[f.key] = f.default ?? ""; return acc; }, {})
   );
-  const [apiKey, setApiKey] = useState("");
+  const { apiKey, curlKey, picker, preview } = useCurlExample();
   const [useTunnel, setUseTunnel] = useState(false);
   const [localEndpoint, setLocalEndpoint] = useState("");
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
@@ -84,10 +85,6 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
@@ -144,7 +141,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const wantBinary = kind === "image" && imageOutputFormat === "binary";
   const useStreaming = kind === "image" && providerId === "codex" && !wantBinary;
   const apiPathWithQuery = `${apiPath}${wantBinary ? "?response_format=binary" : ""}`;
-  const headersPreview = `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}"${pinnedConnectionId ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId}"` : ""}${useStreaming ? ` \\\n  -H "Accept: text/event-stream"` : ""}`;
+  const headersPreview = `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${curlKey}"${pinnedConnectionId ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId}"` : ""}${useStreaming ? ` \\\n  -H "Accept: text/event-stream"` : ""}`;
   const curlSnippet = `curl -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
   ${headersPreview.replace(/\\\n  /g, "\\\n  ")} \\
   -d '${JSON.stringify(requestBody)}'${wantBinary ? " \\\n  --output image.png" : ""}`;
@@ -300,12 +297,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
           </div>
         </Row>
 
-        {/* API Key */}
-        <Row label="API Key">
-          <span className="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
-            {apiKey ? `${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}` : <span className="text-text-muted italic">No key configured</span>}
-          </span>
-        </Row>
+        {picker}
 
         {/* Connection picker - only show when 2+ connections (or any with email) */}
         {connections.length > 0 && (
@@ -545,7 +537,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               </Button>
             </div>
           </div>
-          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
         </div>
 
         {/* Streaming progress */}
