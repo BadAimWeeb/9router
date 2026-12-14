@@ -2,6 +2,7 @@ import { BaseExecutor } from "./base.js";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, mergeAnthropicBeta } from "../providers/shared.js";
+import { claudeCompactionBeta } from "../services/responsesCompaction.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders, NOUS_ATTRIBUTION } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
@@ -322,6 +323,10 @@ export class DefaultExecutor extends BaseExecutor {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
     } else {
       applyClaudeRequestHeaders(headers, this.provider, model, body, credentials);
+    }
+    if (this.provider === "anthropic" || this.provider === "claude" || this.provider.startsWith("anthropic-compatible-")) {
+      const beta = claudeCompactionBeta(body);
+      if (beta) headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], beta);
     }
 
     // Claude OAuth: align x-claude-code-session-id with metadata.user_id.session_id if missing

@@ -198,8 +198,11 @@ export function translateNonStreamingResponse(responseBody, targetFormat, source
 /**
  * Handle non-streaming response from provider.
  */
-export async function handleNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, toolNameMap, customToolNames, trackDone, appendLog, pxpipe, reqTag, log, promptRetentionContext }) {
-  trackDone();
+export async function handleNonStreamingResponse(options) {
+  return readNonStreamingResponse(options).finally(options.trackDone);
+}
+
+async function readNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, toolNameMap, customToolNames, appendLog, pxpipe, reqTag, log, promptRetentionContext }) {
   const contentType = providerResponse.headers.get("content-type") || "";
   let responseBody;
 
@@ -287,7 +290,8 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
       cost: usage?.cost,
       costSource: usage?.cost_source,
     });
-    translatedResponse.usage = filterUsageForFormat(addBufferToUsage(costedUsage), sourceFormat);
+    const nativeIterations = isClaudeMessageResponse && Array.isArray(costedUsage.iterations);
+    translatedResponse.usage = filterUsageForFormat(nativeIterations ? costedUsage : addBufferToUsage(costedUsage), sourceFormat);
   }
 
   // Strip reasoning_content only when content is non-empty.

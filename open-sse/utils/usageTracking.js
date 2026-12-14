@@ -101,7 +101,7 @@ export function filterUsageForFormat(usage, targetFormat) {
     [FORMATS.CLAUDE]: [
       'input_tokens', 'output_tokens', 
       'cache_read_input_tokens', 'cache_creation_input_tokens',
-      'estimated'
+      'iterations', 'estimated'
     ],
     [FORMATS.GEMINI]: [
       'promptTokenCount', 'candidatesTokenCount', 'totalTokenCount',
@@ -265,6 +265,27 @@ export function hasValidUsage(usage) {
   return false;
 }
 
+// Anthropic's top-level counts exclude compaction. The message iteration
+// duplicates ordinary usage, so add only the separately billed compact passes.
+export function compactionUsage(usage) {
+  if (!Array.isArray(usage?.iterations)) return null;
+  let totals;
+  for (const pass of usage.iterations) {
+    if (pass?.type !== "compaction") continue;
+    totals ??= { ...usage };
+    for (const field of ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
+      if (Number.isFinite(pass[field])) totals[field] = (totals[field] || 0) + pass[field];
+    }
+  }
+  if (!totals) return null;
+  return normalizeUsage({
+    prompt_tokens: totals.input_tokens, completion_tokens: totals.output_tokens,
+    cache_read_input_tokens: totals.cache_read_input_tokens, cache_creation_input_tokens: totals.cache_creation_input_tokens,
+    cache_creation_1h_input_tokens: totals.cache_creation?.ephemeral_1h_input_tokens,
+    ...extractUsageCost(totals),
+  });
+}
+
 /**
  * Extract usage from any format (Claude, OpenAI, Gemini, Responses API)
  */
@@ -276,6 +297,8 @@ export function extractUsage(chunk) {
   // so callers must MERGE (mergeUsage), not overwrite, to keep cache counts.
   if (chunk.type === "message_start" && chunk.message?.usage && typeof chunk.message.usage === "object") {
     const u = chunk.message.usage;
+    const billed = compactionUsage(u);
+    if (billed) return billed;
     return normalizeUsage({
       prompt_tokens: u.input_tokens || 0,
       completion_tokens: u.output_tokens || 0,
@@ -288,6 +311,8 @@ export function extractUsage(chunk) {
 
   // Claude format (message_delta event)
   if (chunk.type === "message_delta" && chunk.usage && typeof chunk.usage === "object") {
+    const billed = compactionUsage(chunk.usage);
+    if (billed) return billed;
     return normalizeUsage({
       prompt_tokens: chunk.usage.input_tokens || 0,
       completion_tokens: chunk.usage.output_tokens || 0,

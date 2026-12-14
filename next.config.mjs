@@ -84,6 +84,9 @@ const nextConfig = {
         source: "/v1/v1",
         destination: "/api/v1"
       },
+      ...["/v1/compact", "/responses/compact", "/codex/responses/compact", "/codex/compact"].map(source => ({
+        source, destination: "/api/v1/responses/compact"
+      })),
       {
         source: "/codex/:path*",
         destination: "/api/v1/responses"

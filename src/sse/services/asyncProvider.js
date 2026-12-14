@@ -9,7 +9,7 @@ import { errorResponse } from "open-sse/utils/error.js";
 import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { getProviderCredentials } from "./auth.js";
-import { buildKeyAccessContext, enforceKeyAccessResolved, extractClientApiKey } from "./keyAccess.js";
+import { buildKeyAccessContext, enforceKeyAccessResolved, enforceModelBudget, extractClientApiKey } from "./keyAccess.js";
 
 const ROOTS = new Map([
   ["openai", "https://api.openai.com/v1"],
@@ -47,7 +47,14 @@ export async function authorizeAsyncSubmission(auth, provider, model = null) {
     if (hasQuotaRules(auth.key)) auth.setCapped ??= await hasQuotaBalances(auth.key);
     if (auth.key.limit || auth.setCapped) return asyncError(403, "API keys with a spending or token limit cannot submit asynchronous jobs.");
   }
-  return model === null ? null : enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
+  if (model === null) return null;
+  const denied = await enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
+  if (denied) return denied;
+  // Opt-in permits overdrawing weighted budgets, not bypassing hard caps.
+  if (auth.key.allowAsyncWithQuota && (auth.key.limit?.mode === "hard" || hasQuotaRules(auth.key))) {
+    return enforceModelBudget(auth.key, provider, model, { capsOnly: true });
+  }
+  return null;
 }
 
 export async function selectAsyncConnection(auth, provider, model = null) {
@@ -59,7 +66,7 @@ export async function selectAsyncConnection(auth, provider, model = null) {
   return { ...selected, id: selected.connectionId, provider };
 }
 
-function projectHeaders({ provider, providerSpecificData }) {
+export function projectHeaders({ provider, providerSpecificData }) {
   if (provider !== "openai") return {};
   const { organization, project } = providerSpecificData || {};
   return {
@@ -68,7 +75,7 @@ function projectHeaders({ provider, providerSpecificData }) {
   };
 }
 
-function compatibleResponsesRoot(connection) {
+export function compatibleResponsesRoot(connection) {
   if (!isOpenAICompatibleProvider(connection.provider) || resolveOpenAICompatibleApiType(connection.provider, connection) !== "responses") return null;
   const baseUrl = connection.providerSpecificData?.baseUrl;
   if (typeof baseUrl !== "string" || !URL.canParse(baseUrl)) return null;
