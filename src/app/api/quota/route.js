@@ -1,4 +1,4 @@
-// GET /api/quota — machine-readable quota view for all provider connections.
+// GET /api/quota — upstream provider connection quotas only.
 //
 // Reuses the exact per-connection pipeline the dashboard Provider Limits page
 // uses (src/app/api/usage/[connectionId]/route.js + open-sse usage handlers).
@@ -226,7 +226,8 @@ export async function GET(request) {
     const clientKey = extractClientApiKey(request);
     if (clientKey) {
       const keyRecord = await getApiKeyByKey(clientKey);
-      if (!keyRecord || keyRecord.isActive === false || isKeyExpired(keyRecord)) {
+      const now = new Date();
+      if (!keyRecord || keyRecord.isActive === false || isKeyExpired(keyRecord, now)) {
         return Response.json({ error: "Invalid API key" }, { status: 401 });
       }
       if (keyRecord.quotaAccess === QUOTA_ACCESS_NONE) {

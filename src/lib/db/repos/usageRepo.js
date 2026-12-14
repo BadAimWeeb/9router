@@ -3,6 +3,7 @@ import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
 import { getValidUsageCost } from "open-sse/utils/usageTracking.js";
+import { prepareQuotaCharge, settleQuotaCharge } from "./quotaUsageRepo.js";
 
 function maskApiKey(key) {
   if (!key || typeof key !== "string") return null;
@@ -265,6 +266,9 @@ export async function getActiveRequests() {
 export async function saveRequestUsage(entry) {
   try {
     const db = await getAdapter();
+    // Fast path for repeated result pages. The transactional claim below
+    // still protects concurrent first reads that pass this check together.
+    if (entry.asyncReceipt && db.get(`SELECT 1 FROM asyncUsageReceipts WHERE id = ?`, [entry.asyncReceipt])) return;
 
     if (!entry.timestamp) entry.timestamp = new Date().toISOString();
     const selection = await resolveRequestCost(entry.provider, entry.model, entry.tokens);
@@ -275,13 +279,18 @@ export async function saveRequestUsage(entry) {
     const tokens = entry.tokens;
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
+    const charge = await prepareQuotaCharge(db, entry, promptTokens, completionTokens);
+    if (entry.onlyIfMetered && !charge) return;
 
     let inserted = false;
 
-    // All 3 writes (history insert, daily upsert, lifetime counter) in ONE transaction.
+    // Debit the selected quotas only once, atomically with the history row.
     // better-sqlite3 is sync → no JS yield mid-transaction → no race in same process.
     db.transaction(() => {
-      const existing = entry.requestId ? db.get(
+      // Polls, stream replays and overlapping batch pages have different
+      // timestamps. Claim the stable receipt in the same transaction as usage.
+      if (entry.asyncReceipt && !db.run(`INSERT OR IGNORE INTO asyncUsageReceipts(id) VALUES (?)`, [entry.asyncReceipt]).changes) return;
+      const existing = entry.asyncReceipt ? null : entry.requestId ? db.get(
         `SELECT id, endpoint FROM usageHistory WHERE timestamp = ? AND json_extract(meta, '$.requestId') = ? LIMIT 1`,
         [entry.timestamp, entry.requestId]
       ) : db.get(
@@ -308,13 +317,15 @@ export async function saveRequestUsage(entry) {
         return;
       }
 
+      const debit = charge && settleQuotaCharge(db, charge, entry.timestamp);
       db.run(
-        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, baseCost, baseTokens, billedCost) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({ requestId: entry.requestId, latencyMs: entry.latencyMs, costSource: entry.costSource }),
+          debit?.baseCost ?? null, debit?.baseTokens ?? null, charge?.cost ?? null,
         ]
       );
 
@@ -340,6 +351,7 @@ export async function saveRequestUsage(entry) {
     }
   } catch (e) {
     console.error("Failed to save usage stats:", e);
+    if (entry.asyncReceipt) throw e;
   }
 }
 

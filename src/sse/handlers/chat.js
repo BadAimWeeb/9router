@@ -30,7 +30,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, enforceModelBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { requiresVisionWithTools, mixedModalityErrorMessage } from "open-sse/services/mixedModality.js";
@@ -185,6 +185,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
             modelHints: comboCfg.modelHints,
             log,
             apiKey,
+            budget: keyAccess?.budget,
             endpoint: new URL(request.url).pathname,
           })
         : null,
@@ -218,7 +219,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   const announceTarget = wantsMarkerAnnounce && hasOneMCatalogVariant(modelStr)
     ? `${modelStr}[1m]`
     : null;
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, announceTarget, keyRecord);
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, announceTarget, keyRecord, true);
 }
 
 // Fetch the presented key's record once per request; null for local/unknown keys.
@@ -252,7 +253,7 @@ export function resolveKeyFeatureFlags(keyRecord, chatSettings) {
   };
 }
 
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, keyRecord = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, keyRecord = null, budgetChecked = false) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -324,6 +325,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               modelHints: comboCfg.modelHints,
               log,
               apiKey,
+              budget: keyAccess?.budget,
               endpoint: new URL(request.url).pathname,
             })
           : null,
@@ -334,6 +336,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+  if (!budgetChecked && keyRecord?.quotaSetId) {
+    const denied = await enforceModelBudget(keyRecord, provider, model);
+    if (denied) return denied;
+  }
   const mixedModalityRequest = requiresVisionWithTools(body);
   const routeCapabilities = mixedModalityRequest
     ? await resolveRouteCapabilities(provider, model)

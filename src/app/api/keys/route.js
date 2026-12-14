@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiKeys, createApiKey, updateApiKey } from "@/lib/localDb";
 import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
+import { getQuotaSummary } from "@/lib/db/repos/quotaUsageRepo.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
@@ -16,6 +17,11 @@ export async function GET(request) {
     for (const k of keys) {
       const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
       k.limitStatus = keyLimitStatus(k, usage);
+      if (k.quotaSetId) Object.assign(k, await getQuotaSummary(k));
+      else {
+        k.quotaSetName = null;
+        k.quotaStatuses = [];
+      }
     }
     if (new URL(request?.url || "http://localhost").searchParams.get("retentionEvents") === "1") {
       const { getRetentionEvents } = await import("@/lib/promptRetention.js");

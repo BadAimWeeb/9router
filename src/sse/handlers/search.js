@@ -13,7 +13,8 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
-import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccessProvider, enforceModelBudget } from "../services/keyAccess.js";
+import { saveRequestUsage } from "@/lib/usageDb.js";
 
 /**
  * Handle web search request for the SSE/Next.js server.
@@ -75,7 +76,8 @@ export async function handleSearch(request) {
 
   // Per-key access control: the provider IS the model here, so a
   // restricted key needs the provider id (or the combo) on its list.
-  const keyAccessDenied = await enforceKeyAccessProvider(await getKeyAccessContext(request), providerInput, comboModels);
+  const access = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccessProvider(access, providerInput, comboModels);
   if (keyAccessDenied) return keyAccessDenied;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
@@ -85,7 +87,7 @@ export async function handleSearch(request) {
     return handleComboChat({
       body,
       models: comboModels,
-      handleSingleModel: (b, m) => handleSingleProviderSearch(b, m, request, apiKey, settings),
+      handleSingleModel: (b, m) => handleSingleProviderSearch(b, m, request, apiKey, access?.budget),
       log,
       comboName: providerInput,
       comboStrategy,
@@ -93,12 +95,18 @@ export async function handleSearch(request) {
     });
   }
 
-  return handleSingleProviderSearch(body, providerInput, request, apiKey, settings);
+  return handleSingleProviderSearch(body, providerInput, request, apiKey, access?.budget);
 }
 
-async function handleSingleProviderSearch(body, providerInput, request, apiKey, settings) {
+async function handleSingleProviderSearch(body, providerInput, request, apiKey, budget) {
   const query = body.query;
   const providerId = resolveProviderId(providerInput);
+  if (budget) {
+    const denied = await enforceModelBudget(budget, providerId, "search");
+    if (denied) return denied;
+  }
+  const record = (connectionId) => saveRequestUsage({ apiKey, provider: providerId, model: "search", connectionId,
+    endpoint: new URL(request.url).pathname, requestId: crypto.randomUUID(), tokens: {} });
   const resolvedProvider = AI_PROVIDERS[providerId];
 
   if (!resolvedProvider) {
@@ -145,7 +153,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       credentials: null,
       log
     });
-    if (result.success) return result.response;
+    if (result.success && budget) await record();
     return result.response;
   }
 
@@ -220,7 +228,10 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       }
     });
 
-    if (result.success) return result.response;
+    if (result.success) {
+      if (budget) await record(credentials.connectionId);
+      return result.response;
+    }
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, credentialProviderId, searchLockKey);
 
