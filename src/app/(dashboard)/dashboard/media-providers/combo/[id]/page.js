@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, Button, Input, Toggle, ModelSelectModal } from "@/shared/components";
 import ProviderIcon from "@/shared/components/ProviderIcon";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
+import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, resolveProviderId } from "@/shared/constants/providers";
 
 // Parse "providerId/model" or just "providerId" → { providerId, model }
@@ -58,7 +60,8 @@ export default function ComboDetailPage() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [testError, setTestError] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const { apiKey, curlKey, picker, preview } = useCurlExample();
+  const { copy, copied } = useCopyToClipboard();
   const [connections, setConnections] = useState([]);
   const [modelAliases, setModelAliases] = useState({});
   const [origin, setOrigin] = useState("");
@@ -66,19 +69,14 @@ export default function ComboDetailPage() {
   const fetchAll = async () => {
     setOrigin(window.location.origin);
     try {
-      const [comboRes, settingsRes, logsRes, keysRes, connsRes, aliasesRes] = await Promise.all([
+      const [comboRes, settingsRes, logsRes, connsRes, aliasesRes] = await Promise.all([
         fetch(`/api/combos/${id}`, { cache: "no-store" }),
         fetch("/api/settings", { cache: "no-store" }),
         fetch("/api/usage/logs", { cache: "no-store" }),
-        fetch("/api/keys", { cache: "no-store" }),
         fetch("/api/providers", { cache: "no-store" }),
         fetch("/api/models/alias", { cache: "no-store" }),
       ]);
       if (aliasesRes.ok) setModelAliases((await aliasesRes.json()).aliases || {});
-      if (keysRes.ok) {
-        const k = await keysRes.json();
-        setApiKey((k.keys || []).find((x) => x.isActive !== false)?.key || "");
-      }
       if (connsRes.ok) setConnections(((await connsRes.json()).connections || []).filter((x) => x.isActive !== false));
       if (!comboRes.ok) { setCombo(null); setLoading(false); return; }
       const c = await comboRes.json();
@@ -245,7 +243,7 @@ export default function ComboDetailPage() {
   const examplePath = EXAMPLE_PATHS[combo.kind];
   const exampleBody = combo.kind && EXAMPLE_BODIES[combo.kind] ? EXAMPLE_BODIES[combo.kind](combo.name) : null;
   const curlExample = examplePath
-    ? `curl -X POST ${origin}${examplePath} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\\n  -d '${JSON.stringify(exampleBody)}'`
+    ? `curl -X POST ${origin}${examplePath} \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${curlKey}" \\\n  -d '${JSON.stringify(exampleBody)}'`
     : "";
   const backHref = getListingHref(combo.kind);
 
@@ -345,12 +343,14 @@ export default function ComboDetailPage() {
         <Card>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
             <h2 className="text-lg font-semibold">Test Example</h2>
+            <Button size="sm" variant="secondary" icon={copied ? "check" : "content_copy"} onClick={() => copy(curlExample)}>{copied ? "Copied" : "Copy curl"}</Button>
             <Button size="sm" icon="play_arrow" onClick={handleTest} loading={testing} disabled={savingModels || providers.length === 0}>
               {testing ? "Running..." : "Run"}
             </Button>
           </div>
+          <div className="mb-3">{picker}</div>
           <pre className="text-xs font-mono lg-inset p-3 rounded-xl overflow-x-auto whitespace-pre-wrap break-all">
-            {curlExample}
+            {preview(curlExample)}
           </pre>
           {testError && (
             <p className="mt-3 text-xs text-red-500 break-words">{testError}</p>

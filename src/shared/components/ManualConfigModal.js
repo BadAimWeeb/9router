@@ -27,7 +27,7 @@ export default function ManualConfigModal({ isOpen, onClose, title = "Manual Con
               </Button>
             </div>
             <pre className="px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-h-72 border border-border">
-              {config.content}
+              {config.preview ?? config.content}
             </pre>
           </div>
         ))}

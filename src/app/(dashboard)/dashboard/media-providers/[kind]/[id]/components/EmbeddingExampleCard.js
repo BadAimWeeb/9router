@@ -5,6 +5,7 @@ import { Button, Card } from "@/shared/components";
 import { getProviderAlias, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { INPUT_TYPE_VALUES, DEFAULT_INPUT_TYPE } from "open-sse/config/embeddingParams.js";
 import { Row, MEDIA_FIELD_CLASS } from "./exampleShared";
 
@@ -32,7 +33,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
   const [input, setInput] = useState("The quick brown fox jumps over the lazy dog");
   const [dimensions, setDimensions] = useState("");
   const [inputType, setInputType] = useState(DEFAULT_INPUT_TYPE);
-  const [apiKey, setApiKey] = useState("");
+  const { apiKey, curlKey, picker, preview } = useCurlExample({ allowOverride: true });
   const [useTunnel, setUseTunnel] = useState(false);
   const [localEndpoint, setLocalEndpoint] = useState("");
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
@@ -44,10 +45,6 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
 
   useEffect(() => {
     setLocalEndpoint(window.location.origin);
-    fetch("/api/keys")
-      .then((r) => r.json())
-      .then((d) => { setApiKey((d.keys || []).find((k) => k.isActive !== false)?.key || ""); })
-      .catch(() => {});
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })
@@ -68,7 +65,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
 
   const curlSnippet = `curl -X POST ${endpoint}/v1/embeddings \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\
+  -H "Authorization: Bearer ${curlKey}" \\
   -d '${JSON.stringify(buildBody())}'`;
 
   const handleRun = async () => {
@@ -162,16 +159,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
           </div>
         </Row>
 
-        {/* API Key */}
-        <Row label="API Key">
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="sk-..."
-            className={`${MEDIA_FIELD_CLASS} font-mono`}
-          />
-        </Row>
+        {picker}
 
         {/* Input */}
         <Row label="Input">
@@ -237,7 +225,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
               </Button>
             </div>
           </div>
-          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{curlSnippet}</pre>
+          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
         </div>
 
         {/* Error */}
