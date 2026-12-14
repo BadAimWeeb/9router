@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -24,9 +25,31 @@ import { KeyLimitBadge, KeyLimitMeter } from "./components/KeyLimitStatus";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 import QuotaAccessControls from "./components/QuotaAccessControls";
 import KeyPromptOverrideControls from "./components/KeyPromptOverrideControls";
+
+const QuotaSetManager = dynamic(() => import("./components/QuotaSetManager"));
+
+const KEY_FLAGS = [
+  {
+    field: "promptRetentionEnabled",
+    label: "Retain prompts for debugging",
+    description: "For this key only, prompts and request/response debugging data are held in memory for up to one hour, cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.",
+  },
+  {
+    field: "allowAsyncWithQuota",
+    label: "Allow async jobs with quotas",
+    description: "Jobs are charged when results return. They may exceed spending or token limits.",
+  },
+  {
+    field: "localQuotaAccess",
+    label: "Show local quotas",
+    description: "Allow this key to read its own budgets via OpenRouter, Kimi, and LiteLLM quota endpoints. Does not grant access to provider accounts."
+  },
+];
+
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
-  const [promptRetentionStatus, setPromptRetentionStatus] = useState({});
+  const [keyFlagStatus, setKeyFlagStatus] = useState({});
+  const [showQuotaSets, setShowQuotaSets] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -264,16 +287,16 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
+  const fetchKeys = async () => {
+    const res = await fetch("/api/keys?retentionEvents=1");
+    if (!res.ok) throw new Error("Could not refresh API keys.");
+    const data = await res.json();
+    setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
+    return data.keys || [];
+  };
+
   const fetchData = async () => {
     try {
-      const fetchKeys = async () => {
-        const res = await fetch("/api/keys?retentionEvents=1");
-        if (!res.ok) return [];
-        const data = await res.json();
-        setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
-        return data.keys || [];
-      };
-
       let existing = await fetchKeys();
       // Auto-provision a default key for first-time users so the endpoint works out of the box.
       if (existing.length === 0) {
@@ -708,7 +731,7 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  // Save a key's quota-view mode (full | anonymized) for /api/quota.
+  // Save the key's visibility mode for GET /api/quota.
   const handleUpdateQuotaAccess = async (id, quotaAccess) => {
     try {
       const res = await fetch(`/api/keys/${id}`, {
@@ -780,26 +803,27 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  const handleUpdatePromptRetention = async (id, promptRetentionEnabled) => {
-    setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: true, error: null } }));
+  const handleUpdateKeyFlag = async (id, field, checked) => {
+    const statusId = `${field}-${id}`;
+    setKeyFlagStatus(prev => ({ ...prev, [statusId]: { saving: true } }));
     try {
       const res = await fetch(`/api/keys/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ promptRetentionEnabled }),
+        body: JSON.stringify({ [field]: checked }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || typeof data.key?.promptRetentionEnabled !== "boolean") {
-        throw new Error(data.error || "Failed to update prompt retention");
+      if (!res.ok || typeof data.key?.[field] !== "boolean") {
+        throw new Error(data.error || "Failed to update key setting");
       }
       setKeys(prev => prev.map(key => key.id === id
-        ? { ...key, promptRetentionEnabled: data.key.promptRetentionEnabled }
+        ? { ...key, [field]: data.key[field] }
         : key));
-      setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: false, error: null } }));
+      setKeyFlagStatus(prev => ({ ...prev, [statusId]: null }));
     } catch (error) {
-      setPromptRetentionStatus(prev => ({
+      setKeyFlagStatus(prev => ({
         ...prev,
-        [id]: { saving: false, error: error.message || "Failed to update prompt retention" },
+        [statusId]: { error: error.message || "Failed to update key setting" },
       }));
     }
   };
@@ -1158,16 +1182,21 @@ export default function APIPageClient({ machineId }) {
 
       {/* API Keys */}
       <Card id="require-api-key" className="lg-pane">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <span className="material-symbols-outlined text-primary">vpn_key</span>
             API Keys
           </h2>
-          {keys.length > 0 && (
-            <Button icon="add" onClick={() => setShowAddModal(true)}>
-              Create Key
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" icon="data_usage" onClick={() => setShowQuotaSets(true)}>
+              Quota sets
             </Button>
-          )}
+            {keys.length > 0 && (
+              <Button icon="add" onClick={() => setShowAddModal(true)}>
+                Create Key
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-border">
@@ -1252,6 +1281,7 @@ export default function APIPageClient({ machineId }) {
                   </div>
                 <div className="col-span-full @min-[44rem]:col-span-1 flex min-w-0 items-center gap-3 text-xs">
                   <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Budget / Usage</span>
+                  {key.quotaSetId && <span className="shrink-0 text-text-muted">Base{key.limit && ` · ${key.baseWeight}`}</span>}
                   <KeyLimitMeter status={key.limitStatus} />
                 </div>
                 <span className="text-xs text-text-muted"><span className="@min-[44rem]:sr-only">Created </span>{new Date(key.createdAt).toLocaleDateString()}</span>
@@ -1293,29 +1323,51 @@ export default function APIPageClient({ machineId }) {
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
                 </div>
+                {key.quotaSetId && (
+                  <details className="col-span-full min-w-0 text-xs">
+                    <summary className="cursor-pointer break-words font-medium text-primary">
+                      Quota set: {key.quotaSetName} · {key.quotaStatuses.length === 0 ? "Pricing only" : `${key.quotaStatuses.length} ${key.quotaStatuses.length === 1 ? "quota" : "quotas"}`}
+                      {key.quotaStatuses.some(({ status }) => status?.blocked) && (
+                        <span className="ml-2 text-amber-600 dark:text-amber-400">Quota reached</span>
+                      )}
+                    </summary>
+                    <div className="my-2 grid gap-3 rounded-xl border border-border p-3 @min-[32rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
+                      {key.quotaStatuses.map(({ id, name, weight, stopOnExhaustion, status }) => (
+                        <div key={id} role="group" aria-label={name} className="min-w-0 space-y-1">
+                          <p className="break-words font-medium">{name} <span className="text-text-muted">· Weight {weight}{stopOnExhaustion && " · Hard stop"}</span></p>
+                          <KeyLimitMeter status={status} />
+                        </div>
+                      ))}
+                      <button type="button" className="col-span-full justify-self-start text-primary hover:underline" onClick={() => setShowQuotaSets(true)}>
+                        Manage quota sets
+                      </button>
+                    </div>
+                  </details>
+                )}
                 <details className="col-span-full min-w-0 text-sm">
                   <summary className="cursor-pointer text-xs font-medium text-primary">Key settings &amp; access</summary>
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={key.promptRetentionEnabled === true}
-                        disabled={promptRetentionStatus[key.id]?.saving === true}
-                        onChange={(event) => handleUpdatePromptRetention(key.id, event.target.checked)}
-                        aria-describedby={`prompt-retention-description-${key.id}`}
-                        className="accent-primary"
-                      />
-                      Retain prompts for debugging
-                      {promptRetentionStatus[key.id]?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
-                    </label>
-                    <p id={`prompt-retention-description-${key.id}`} className="text-xs text-text-muted mt-1">
-                      For this key only, prompts and request/response debugging data are held in memory for up to one hour,
-                      cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.
-                    </p>
-                    {promptRetentionStatus[key.id]?.error && (
-                      <p role="alert" className="text-xs text-red-500 mt-1">{promptRetentionStatus[key.id].error}</p>
-                    )}
-                  </div>
+                  {KEY_FLAGS.map(({ field, label, description }) => {
+                    const statusId = `${field}-${key.id}`;
+                    const status = keyFlagStatus[statusId];
+                    return (
+                      <div key={field} className="mt-3">
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={key[field] === true}
+                            disabled={status?.saving}
+                            onChange={(event) => handleUpdateKeyFlag(key.id, field, event.target.checked)}
+                            aria-describedby={statusId}
+                            className="accent-primary"
+                          />
+                          {label}
+                          {status?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
+                        </label>
+                        <p id={statusId} className="text-xs text-text-muted mt-1">{description}</p>
+                        {status?.error && <p role="alert" className="text-xs text-red-500 mt-1">{status.error}</p>}
+                      </div>
+                    );
+                  })}
                   <div className="mt-3 flex items-center gap-2">
                     <Tooltip text="List Codex extended-context variants as [1m] instead of -1m on /v1/models. Both suffixes route to the same upstream model." />
                     <label className="flex items-center gap-2 text-sm">
@@ -1400,6 +1452,14 @@ export default function APIPageClient({ machineId }) {
           </div>
         )}
       </Card>
+
+      {showQuotaSets && (
+        <QuotaSetManager
+          keys={keys}
+          onRefreshKeys={async () => setKeys(await fetchKeys())}
+          onClose={() => setShowQuotaSets(false)}
+        />
+      )}
 
       {/* Add Key Modal */}
       <Modal

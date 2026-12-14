@@ -1,7 +1,7 @@
 "use client";
 
 // Per-API-key quota-view mode on the Endpoint page for /api/quota.
-// "none" (default) denies the key entirely; "full" shows real connection
+// "none" (default) denies access; "full" shows real connection
 // names/emails; "anonymized-account" replaces identities with stable one-way
 // labels; "anonymized-aggregate" additionally merges same-provider
 // connections into provider-level totals when possible.
@@ -19,8 +19,8 @@ export default function QuotaAccessControls({ apiKey, onChange }) {
 
   return (
     <div className="mt-2" data-testid="key-quota-access">
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-text-muted">Quota view (via /api/quota):</span>
+      <label className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-text-muted">Upstream quota view (via /api/quota):</span>
         <select
           value={mode}
           onChange={(e) => onChange(e.target.value)}
@@ -32,7 +32,7 @@ export default function QuotaAccessControls({ apiKey, onChange }) {
           <option value={QUOTA_ACCESS_ACCOUNT}>Anonymized (account)</option>
           <option value={QUOTA_ACCESS_AGGREGATE}>Anonymized (aggregate)</option>
         </select>
-      </div>
+      </label>
     </div>
   );
 }
