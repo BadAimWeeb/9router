@@ -1,3 +1,9 @@
+# v0.6.3-beta.2 (2026-12-14)
+
+- Combine personal quotas and multiple ordered templates on one API key. Existing assignments migrate automatically and retain their balances.
+- Set a browser-local demo key for curl, omp and pi examples. Previews mask the key; copied configurations include it when selected.
+- Install the 9Router usage extensions from GitHub without cloning the repository, or copy the key-free setup prompt into omp.
+
 # v0.6.3-beta.1 (2026-12-14)
 
 - Include upstream v0.6.2 with the quota and dashboard changes from v0.6.2-beta.7. Codex keeps the client-compatible `gpt-6.3-astra-1m` model name.
