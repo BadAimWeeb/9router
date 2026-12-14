@@ -49,7 +49,8 @@ export async function changeKeyModelGroup(action, data) {
           return;
         }
         const usesGroup = (rule) => rule.scope.some((entry) => entry.toLowerCase() === reference);
-        const linked = db.all(`SELECT data FROM quotaSets`).some(({ data }) => {
+        const linked = db.all(`SELECT data FROM quotaSets UNION ALL
+          SELECT personalQuotaSet FROM apiKeys WHERE personalQuotaSet IS NOT NULL`).some(({ data }) => {
           const set = JSON.parse(data);
           return set.quotas.some(usesGroup) || set.rates.some(usesGroup);
         });

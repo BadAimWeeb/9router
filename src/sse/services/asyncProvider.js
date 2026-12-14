@@ -1,10 +1,10 @@
-import { getQuotaSet } from "@/lib/db/repos/quotaSetsRepo.js";
+import { hasQuotaBalances } from "@/lib/db/repos/quotaSetsRepo.js";
 import { createHash } from "node:crypto";
 import { getApiKeyByKey, getProviderConnectionById } from "@/lib/db/index.js";
 import { insertAsyncResource, readAsyncResource, readAsyncResources, removeAsyncResource } from "@/lib/db/repos/asyncResourcesRepo.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
-import { isKeyExpired } from "@/shared/utils/keyLimits.js";
+import { hasQuotaRules, isKeyExpired } from "@/shared/utils/keyLimits.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
@@ -37,14 +37,14 @@ export async function authenticateAsync(request) {
   const key = await getApiKeyByKey(extractClientApiKey(request));
   if (!key?.isActive || isKeyExpired(key)) return asyncError(401, "An active 9Router API key is required.");
   // Reading or canceling an existing job never depends on today's budget.
-  return { key, access: await buildKeyAccessContext({ ...key, limit: null, quotaSetId: null }) };
+  return { key, access: await buildKeyAccessContext({ ...key, limit: null, quotaSetIds: [], personalQuotaSet: null }) };
 }
 
 export async function authorizeAsyncSubmission(auth, provider, model = null) {
   if (!ROOTS.has(provider) && !isOpenAICompatibleProvider(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
   if (!auth.key.allowAsyncWithQuota) {
     // Batch model discovery checks many targets with the same auth context.
-    if (auth.key.quotaSetId) auth.setCapped ??= (await getQuotaSet(auth.key.quotaSetId))?.quotas.length !== 0;
+    if (hasQuotaRules(auth.key)) auth.setCapped ??= await hasQuotaBalances(auth.key);
     if (auth.key.limit || auth.setCapped) return asyncError(403, "API keys with a spending or token limit cannot submit asynchronous jobs.");
   }
   return model === null ? null : enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });

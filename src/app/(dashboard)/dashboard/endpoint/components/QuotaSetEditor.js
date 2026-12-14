@@ -19,11 +19,11 @@ const newQuota = { name: "", weight: 0, stopOnExhaustion: false, value: "", type
 const newRate = { mode: "fixed", value: "", scope: [] };
 const priceProps = { required: true, type: "number", inputMode: "decimal", step: "any", min: 0, max: KEY_LIMIT_MAX.usd };
 
-function draftFromSet(set) {
+function draftFromSet(set, personal) {
   return {
-    name: set?.name || "",
+    name: set?.name || (personal ? "Personal quotas" : ""),
     baseWeight: set?.baseWeight ?? 0,
-    quotas: set ? set.quotas.map((quota) => ({ ...quota, rowKey: quota.id })) : [{ ...newQuota, rowKey: "first" }],
+    quotas: set ? set.quotas.map((quota, i) => ({ ...quota, rowKey: quota.id || `draft-${i}` })) : [{ ...newQuota, rowKey: "first" }],
     rates: (set?.rates || []).map((rate, index) => ({ ...rate, rowKey: `rate-${index}` })),
     synthetic: set?.synthetic || { input: 1, output: 3 },
   };
@@ -134,11 +134,11 @@ function TierPreview({ draft, onChange }) {
   draft.quotas.forEach((q, i) => add(q.weight, q.name.trim() || `Quota ${i + 1}`));
   return (
     <section className="space-y-3 rounded-2xl border border-border p-3">
-      <h3 className="font-semibold">Priority tiers</h3>
+      <h3 className="font-semibold">Priority tiers in this set</h3>
       <p className="text-xs leading-relaxed text-text-muted">
         Highest weight first. Matching budgets with the same weight are charged together.
         If any is exhausted, the whole tier is skipped unless that quota blocks fallback.
-        The base budget participates only on keys with a limit.
+        Quotas from all sets participate. The first set supplies the base weight (for keys with a limit) and missing price fallback.
       </p>
       <Input {...weightProps} label="Base budget weight" value={draft.baseWeight} onChange={(e) => onChange({ baseWeight: e.target.value })} />
       <ol aria-label="Charging order" className="space-y-1 text-xs">
@@ -199,10 +199,10 @@ function RuleList({ quotas, rows, groups, onChange, onBrowse, onAdd }) {
   );
 }
 
-export default function QuotaSetEditor({ quotaSet, linked, busy, error, onClose, onSave }) {
+export default function QuotaSetEditor({ quotaSet, personal = false, linked, busy, error, onClose, onSave }) {
   const formId = useId();
   const sequence = useRef(0);
-  const [draft, setDraft] = useState(() => draftFromSet(quotaSet));
+  const [draft, setDraft] = useState(() => draftFromSet(quotaSet, personal));
   const [groups, setGroups] = useState([]);
   const [groupError, setGroupError] = useState("");
   const [picker, setPicker] = useState(null);
@@ -242,7 +242,7 @@ export default function QuotaSetEditor({ quotaSet, linked, busy, error, onClose,
       if (problem) return setInvalid(`Quota ${index + 1}: ${problem}`);
     }
     onSave({
-      ...(quotaSet && { id: quotaSet.id }),
+      ...(quotaSet?.id && { id: quotaSet.id }),
       name: draft.name.trim(),
       baseWeight: Number(draft.baseWeight),
       quotas: draft.quotas.map((quota) => ({
@@ -261,17 +261,18 @@ export default function QuotaSetEditor({ quotaSet, linked, busy, error, onClose,
   return (
     <>
       <Modal
-        isOpen size="full" title={quotaSet ? "Edit quota set" : "New quota set"} onClose={onClose} closeOnOverlay={false}
+        isOpen size="full" title={`${quotaSet ? "Edit" : "New"} ${personal ? "personal quotas" : "quota set"}`} onClose={onClose} closeOnOverlay={false}
         footer={
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
             {(invalid || error) && <p role="alert" className="min-w-0 flex-1 basis-48 break-words text-xs text-red-500">{invalid || error}</p>}
             <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button type="submit" form={formId} loading={busy}>Save set</Button>
+            <Button type="submit" form={formId} loading={busy}>{personal ? "Apply to draft" : "Save set"}</Button>
           </div>
         }
       >
         <form id={formId} onSubmit={submit}>
           <fieldset className="min-w-0 space-y-5" disabled={busy}>
+            {personal && <p className="text-sm text-text-muted">Only this API key uses these quotas. Personal pricing rules run before template rules. Save changes on the next screen.</p>}
             <Input label="Set name" required pattern=".*\S.*" maxLength={API_KEY_NAME_MAX_LENGTH} value={draft.name} onChange={(e) => change({ name: e.target.value })} />
             {linked > 0 && <p className="text-sm text-amber-700 dark:text-amber-400">Saving updates all linked keys ({linked}).</p>}
             <p className="text-xs text-text-muted">
@@ -318,6 +319,7 @@ export default function QuotaSetEditor({ quotaSet, linked, busy, error, onClose,
 
 QuotaSetEditor.propTypes = {
   quotaSet: PropTypes.object,
+  personal: PropTypes.bool,
   linked: PropTypes.number.isRequired,
   busy: PropTypes.bool.isRequired,
   error: PropTypes.string.isRequired,
