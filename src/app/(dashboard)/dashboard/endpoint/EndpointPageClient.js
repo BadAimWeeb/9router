@@ -46,6 +46,7 @@ export default function APIPageClient({ machineId }) {
   const [requireApiKey, setRequireApiKey] = useState(false);
   const [requireLogin, setRequireLogin] = useState(true);
   const [hasPassword, setHasPassword] = useState(true);
+  const [creationAllowed, setCreationAllowed] = useState(false);
  const [tunnelDashboardAccess, setTunnelDashboardAccess] = useState(false);
 
  // Cloudflare Tunnel state
@@ -219,7 +220,8 @@ export default function APIPageClient({ machineId }) {
       if (settingsData) {
         setRequireApiKey(settingsData.requireApiKey || false);
         setRequireLogin(settingsData.requireLogin !== false);
-        setHasPassword(settingsData.hasPassword || false);
+        setHasPassword(!!(settingsData.hasPassword || settingsData.hasInitialPassword));
+        setCreationAllowed(!settingsData.tunnelCreationDisabled);
         setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
       }
       if (statusRes.ok) {
@@ -862,7 +864,7 @@ export default function APIPageClient({ machineId }) {
 
   const maskKey = (fullKey) => {
     if (!fullKey || fullKey.length <= 10) return fullKey || "";
-    return fullKey.slice(0, 6) + "•".repeat(fullKey.length - 10) + fullKey.slice(-4);
+    return fullKey.slice(0, 6) + "••••••" + fullKey.slice(-4);
   };
 
 
@@ -915,6 +917,7 @@ export default function APIPageClient({ machineId }) {
             onCopy={copy}
           />
           {/* Cloudflare Tunnel */}
+          {(creationAllowed || tunnelEnabled) && (
           <div className="flex items-center gap-2">
             <span className={`flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px] ${
               tunnelEnabled ? "text-primary" : "text-text-muted"
@@ -1010,7 +1013,9 @@ export default function APIPageClient({ machineId }) {
               </Button>
             )}
           </div>
+          )}
           {/* Tailscale */}
+          {(creationAllowed || tsEnabled) && (
           <div className="flex items-center gap-2">
             <span className={`flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px] ${
               tsEnabled ? "text-primary" : "text-text-muted"
@@ -1098,10 +1103,11 @@ export default function APIPageClient({ machineId }) {
               </Button>
             )}
           </div>
+          )}
         </div>
 
         {/* Pre-enable security gate banner */}
-        {isLoginUnsafe && !tunnelEnabled && !tsEnabled && (
+        {creationAllowed && isLoginUnsafe && !tunnelEnabled && !tsEnabled && (
           <div className="mt-4">
             <SecurityWarning
               message={unsafeReason}
@@ -1195,11 +1201,14 @@ export default function APIPageClient({ machineId }) {
             </Button>
           </div>
         ) : (
-          <div className="flex flex-col">
+          <div className="@container flex flex-col">
+            <div className="hidden @min-[44rem]:grid grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_minmax(10rem,1fr)_6rem_7rem] gap-3 pb-2 text-xs font-medium text-text-muted border-b border-border">
+              <span>Name</span><span>API key</span><span>Budget / Usage</span><span>Created</span><span className="text-right">Actions</span>
+            </div>
             {keys.map((key) => (
               <div
                 key={key.id}
-                className={`group grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 py-3.5 border-b border-black/[0.03] dark:border-white/[0.03] last:border-b-0 ${key.isActive === false ? "opacity-60" : ""}`}
+                className={`grid grid-cols-[minmax(0,1fr)_auto] @min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_minmax(10rem,1fr)_6rem_7rem] items-center gap-x-3 gap-y-1 py-2 border-b border-border last:border-0 ${key.isActive === false ? "opacity-60" : ""}`}
               >
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
@@ -1209,7 +1218,11 @@ export default function APIPageClient({ machineId }) {
                     )}
                     <KeyLimitBadge status={key.limitStatus} />
                   </div>
-                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+                  {key.note && (
+                    <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
+                  )}
+                </div>
+                  <div className="col-span-full row-start-2 @min-[44rem]:col-span-1 @min-[44rem]:row-start-auto flex min-w-0 items-center gap-1.5">
                     <code className="min-w-0 break-all font-mono text-xs text-text-muted">
                       {visibleKeys.has(key.id) ? key.key : maskKey(key.key)}
                     </code>
@@ -1237,78 +1250,18 @@ export default function APIPageClient({ machineId }) {
                       </button>
                     </div>
                   </div>
-                  {key.note && (
-                    <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
-                  )}
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={key.promptRetentionEnabled === true}
-                        disabled={promptRetentionStatus[key.id]?.saving === true}
-                        onChange={(event) => handleUpdatePromptRetention(key.id, event.target.checked)}
-                        aria-describedby={`prompt-retention-description-${key.id}`}
-                        className="accent-primary"
-                      />
-                      Retain prompts for debugging
-                      {promptRetentionStatus[key.id]?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
-                    </label>
-                    <p id={`prompt-retention-description-${key.id}`} className="text-xs text-text-muted mt-1">
-                      For this key only, prompts and request/response debugging data are held in memory for up to one hour,
-                      cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.
-                    </p>
-                    {promptRetentionStatus[key.id]?.error && (
-                      <p role="alert" className="text-xs text-red-500 mt-1">{promptRetentionStatus[key.id].error}</p>
-                    )}
-                  </div>
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={key.announce1mVariants === true}
-                        onChange={(event) => handleUpdateAnnounce1m(key.id, event.target.checked)}
-                        className="accent-primary"
-                      />
-                      Announce 1M Codex models as <code>[1m]</code>
-                    </label>
-                    <p className="text-xs text-text-muted mt-1">
-                      List Codex extended-context variants under the <code>[1m]</code> marker (Claude Code style) instead of the
-                      <code> -1m</code> id on <code>/v1/models</code>. Requests with either suffix route to the same upstream model.
-                    </p>
-                  </div>
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <span>Token savers (RTK, headroom, caveman, ponytail):</span>
-                      <select
-                        value={key.tokenSaverOverride === "off" ? "off" : "inherit"}
-                        onChange={(event) => handleUpdateTokenSaverOverride(key.id, event.target.value)}
-                        className="px-2 py-1 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-                      >
-                        <option value="inherit">Follow global settings</option>
-                        <option value="off">Always off for this key</option>
-                      </select>
-                    </label>
-                    <p className="text-xs text-text-muted mt-1">
-                      &quot;Always off&quot; disables every token-saving prompt rewrite for requests made with this key,
-                      even when globally enabled; the client <code>x-9router-token-saver</code> header cannot re-enable them.
-                    </p>
-                  </div>
-                  <KeyPromptOverrideControls
-                    apiKey={key}
-                    onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
-                  />
-                  <QuotaAccessControls
-                    apiKey={key}
-                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
-                  />
+                <div className="col-span-full @min-[44rem]:col-span-1 flex min-w-0 items-center gap-3 text-xs">
+                  <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Budget / Usage</span>
+                  <KeyLimitMeter status={key.limitStatus} />
                 </div>
-                <div className="flex items-center gap-1.5">
+                <span className="text-xs text-text-muted"><span className="@min-[44rem]:sr-only">Created </span>{new Date(key.createdAt).toLocaleDateString()}</span>
+                <div className="col-start-2 row-start-1 @min-[44rem]:col-start-5 flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     aria-label={`Edit API key ${key.name}`}
                     onClick={() => handleEditKey(key)}
                     title="Edit key"
-                    className="flex size-8 items-center justify-center rounded-full text-text-muted opacity-100 transition-all hover:bg-black/5 hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 dark:hover:bg-white/5"
+                    className="flex size-8 items-center justify-center rounded-full text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                   </button>
@@ -1335,16 +1288,69 @@ export default function APIPageClient({ machineId }) {
                     type="button"
                     aria-label={`Delete API key ${key.name}`}
                     onClick={() => handleDeleteKey(key.id)}
-                    className="flex size-8 items-center justify-center rounded-full text-red-500 opacity-100 transition-all hover:bg-red-500/10 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    className="flex size-8 items-center justify-center rounded-full text-red-500 hover:bg-red-500/10"
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
                 </div>
-                <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <span className="text-xs text-text-muted">
-                    Created {new Date(key.createdAt).toLocaleDateString()}
-                  </span>
-                  <KeyLimitMeter status={key.limitStatus} />
+                <details className="col-span-full min-w-0 text-sm">
+                  <summary className="cursor-pointer text-xs font-medium text-primary">Key settings &amp; access</summary>
+                  <div className="mt-3">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={key.promptRetentionEnabled === true}
+                        disabled={promptRetentionStatus[key.id]?.saving === true}
+                        onChange={(event) => handleUpdatePromptRetention(key.id, event.target.checked)}
+                        aria-describedby={`prompt-retention-description-${key.id}`}
+                        className="accent-primary"
+                      />
+                      Retain prompts for debugging
+                      {promptRetentionStatus[key.id]?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
+                    </label>
+                    <p id={`prompt-retention-description-${key.id}`} className="text-xs text-text-muted mt-1">
+                      For this key only, prompts and request/response debugging data are held in memory for up to one hour,
+                      cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.
+                    </p>
+                    {promptRetentionStatus[key.id]?.error && (
+                      <p role="alert" className="text-xs text-red-500 mt-1">{promptRetentionStatus[key.id].error}</p>
+                    )}
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Tooltip text="List Codex extended-context variants as [1m] instead of -1m on /v1/models. Both suffixes route to the same upstream model." />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={key.announce1mVariants === true}
+                        onChange={(event) => handleUpdateAnnounce1m(key.id, event.target.checked)}
+                        className="accent-primary"
+                      />
+                      Announce 1M Codex models as <code>[1m]</code>
+                    </label>
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Tooltip text="Always off disables RTK, headroom, caveman and ponytail rewrites for this key. The x-9router-token-saver header cannot re-enable them." />
+                    <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                      <span>Token savers</span>
+                      <select
+                        value={key.tokenSaverOverride === "off" ? "off" : "inherit"}
+                        onChange={(event) => handleUpdateTokenSaverOverride(key.id, event.target.value)}
+                        className="px-2 py-1 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                      >
+                        <option value="inherit">Follow global settings</option>
+                        <option value="off">Always off for this key</option>
+                      </select>
+                    </label>
+                  </div>
+                  <KeyPromptOverrideControls
+                    apiKey={key}
+                    onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
+                  />
+                  <QuotaAccessControls
+                    apiKey={key}
+                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
+                  />
+                  <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <KeyAccessControls
                     inline
                     apiKey={key}
@@ -1359,6 +1365,7 @@ export default function APIPageClient({ machineId }) {
                     })}
                   />
                 </div>
+                </details>
               </div>
             ))}
           </div>
