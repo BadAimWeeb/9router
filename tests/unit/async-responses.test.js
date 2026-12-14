@@ -127,6 +127,12 @@ describe("native Responses routing", () => {
     expect(fx.fetch).not.toHaveBeenCalled();
   });
 
+  it("queues a background response with an explicitly opted-in capped key", async () => {
+    Object.assign(fx.keys.get("owner"), { limit: { type: "tokens", value: 10 }, allowAsyncWithQuota: true });
+    const response = await create(post({ model: ASTRA, background: true, input: "test" }));
+    expect(await response.json()).toMatchObject({ status: "queued", id: expect.stringMatching(/^resp_9r_/) });
+  });
+
   it("uses the public OpenAI account and returns only locally addressable response IDs", async () => {
     const result = await create(post({ model: ASTRA, background: true, input: "not retained by the gateway" }));
     const value = await result.json();

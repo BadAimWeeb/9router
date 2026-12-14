@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
+import QuotaConfigExamples from "@/shared/components/QuotaConfigExamples";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import {
   TUNNEL_BENEFITS,
@@ -24,9 +26,32 @@ import { KeyLimitBadge, KeyLimitMeter } from "./components/KeyLimitStatus";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 import QuotaAccessControls from "./components/QuotaAccessControls";
 import KeyPromptOverrideControls from "./components/KeyPromptOverrideControls";
+
+const QuotaSetManager = dynamic(() => import("./components/QuotaSetManager"));
+
+const KEY_FLAGS = [
+  {
+    field: "promptRetentionEnabled",
+    label: "Retain prompts for debugging",
+    description: "For this key only, prompts and request/response debugging data are held in memory for up to one hour, cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.",
+  },
+  {
+    field: "allowAsyncWithQuota",
+    label: "Allow async jobs with quotas",
+    description: "Jobs are charged when results return. They may exceed spending or token limits.",
+  },
+  {
+    field: "localQuotaAccess",
+    label: "Show local quotas",
+    description: "Allow this key to read its own budgets via OpenRouter, Kimi, and LiteLLM quota endpoints. Does not grant access to provider accounts."
+  },
+];
+
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
-  const [promptRetentionStatus, setPromptRetentionStatus] = useState({});
+  const [keyFlagStatus, setKeyFlagStatus] = useState({});
+  const [showQuotaSets, setShowQuotaSets] = useState(false);
+  const [quotaExampleKey, setQuotaExampleKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -46,6 +71,7 @@ export default function APIPageClient({ machineId }) {
   const [requireApiKey, setRequireApiKey] = useState(false);
   const [requireLogin, setRequireLogin] = useState(true);
   const [hasPassword, setHasPassword] = useState(true);
+  const [creationAllowed, setCreationAllowed] = useState(false);
  const [tunnelDashboardAccess, setTunnelDashboardAccess] = useState(false);
 
  // Cloudflare Tunnel state
@@ -219,7 +245,8 @@ export default function APIPageClient({ machineId }) {
       if (settingsData) {
         setRequireApiKey(settingsData.requireApiKey || false);
         setRequireLogin(settingsData.requireLogin !== false);
-        setHasPassword(settingsData.hasPassword || false);
+        setHasPassword(!!(settingsData.hasPassword || settingsData.hasInitialPassword));
+        setCreationAllowed(!settingsData.tunnelCreationDisabled);
         setTunnelDashboardAccess(settingsData.tunnelDashboardAccess || false);
       }
       if (statusRes.ok) {
@@ -262,16 +289,16 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
+  const fetchKeys = async () => {
+    const res = await fetch("/api/keys?retentionEvents=1");
+    if (!res.ok) throw new Error("Could not refresh API keys.");
+    const data = await res.json();
+    setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
+    return data.keys || [];
+  };
+
   const fetchData = async () => {
     try {
-      const fetchKeys = async () => {
-        const res = await fetch("/api/keys?retentionEvents=1");
-        if (!res.ok) return [];
-        const data = await res.json();
-        setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
-        return data.keys || [];
-      };
-
       let existing = await fetchKeys();
       // Auto-provision a default key for first-time users so the endpoint works out of the box.
       if (existing.length === 0) {
@@ -706,7 +733,7 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  // Save a key's quota-view mode (full | anonymized) for /api/quota.
+  // Save the key's visibility mode for GET /api/quota.
   const handleUpdateQuotaAccess = async (id, quotaAccess) => {
     try {
       const res = await fetch(`/api/keys/${id}`, {
@@ -778,26 +805,27 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  const handleUpdatePromptRetention = async (id, promptRetentionEnabled) => {
-    setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: true, error: null } }));
+  const handleUpdateKeyFlag = async (id, field, checked) => {
+    const statusId = `${field}-${id}`;
+    setKeyFlagStatus(prev => ({ ...prev, [statusId]: { saving: true } }));
     try {
       const res = await fetch(`/api/keys/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ promptRetentionEnabled }),
+        body: JSON.stringify({ [field]: checked }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || typeof data.key?.promptRetentionEnabled !== "boolean") {
-        throw new Error(data.error || "Failed to update prompt retention");
+      if (!res.ok || typeof data.key?.[field] !== "boolean") {
+        throw new Error(data.error || "Failed to update key setting");
       }
       setKeys(prev => prev.map(key => key.id === id
-        ? { ...key, promptRetentionEnabled: data.key.promptRetentionEnabled }
+        ? { ...key, [field]: data.key[field] }
         : key));
-      setPromptRetentionStatus(prev => ({ ...prev, [id]: { saving: false, error: null } }));
+      setKeyFlagStatus(prev => ({ ...prev, [statusId]: null }));
     } catch (error) {
-      setPromptRetentionStatus(prev => ({
+      setKeyFlagStatus(prev => ({
         ...prev,
-        [id]: { saving: false, error: error.message || "Failed to update prompt retention" },
+        [statusId]: { error: error.message || "Failed to update key setting" },
       }));
     }
   };
@@ -862,7 +890,7 @@ export default function APIPageClient({ machineId }) {
 
   const maskKey = (fullKey) => {
     if (!fullKey || fullKey.length <= 10) return fullKey || "";
-    return fullKey.slice(0, 6) + "•".repeat(fullKey.length - 10) + fullKey.slice(-4);
+    return fullKey.slice(0, 6) + "••••••" + fullKey.slice(-4);
   };
 
 
@@ -915,6 +943,7 @@ export default function APIPageClient({ machineId }) {
             onCopy={copy}
           />
           {/* Cloudflare Tunnel */}
+          {(creationAllowed || tunnelEnabled) && (
           <div className="flex items-center gap-2">
             <span className={`flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px] ${
               tunnelEnabled ? "text-primary" : "text-text-muted"
@@ -1010,7 +1039,9 @@ export default function APIPageClient({ machineId }) {
               </Button>
             )}
           </div>
+          )}
           {/* Tailscale */}
+          {(creationAllowed || tsEnabled) && (
           <div className="flex items-center gap-2">
             <span className={`flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px] ${
               tsEnabled ? "text-primary" : "text-text-muted"
@@ -1098,10 +1129,11 @@ export default function APIPageClient({ machineId }) {
               </Button>
             )}
           </div>
+          )}
         </div>
 
         {/* Pre-enable security gate banner */}
-        {isLoginUnsafe && !tunnelEnabled && !tsEnabled && (
+        {creationAllowed && isLoginUnsafe && !tunnelEnabled && !tsEnabled && (
           <div className="mt-4">
             <SecurityWarning
               message={unsafeReason}
@@ -1152,16 +1184,21 @@ export default function APIPageClient({ machineId }) {
 
       {/* API Keys */}
       <Card id="require-api-key" className="lg-pane">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-semibold flex items-center gap-2">
             <span className="material-symbols-outlined text-primary">vpn_key</span>
             API Keys
           </h2>
-          {keys.length > 0 && (
-            <Button icon="add" onClick={() => setShowAddModal(true)}>
-              Create Key
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" icon="data_usage" onClick={() => setShowQuotaSets(true)}>
+              Quota sets
             </Button>
-          )}
+            {keys.length > 0 && (
+              <Button icon="add" onClick={() => setShowAddModal(true)}>
+                Create Key
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between pb-4 mb-4 border-b border-border">
@@ -1195,11 +1232,14 @@ export default function APIPageClient({ machineId }) {
             </Button>
           </div>
         ) : (
-          <div className="flex flex-col">
+          <div className="@container flex flex-col">
+            <div className="hidden @min-[44rem]:grid grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_minmax(10rem,1fr)_6rem_7rem] gap-3 pb-2 text-xs font-medium text-text-muted border-b border-border">
+              <span>Name</span><span>API key</span><span>Budget / Usage</span><span>Created</span><span className="text-right">Actions</span>
+            </div>
             {keys.map((key) => (
               <div
                 key={key.id}
-                className={`group grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 py-3.5 border-b border-black/[0.03] dark:border-white/[0.03] last:border-b-0 ${key.isActive === false ? "opacity-60" : ""}`}
+                className={`grid grid-cols-[minmax(0,1fr)_auto] @min-[44rem]:grid-cols-[minmax(0,1fr)_minmax(12rem,1.25fr)_minmax(10rem,1fr)_6rem_7rem] items-center gap-x-3 gap-y-1 py-2 border-b border-border last:border-0 ${key.isActive === false ? "opacity-60" : ""}`}
               >
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
@@ -1209,7 +1249,11 @@ export default function APIPageClient({ machineId }) {
                     )}
                     <KeyLimitBadge status={key.limitStatus} />
                   </div>
-                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+                  {key.note && (
+                    <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
+                  )}
+                </div>
+                  <div className="col-span-full row-start-2 @min-[44rem]:col-span-1 @min-[44rem]:row-start-auto flex min-w-0 items-center gap-1.5">
                     <code className="min-w-0 break-all font-mono text-xs text-text-muted">
                       {visibleKeys.has(key.id) ? key.key : maskKey(key.key)}
                     </code>
@@ -1237,78 +1281,19 @@ export default function APIPageClient({ machineId }) {
                       </button>
                     </div>
                   </div>
-                  {key.note && (
-                    <p className="mt-1.5 truncate text-xs text-text-muted" title={key.note}>{key.note}</p>
-                  )}
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={key.promptRetentionEnabled === true}
-                        disabled={promptRetentionStatus[key.id]?.saving === true}
-                        onChange={(event) => handleUpdatePromptRetention(key.id, event.target.checked)}
-                        aria-describedby={`prompt-retention-description-${key.id}`}
-                        className="accent-primary"
-                      />
-                      Retain prompts for debugging
-                      {promptRetentionStatus[key.id]?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
-                    </label>
-                    <p id={`prompt-retention-description-${key.id}`} className="text-xs text-text-muted mt-1">
-                      For this key only, prompts and request/response debugging data are held in memory for up to one hour,
-                      cleared on restart or when disabled, and visible to signed-in dashboard users in Usage request details. This data may contain sensitive information.
-                    </p>
-                    {promptRetentionStatus[key.id]?.error && (
-                      <p role="alert" className="text-xs text-red-500 mt-1">{promptRetentionStatus[key.id].error}</p>
-                    )}
-                  </div>
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={key.announce1mVariants === true}
-                        onChange={(event) => handleUpdateAnnounce1m(key.id, event.target.checked)}
-                        className="accent-primary"
-                      />
-                      Announce 1M Codex models as <code>[1m]</code>
-                    </label>
-                    <p className="text-xs text-text-muted mt-1">
-                      List Codex extended-context variants under the <code>[1m]</code> marker (Claude Code style) instead of the
-                      <code> -1m</code> id on <code>/v1/models</code>. Requests with either suffix route to the same upstream model.
-                    </p>
-                  </div>
-                  <div className="mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <span>Token savers (RTK, headroom, caveman, ponytail):</span>
-                      <select
-                        value={key.tokenSaverOverride === "off" ? "off" : "inherit"}
-                        onChange={(event) => handleUpdateTokenSaverOverride(key.id, event.target.value)}
-                        className="px-2 py-1 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-                      >
-                        <option value="inherit">Follow global settings</option>
-                        <option value="off">Always off for this key</option>
-                      </select>
-                    </label>
-                    <p className="text-xs text-text-muted mt-1">
-                      &quot;Always off&quot; disables every token-saving prompt rewrite for requests made with this key,
-                      even when globally enabled; the client <code>x-9router-token-saver</code> header cannot re-enable them.
-                    </p>
-                  </div>
-                  <KeyPromptOverrideControls
-                    apiKey={key}
-                    onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
-                  />
-                  <QuotaAccessControls
-                    apiKey={key}
-                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
-                  />
+                <div className="col-span-full @min-[44rem]:col-span-1 flex min-w-0 items-center gap-3 text-xs">
+                  <span className="shrink-0 text-text-muted @min-[44rem]:hidden">Budget / Usage</span>
+                  {key.quotaSetId && <span className="shrink-0 text-text-muted">Base{key.limit && ` · ${key.baseWeight}`}</span>}
+                  <KeyLimitMeter status={key.limitStatus} />
                 </div>
-                <div className="flex items-center gap-1.5">
+                <span className="text-xs text-text-muted"><span className="@min-[44rem]:sr-only">Created </span>{new Date(key.createdAt).toLocaleDateString()}</span>
+                <div className="col-start-2 row-start-1 @min-[44rem]:col-start-5 flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     aria-label={`Edit API key ${key.name}`}
                     onClick={() => handleEditKey(key)}
                     title="Edit key"
-                    className="flex size-8 items-center justify-center rounded-full text-text-muted opacity-100 transition-all hover:bg-black/5 hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 dark:hover:bg-white/5"
+                    className="flex size-8 items-center justify-center rounded-full text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                   </button>
@@ -1335,16 +1320,96 @@ export default function APIPageClient({ machineId }) {
                     type="button"
                     aria-label={`Delete API key ${key.name}`}
                     onClick={() => handleDeleteKey(key.id)}
-                    className="flex size-8 items-center justify-center rounded-full text-red-500 opacity-100 transition-all hover:bg-red-500/10 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    className="flex size-8 items-center justify-center rounded-full text-red-500 hover:bg-red-500/10"
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
                 </div>
-                <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <span className="text-xs text-text-muted">
-                    Created {new Date(key.createdAt).toLocaleDateString()}
-                  </span>
-                  <KeyLimitMeter status={key.limitStatus} />
+                {key.quotaSetId && (
+                  <details className="col-span-full min-w-0 text-xs">
+                    <summary className="cursor-pointer break-words font-medium text-primary">
+                      Quota set: {key.quotaSetName} · {key.quotaStatuses.length === 0 ? "Pricing only" : `${key.quotaStatuses.length} ${key.quotaStatuses.length === 1 ? "quota" : "quotas"}`}
+                      {key.quotaStatuses.some(({ status }) => status?.blocked) && (
+                        <span className="ml-2 text-amber-600 dark:text-amber-400">Quota reached</span>
+                      )}
+                    </summary>
+                    <div className="my-2 grid gap-3 rounded-xl border border-border p-3 @min-[32rem]:grid-cols-2 @min-[50rem]:grid-cols-3">
+                      {key.quotaStatuses.map(({ id, name, weight, stopOnExhaustion, status }) => (
+                        <div key={id} role="group" aria-label={name} className="min-w-0 space-y-1">
+                          <p className="break-words font-medium">{name} <span className="text-text-muted">· Weight {weight}{stopOnExhaustion && " · Hard stop"}</span></p>
+                          <KeyLimitMeter status={status} />
+                        </div>
+                      ))}
+                      <button type="button" className="col-span-full justify-self-start text-primary hover:underline" onClick={() => setShowQuotaSets(true)}>
+                        Manage quota sets
+                      </button>
+                    </div>
+                  </details>
+                )}
+                <details className="col-span-full min-w-0 text-sm">
+                  <summary className="cursor-pointer text-xs font-medium text-primary">Key settings &amp; access</summary>
+                  {KEY_FLAGS.map(({ field, label, description }) => {
+                    const statusId = `${field}-${key.id}`;
+                    const status = keyFlagStatus[statusId];
+                    return (
+                      <div key={field} className="mt-3">
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={key[field] === true}
+                            disabled={status?.saving}
+                            onChange={(event) => handleUpdateKeyFlag(key.id, field, event.target.checked)}
+                            aria-describedby={statusId}
+                            className="accent-primary"
+                          />
+                          {label}
+                          {status?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
+                        </label>
+                        <p id={statusId} className="text-xs text-text-muted mt-1">{description}</p>
+                        {field === "localQuotaAccess" && (
+                          <button type="button" className="mt-1 text-xs font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
+                            View configuration examples
+                          </button>
+                        )}
+                        {status?.error && <p role="alert" className="text-xs text-red-500 mt-1">{status.error}</p>}
+                      </div>
+                    );
+                  })}
+                  <div className="mt-3 flex items-center gap-2">
+                    <Tooltip text="List Codex extended-context variants as [1m] instead of -1m on /v1/models. Both suffixes route to the same upstream model." />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={key.announce1mVariants === true}
+                        onChange={(event) => handleUpdateAnnounce1m(key.id, event.target.checked)}
+                        className="accent-primary"
+                      />
+                      Announce 1M Codex models as <code>[1m]</code>
+                    </label>
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    <Tooltip text="Always off disables RTK, headroom, caveman and ponytail rewrites for this key. The x-9router-token-saver header cannot re-enable them." />
+                    <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                      <span>Token savers</span>
+                      <select
+                        value={key.tokenSaverOverride === "off" ? "off" : "inherit"}
+                        onChange={(event) => handleUpdateTokenSaverOverride(key.id, event.target.value)}
+                        className="px-2 py-1 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
+                      >
+                        <option value="inherit">Follow global settings</option>
+                        <option value="off">Always off for this key</option>
+                      </select>
+                    </label>
+                  </div>
+                  <KeyPromptOverrideControls
+                    apiKey={key}
+                    onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
+                  />
+                  <QuotaAccessControls
+                    apiKey={key}
+                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
+                  />
+                  <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <KeyAccessControls
                     inline
                     apiKey={key}
@@ -1359,6 +1424,7 @@ export default function APIPageClient({ machineId }) {
                     })}
                   />
                 </div>
+                </details>
               </div>
             ))}
           </div>
@@ -1393,6 +1459,22 @@ export default function APIPageClient({ machineId }) {
           </div>
         )}
       </Card>
+
+      {quotaExampleKey && (
+        <QuotaConfigExamples
+          baseUrl={currentEndpoint}
+          enabled={keys.find(key => key.id === quotaExampleKey)?.localQuotaAccess}
+          onClose={() => setQuotaExampleKey(null)}
+        />
+      )}
+
+      {showQuotaSets && (
+        <QuotaSetManager
+          keys={keys}
+          onRefreshKeys={async () => setKeys(await fetchKeys())}
+          onClose={() => setShowQuotaSets(false)}
+        />
+      )}
 
       {/* Add Key Modal */}
       <Modal

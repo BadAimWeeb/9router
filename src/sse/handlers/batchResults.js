@@ -1,4 +1,5 @@
 import { asyncError, asyncJson, requestAsyncUpstream } from "../services/asyncProvider.js";
+import { debitBatchPage } from "../services/asyncUsage.js";
 
 const MAX_PAGE_ROWS = 1000;
 const DEFAULT_PAGE_ROWS = 100;
@@ -31,7 +32,7 @@ function resultPage(data, nextCursor = null, status = 200) {
   return asyncJson({ object: "list", data, next_cursor: nextCursor, has_more: nextCursor !== null }, status);
 }
 
-async function readOpenRouterResults(request, connection, resource, limit, cursor) {
+async function readOpenRouterResults(request, connection, resource, limit, cursor, key) {
   const params = new URLSearchParams();
   if (limit !== undefined) params.set("limit", String(limit));
   if (cursor !== null) params.set("cursor", cursor);
@@ -49,6 +50,7 @@ async function readOpenRouterResults(request, connection, resource, limit, curso
     if (!normalized) return invalidUpstream();
     data.push(normalized);
   }
+  await debitBatchPage(key, resource, data);
   return resultPage(data, value.next_cursor, upstream.status);
 }
 
@@ -110,7 +112,7 @@ async function scanResultFile(body, signal, page) {
   }
 }
 
-async function readOpenAiResults(request, connection, batch, limit, offset) {
+async function readOpenAiResults(request, connection, batch, limit, offset, resource, key) {
   const fileIds = [batch.output_file_id, batch.error_file_id].filter((id) => id != null);
   if (fileIds.some((id) => typeof id !== "string" || !FILE_ID.test(id))) return invalidUpstream();
   if (!fileIds.length && !TERMINAL.has(batch.status)) return asyncError(409, "Batch results are not ready yet.");
@@ -126,12 +128,16 @@ async function readOpenAiResults(request, connection, batch, limit, offset) {
     } catch {
       return invalidUpstream();
     }
-    if (hasMore) return resultPage(page.data, String(page.position));
+    if (hasMore) {
+      await debitBatchPage(key, resource, page.data);
+      return resultPage(page.data, String(page.position));
+    }
   }
+  await debitBatchPage(key, resource, page.data);
   return resultPage(page.data);
 }
 
-export async function readBatchResults(request, connection, resource, batch) {
+export async function readBatchResults(request, connection, resource, batch, key) {
   const params = new URL(request.url).searchParams;
   const rawLimit = params.get("limit");
   const limit = rawLimit === null ? undefined : Number(rawLimit);
@@ -139,9 +145,9 @@ export async function readBatchResults(request, connection, resource, batch) {
   const cursor = params.get("cursor");
   if (resource.provider === "openrouter") {
     if (cursor !== null && !validOpaqueCursor(cursor)) return invalidPagination();
-    return readOpenRouterResults(request, connection, resource, limit, cursor);
+    return readOpenRouterResults(request, connection, resource, limit, cursor, key);
   }
   const offset = cursor === null ? 0 : Number(cursor);
   if (cursor !== null && (!/^\d{1,5}$/.test(cursor) || offset > MAX_OPENAI_ROWS)) return invalidPagination();
-  return readOpenAiResults(request, connection, batch, limit ?? DEFAULT_PAGE_ROWS, offset);
+  return readOpenAiResults(request, connection, batch, limit ?? DEFAULT_PAGE_ROWS, offset, resource, key);
 }
