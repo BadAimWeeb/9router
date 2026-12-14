@@ -677,13 +677,17 @@ Combo: "my-coding-stack"
 
 Under **Endpoint & Key → API Keys → Manage key quotas**, combine personal quotas with multiple reusable templates. Each key has independent balances. Personal pricing rules come first, followed by templates in the listed order. The first set supplies the base weight and missing-price fallback. Editing a linked template changes the rules for everyone using it, not previously recorded charges. Scope each quota to all models, specific `provider/model` IDs, `provider/*`, or model groups. Combos are metered by the models actually used. Limits can reset daily, weekly (Monday), monthly in server time, or never.
 
-Set a **weight** from 0 to 1,000,000 for each quota and for the base budget. Higher weights go first. Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity, requests return HTTP 429. Keys without a base limit skip the base budget.
+Use **Manage key quotas** for the key's own budget, personal quotas and linked templates. Existing key limits remain weighted. Choose **Hard cap** on the key budget to count all successful billed requests in its current period, including earlier requests paid by other tiers. A $100 monthly key cap and a $20 weighted allowance permit at most $100 before blocking, not $120. A final or in-flight request can still cross the threshold.
+
+Personal and template quotas can also be **hard caps**. Leave the scope empty for a global cap, or select models, providers or groups for a conditional cap. Each matching cap tracks the full charge independently of the selected weighted tier. For example, a daily Codex token cap blocks only Codex, while a monthly key-wide USD cap applies to every model. A new personal or template cap starts at zero; editing an existing quota keeps its recorded usage. Caps never act as extra spending balances.
+
+For **weighted budgets**, higher weights go first (0 to 1,000,000). Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity or any matching hard cap is exhausted, requests return HTTP 429.
 
 For example, set two model quotas to weight 100, the base budget to 50 and a reserve to 10. Both matching model quotas are charged together until one runs out, then the base budget is charged, then the reserve. A single request is never split between tiers. Changing weights does not reset usage.
 
 The first matching pricing rule sets a fixed USD charge per successful invocation, custom input/output rates per million tokens, or a multiplier on the original price. If neither the provider nor the price catalog has a price, the set's synthetic input/output rates apply before the multiplier. Explicit zero prices remain zero. Rates affect USD budgets, not token counts or provider spend reports. Use fixed charges for models without token counts. Usage is recorded on completion: concurrent requests or a final large request can cross a limit.
 
-**Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it allows background and batch submissions even when a budget is exhausted. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
+**Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it permits background and batch submissions even when weighted budgets are exhausted, but exhausted hard caps still block new matching submissions. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
 
 Enable **Key settings & access → Show local quotas** (`localQuotaAccess: true`, off by default) to let a key holder call `GET /api/v1/key` with `Authorization: Bearer <key>`. The [OpenRouter current-key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) response reports the base USD limit, UTC usage totals and USD budgets. `effective_budget` is null when the applicable budget depends on the model. `data.local_quotas` adds named token and USD balances, weights, reset timestamps and hard stops. Usage counts a request once even when multiple budgets are charged. For older records without a separate billed amount, totals use the recorded base charge or original cost.
 
@@ -735,24 +739,24 @@ With **Show local quotas** enabled, `omp usage` reads `GET /key/info` for `sk-` 
 
 **9Router extension for omp.** Use this for named USD and token balances, weights, reset windows and hard stops in `/usage`. It changes usage reporting, not model routing. You do not need a local 9Router checkout.
 
-1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/v0.6.3-beta.2/integrations/9router-usage). Install the two files from the same release, keeping `quotas.js` next to `omp.js`:
+1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/v0.6.3-beta.3/integrations/9router-usage). Install the two files from the same release, keeping `quotas.js` next to `omp.js`:
 
    ```bash
    (
      set -eu
-     dir="$HOME/.local/share/9router/v0.6.3-beta.2"
+     dir="$HOME/.local/share/9router/v0.6.3-beta.3"
      mkdir -p "$dir"
      for file in omp.js quotas.js; do
-       curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/v0.6.3-beta.2/integrations/9router-usage/$file" -o "$dir/$file"
+       curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/v0.6.3-beta.3/integrations/9router-usage/$file" -o "$dir/$file"
      done
    )
    ```
 
 2. Merge the `9router` provider above into `~/.omp/agent/models.yml`, using `discovery.type: openai-models-list` instead of `litellm` for model discovery. Keep your other providers. Export `NINEROUTER_API_KEY` in the shell that starts omp.
-3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"`. Compare the balances with the key's dashboard. An uncapped key shows spend only. For interactive use, start `omp -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"` and enter `/usage`.
+3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/v0.6.3-beta.3/omp.js"`. Compare the balances with the key's dashboard. An uncapped key shows spend only. For interactive use, start `omp -e "$HOME/.local/share/9router/v0.6.3-beta.3/omp.js"` and enter `/usage`.
 4. On HTTP 401, check that the key is active and unexpired. On 403, enable **Show local quotas** for that key. Both extensions read `GET /api/v1/key` and fall back to `GET /key/info` when the detailed endpoint is absent, not on an authorization error.
 
-**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` instead of `omp.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/v0.6.3-beta.2/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` instead of `omp.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/v0.6.3-beta.3/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
 
 ```json
 {
@@ -1101,6 +1105,22 @@ Models:
 ```
 
 **Pro Tip:** Use Opus for complex tasks, Sonnet for speed. 9Router tracks quota per model!
+
+### Provider-native context compaction
+
+Send `POST /v1/responses/compact` (also `/v1/compact`) before the history exceeds the model's context window. Use a single provider/model, not a combo. The gateway requests a checkpoint from the provider; it does not generate a text summary or switch to a chat model. Model permissions, key budgets and usage accounting apply.
+
+```bash
+curl -fsS http://localhost:20127/v1/responses/compact \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"openai/gpt-5.4","input":[{"role":"user","content":"Remember the deployment is blue."},{"role":"assistant","content":"Understood."}]}'
+```
+
+Use `cx/gpt-5.4` for Codex OAuth. Keep the returned `output` array intact, including opaque `compaction` items. Use that array plus your next message as `input` on `/v1/responses` with the same provider, account and model. Never log or decode checkpoints. For stored history, only gateway-owned `resp_9r_…` IDs are accepted as `previous_response_id`. Standalone compact returns JSON; use the normal Responses route for streaming.
+
+- [OpenAI](https://developers.openai.com/api/docs/guides/compaction): `/v1/responses` also accepts `context_management: [{"type":"compaction","compact_threshold":200000}]` or a final `{"type":"compaction_trigger"}` input item. [Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact_remote_v2_attempt.rs) can use the trigger when the standalone endpoint is unavailable.
+- [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#compact-a-response), [xAI](https://docs.grok.com/developers/advanced-api-usage/context-compaction), [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/responses/compaction) and custom nodes configured for Responses use their own endpoints. Support depends on the deployment. Use standalone compaction for xAI. For OpenRouter, use `context_management` on `/v1/responses` with an OpenAI model pinned to OpenAI or Azure, not standalone compact.
+- [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand) and [Bedrock Claude](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-compaction.html) use `/v1/messages` instead. Send `"compaction":{"type":"summarize"}` or `"context_management":{"edits":[{"type":"compact_20260112"}]}` on supported models. For on-demand compaction, check `stop_reason` is `compaction` and a nonempty summary was returned before replacing history. Replay the exact signed block as assistant content. 9Router supplies the corresponding beta flag.
 
 ### OpenAI Codex (Plus/Pro)
 

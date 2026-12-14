@@ -5,7 +5,7 @@ import ManualConfigModal from "./ManualConfigModal";
 import Select from "./Select";
 import DemoKeySelect, { useDemoKey } from "./DemoKeySelect";
 
-const RELEASE = "v0.6.3-beta.2";
+const RELEASE = "v0.6.3-beta.3";
 const REPO = "https://github.com/BadAimWeeb/9router";
 const SOURCE = `${REPO}/tree/${RELEASE}/integrations/9router-usage`;
 const DIR = `$HOME/.local/share/9router/${RELEASE}`;
