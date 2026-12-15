@@ -793,7 +793,7 @@ providers:
    ```
 
 2. Merge the `9router` provider above into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Set `authHeader: true` and `discovery.type: openai-models-list` instead of `litellm`. Keep existing providers and overrides. Export `NINEROUTER_API_KEY` in the shell that starts omp.
-3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Select a 9router model and use `/9router-sync` to refresh compaction after gateway changes. To update the extension itself, repeat step 1 and restart omp.
+3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Open `/usage` and press `r` for fresh 9Router balances without turning off background polling. Select a 9router model and use `/9router-sync` to refresh usage and native compaction together. Upstream quota windows are shown independently, so an exhausted account does not mark another account as blocked. To update the extension itself, repeat step 1 and restart omp.
 4. Enter `/usage` in omp. The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
 
    ```bash
@@ -1725,6 +1725,22 @@ Content-Type: application/json
   "stream": true
 }
 ```
+
+### Free web search and fetch with Parallel
+
+Choose **Media Providers → Web → Parallel** under either Web Search or Web Fetch. No Parallel account, API key, or MCP client is needed. The optional **Proxy Pool** setting applies to both tools. Use your **9Router** key if your server requires one; it is not sent to Parallel.
+
+```bash
+curl http://localhost:20128/v1/search \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel","query":"IANA example domains","max_results":3}'
+
+curl http://localhost:20128/v1/web/fetch \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel","url":"https://example.com","format":"markdown","max_characters":5000}'
+```
+
+`GET /v1/models/web` lists `parallel/search` and `parallel/fetch`. Both use [Parallel's anonymous MCP tools](https://parallel.ai/mcp), not the billed REST APIs. Queries and public URLs go to Parallel. Search returns ranked `results` with excerpt snippets (default 5, up to 10 from one response); fetch returns Markdown in `content.text`. Anonymous access has variable limits. If you receive HTTP 429, wait before retrying. The adapter never retries through another proxy or switches to a paid API. A combo you configure can still fall back to its other providers.
 
 ### List Models
 
