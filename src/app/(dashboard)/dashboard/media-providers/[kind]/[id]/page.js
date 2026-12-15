@@ -201,7 +201,6 @@ export default function MediaProviderDetailPage() {
         />
       )}
 
-      {/* Provider Info — config-driven, supports searchConfig, fetchConfig, ttsConfig, embeddingConfig, systemoneConfig, searchViaChat */}
       {kind === "realtime" ? (
         <Card title="Realtime Config" icon="graphic_eq">
           <dl className="grid gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4">
@@ -209,7 +208,7 @@ export default function MediaProviderDetailPage() {
             <dt className="text-text-muted">Endpoint</dt><dd><code className="break-all">{realtimeEndpoint || kindConfig.endpoint.path}</code></dd>
           </dl>
         </Card>
-      ) : kind !== "batch" && !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.searchViaChat) && (
+      ) : kind !== "batch" && !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.videoConfig || provider.searchViaChat) && (
         <ProviderInfoCard
           config={
             kind === "webFetch" ? provider.fetchConfig
@@ -217,6 +216,7 @@ export default function MediaProviderDetailPage() {
               : kind === "stt" ? provider.sttConfig
               : kind === "embedding" ? provider.embeddingConfig
               : kind === "systemone" ? provider.systemoneConfig
+              : kind === "video" ? provider.videoConfig
               : provider.searchConfig || { mode: "chat-completions", defaultModel: provider.searchViaChat?.defaultModel, pricingUrl: provider.searchViaChat?.pricingUrl, freeTier: provider.searchViaChat?.freeTier }
           }
           provider={provider}

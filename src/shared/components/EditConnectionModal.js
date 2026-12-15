@@ -12,6 +12,7 @@ import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFi
 import { getAzureDeploymentPool, parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
 import { DEFAULT_CODEX_QUOTA, validateCodexQuota } from "@/shared/utils/codexQuota";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import AlibabaQuotaLogin from "./AlibabaQuotaLogin";
 import AlibabaStudioRegionFields from "./AlibabaStudioRegionFields";
 import AlibabaStudioBalanceSettings from "./AlibabaStudioBalanceSettings";
@@ -98,6 +99,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   }, [connection, isOpen]);
 
   const isOAuth = connection?.authType === "oauth";
+  const isNanoGpt = NANO_GPT_PROVIDERS.includes(connection?.provider);
   const isCookie = connection?.authType === "cookie";
   const isAzure = connection?.provider === "azure";
   const isCloudflareAi = connection?.provider === "cloudflare-ai";
@@ -165,6 +167,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       const data = await res.json();
       const valid = res.ok && data.valid === true;
       setValidationResult(valid ? "success" : "failed");
+      if (isNanoGpt) setQuotaError(valid ? "" : data.error || "NanoGPT key validation failed.");
       return valid;
     } catch {
       setValidationResult("failed");
@@ -194,6 +197,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           updates.lastError = null;
           updates.lastErrorAt = null;
         } else {
+          if (isNanoGpt) return;
           updates.testStatus = "unknown";
         }
       }
@@ -313,6 +317,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
         {!isOAuth && (
           <>
+            {isNanoGpt && <p className="text-xs text-text-muted">{AI_PROVIDERS[connection.provider].notice.text}</p>}
             <div className="flex gap-2">
               <Input
                 label={isCookie ? "Cookie Value" : "API Key"}

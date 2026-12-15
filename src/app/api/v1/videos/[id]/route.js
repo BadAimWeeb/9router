@@ -5,12 +5,12 @@ export async function OPTIONS() {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "*",
+      "Access-Control-Allow-Headers": "Authorization, *",
     },
   });
 }
 
-/** GET /v1/videos/{request_id} - poll async video job status (xAI Grok Imagine) */
+/** GET /v1/videos/{request_id} - poll async video job status */
 export async function GET(request, { params }) {
   const { id } = await params;
   return await handleVideoGet(request, id);

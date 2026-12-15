@@ -1,4 +1,6 @@
 import { OPENCODE_CONSOLE_OAUTH } from "../shared.js";
+import { audioModels, ttsConfig, sttConfig } from "../zenAudio.js";
+import { videoConfig, videoModels } from "../zenVideo.js";
 
 export default {
   id: "opencode-zen",
@@ -27,7 +29,8 @@ export default {
     baseUrl: "https://opencode.ai/zen/v1/chat/completions",
     headers: {},
     usage: {
-      url: "https://opencode.ai/zen/v1/usage",
+      url: "https://opencode.ai/console/api/v2/me",
+      memberBudgetsUrl: "https://opencode.ai/console/api/v2/budgets/members",
     },
   },
   // Multi-endpoint: pick the transport matching the client sourceFormat to skip
@@ -38,7 +41,6 @@ export default {
     { format: "openai-responses", baseUrl: "https://opencode.ai/zen/v1/responses", auth: { combined: true, header: "Authorization", scheme: "bearer" } },
   ],
   // supportedFormats follow the endpoint table in https://opencode.ai/docs/zen/
-  // (live /zen/v1/models, 2026-09-18: 71 ids).
   models: [
     // Claude (messages)
     { id: "claude-fable-5", name: "Claude Fable 5", supportedFormats: ["claude"] },
@@ -118,13 +120,37 @@ export default {
     // Free tier on the keyed lane (responses)
     { id: "muse-spark-1.3-contributor-free", name: "Muse Spark 1.3 Contributor Free", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "muse-spark-1.2-contributor-free", name: "Muse Spark 1.2 Contributor Free", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
-    // System One (Jev) decision models on the native /systemone endpoint
+    // Non-chat models from the Console PAYG catalog, not the Go subscription.
     { id: "jev-1.13", name: "Jev 1.13", kind: "systemone" },
     { id: "jev-1.13-free", name: "Jev 1.13 Free", kind: "systemone" },
+    { id: "jev-1.14", name: "Jev 1.14", kind: "systemone" },
+    { id: "gemini-decision-1", name: "Gemini Decision 1", kind: "systemone" },
+    { id: "gpt-6-luna-decision", name: "GPT-6 Luna Decision", kind: "systemone" },
+    { id: "text-embedding-3-small", name: "Text Embedding 3 Small", kind: "embedding" },
+    { id: "text-embedding-3-large", name: "Text Embedding 3 Large", kind: "embedding" },
+    { id: "gemini-embedding-001", name: "Gemini Embedding 001", kind: "embedding" },
+    { id: "gemini-embedding-2", name: "Gemini Embedding 2", kind: "embedding" },
+    { id: "codestral-embed", name: "Codestral Embed", kind: "embedding" },
+    { id: "mistral-embed", name: "Mistral Embed", kind: "embedding" },
+    { id: "qwen3-embedding-8b", name: "Qwen3 Embedding 8B", kind: "embedding" },
+    { id: "bge-m3", name: "BGE M3", kind: "embedding" },
+    { id: "cohere-embed-v5-fast", name: "Embed 5 Fast", kind: "embedding" },
+    { id: "cohere-embed-v5-pro", name: "Embed 5 Pro", kind: "embedding" },
+    { id: "voyage-4", name: "Voyage 4", kind: "embedding" },
+    { id: "voyage-code-4", name: "Voyage Code 4", kind: "embedding" },
+    ...audioModels,
+    ...videoModels,
   ],
-  serviceKinds: ["llm", "systemone"],
+  serviceKinds: ["llm", "systemone", "embedding", "tts", "stt", "video"],
+  ttsConfig,
+  sttConfig,
+  videoConfig,
+  embeddingConfig: {
+    baseUrl: "https://opencode.ai/inference/openai/v1/embeddings",
+    authType: "apikey", authHeader: "bearer",
+  },
   systemoneConfig: {
-    baseUrl: "https://opencode.ai/zen/v1/systemone",
+    baseUrl: "https://opencode.ai/inference/systemone/v1/systemone",
     headers: {
       "x-opencode-client": "desktop",
       "User-Agent": "opencode/1.18.31",

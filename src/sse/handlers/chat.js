@@ -39,6 +39,11 @@ import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { requiresVisionWithTools, mixedModalityErrorMessage } from "open-sse/services/mixedModality.js";
 import { resolveRouteCapabilities, resolveComboRouteCapabilities } from "../services/routeCapabilities.js";
 
+const dedicatedEndpoints = {
+  realtime: "realtime", systemone: "systemone", embedding: "embeddings",
+  tts: "audio/speech", stt: "audio/transcriptions", video: "videos/generations",
+};
+
 /**
  * Handle chat completion request
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
@@ -360,8 +365,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     );
   }
 
-  if (getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model) === "realtime") {
-    return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/realtime endpoint`);
+  const kind = getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
+  const endpoint = dedicatedEndpoints[kind];
+  if (endpoint) {
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/${endpoint} endpoint`);
   }
 
   // Routing shown in the unified "▶" line (client model → provider/model)

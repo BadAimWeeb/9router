@@ -17,6 +17,7 @@ import { translate } from "@/i18n/runtime";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -38,7 +39,7 @@ const ONE_BY_ONE_DELAY_MS = 1000;
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
-const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...ALIBABA_CATALOG_PROVIDERS]);
+const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS]);
 
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
@@ -96,6 +97,8 @@ export default function ProviderDetailPage() {
   const [suggestedModels, setSuggestedModels] = useState([]);
   const [liveModels, setLiveModels] = useState(null);
   const [liveModelsError, setLiveModelsError] = useState(null);
+  const [nanoGptAutoSync, setNanoGptAutoSync] = useState(true);
+  const [savingNanoGptSync, setSavingNanoGptSync] = useState(false);
   const [studioCatalogConnectionId, setStudioCatalogConnectionId] = useState("");
   const [studioLiveCatalogKey, setStudioLiveCatalogKey] = useState(null);
   const [catalogRefresh, setCatalogRefresh] = useState(0);
@@ -187,6 +190,7 @@ export default function ProviderDetailPage() {
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
   const providerAlias = getProviderAlias(providerId);
+  const isNanoGpt = NANO_GPT_PROVIDERS.includes(providerId);
   const isAlibabaStudio = providerId === ALIBABA_STUDIO_PROVIDER;
   const studioCatalogConnection = isAlibabaStudio
     ? (connections.find((item) => item.id === studioCatalogConnectionId && item.isActive !== false) || connections.find((item) => item.isActive !== false)) : null;
@@ -387,6 +391,7 @@ export default function ProviderDetailPage() {
       // Load per-provider thinking config
       const thinkingCfg = (settingsData.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
+      if (providerId === "nanogpt" && settingsRes.ok) setNanoGptAutoSync(settingsData.nanoGptAutoSyncModels !== false);
       if (providerId === "openrouter" && settingsRes.ok) {
         setUpstreamProviderDefaults(settingsData.openrouterProviderDefaults || {});
       }
@@ -505,6 +510,24 @@ export default function ProviderDetailPage() {
     saveThinkingConfig(mode);
   };
 
+  const saveNanoGptSync = async (enabled) => {
+    setSavingNanoGptSync(true);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nanoGptAutoSyncModels: enabled }),
+      });
+      if (!response.ok) throw new Error("Could not save the NanoGPT auto-sync setting.");
+      setNanoGptAutoSync(enabled);
+      setCatalogRefresh((value) => value + 1);
+    } catch (error) {
+      setLiveModelsError(error.message);
+    } finally {
+      setSavingNanoGptSync(false);
+    }
+  };
+
   const saveAutoPing = async (next) => {
     const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId];
     if (!autoPingSettingsKey) return;
@@ -555,14 +578,14 @@ export default function ProviderDetailPage() {
     const controller = new AbortController();
     const forceRefresh = forceCatalogRefresh.current;
     forceCatalogRefresh.current = false;
-    const showCatalogError = ["zed", "cohere", "pollinations"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
+    const showCatalogError = isNanoGpt || ["zed", "cohere", "pollinations"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
     if (!forceRefresh) setLiveModels(null);
     setLiveModelsError(null);
     fetch(`/api/providers/${activeConnectionId || providerId}/models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store", signal: controller.signal })
       .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => null) }))
       .then(({ ok, data }) => {
         if (controller.signal.aborted) return;
-        if (ok && Array.isArray(data?.models) && (data.models.length > 0 || ["cohere", "pollinations"].includes(providerId))) {
+        if (ok && Array.isArray(data?.models) && (data.models.length > 0 || isNanoGpt || ["cohere", "pollinations"].includes(providerId))) {
           if (isAlibabaStudio) setStudioLiveCatalogKey(studioCatalogKey);
           setLiveModels(data.models);
           if (providerId === "pollinations") setSuggestedModels((data.suggestedModels || []).filter((model) => model.kind === "llm"));
@@ -583,7 +606,7 @@ export default function ProviderDetailPage() {
       .finally(() => { if (!controller.signal.aborted) setRefreshingCatalog(false); });
 
     return () => controller.abort();
-  }, [providerId, activeConnectionId, catalogRefresh, studioCatalogKey, isAlibabaStudio]);
+  }, [providerId, activeConnectionId, catalogRefresh, studioCatalogKey, isAlibabaStudio, isNanoGpt]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
@@ -1296,7 +1319,7 @@ export default function ProviderDetailPage() {
     const isModelDisabled = ({ id }) => disabledSet.has(id) || (regionalStudioCatalog && disabledSet.has(studioRouteModel(id)));
     const displayModels = allModels.filter((model) => !isModelDisabled(model));
     const disabledDisplayModels = allModels.filter(isModelDisabled);
-    const customModelRows = getProviderCustomModelRows({
+    const customModelRows = isNanoGpt ? [] : getProviderCustomModelRows({
       customModels: isAlibabaStudio ? customModels.filter(({ id }) => isCurrentStudioModel(id)) : customModels,
       modelAliases: isAlibabaStudio ? Object.fromEntries(Object.entries(modelAliases).filter(([, target]) => typeof target === "string" && isCurrentStudioModel(target.slice(target.indexOf("/") + 1)))) : modelAliases,
       providerAlias: providerStorageAlias,
@@ -1365,7 +1388,7 @@ export default function ProviderDetailPage() {
               isTesting={testingModelIds.has(routeModel)}
               isFree={model.isFree}
               onDisable={() => handleDisableModel(routeModel)}
-              caps={getCaps(`${providerId}/${model.id}`)}
+              caps={isNanoGpt ? model.capabilities : getCaps(`${providerId}/${model.id}`)}
               thinkingSuffix={resolveThinkingSuffix(model.id)}
               onConfigure={providerId === "openrouter" ? () => setUpstreamProviderModel(model.id) : undefined}
               upstreamProvider={upstreamProvider(model.id)}
@@ -1374,13 +1397,13 @@ export default function ProviderDetailPage() {
         })}
 
         {/* Add model button — inline, same style as model chips */}
-        <button
+        {!isNanoGpt && <button
           onClick={() => setShowAddCustomModel(true)}
           className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5 sm:w-auto"
         >
           <span className="material-symbols-outlined text-sm">add</span>
           Add Model
-        </button>
+        </button>}
 
         {/* Import Qoder models button — only show for qoder/qoder-cn provider */}
         {(providerId === "qoder" || providerId === "qoder-cn") && connections.some((conn) => conn.isActive !== false) && (
@@ -1423,7 +1446,8 @@ export default function ProviderDetailPage() {
           if (notAdded.length === 0) return null;
           return (
             <div className="w-full mt-2">
-              <p className="text-xs text-text-muted mb-2">{providerId === "pollinations" ? "Quest-eligible suggestions — consume Pollen; add explicitly:" : "Suggested free models (≥200k context):"}</p>
+              <p className="text-xs text-text-muted mb-2">{providerId === "pollinations" ? "Quest-eligible suggestions — consume Pollen; add explicitly:"
+                : providerId === "opencode-go" ? "Suggested chat models:" : "Suggested free models (≥200k context):"}</p>
               <div className="flex flex-wrap gap-2">
                 {notAdded.map((m) => (
                   <button
@@ -1580,6 +1604,11 @@ export default function ProviderDetailPage() {
         <div className="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
           <span className="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
           <p className="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerInfo.notice.text}</p>
+          {isNanoGpt && (
+            <Link className="text-xs font-medium text-primary hover:underline" href={`/dashboard/providers/${providerId === "nanogpt" ? "nanogpt-payg" : "nanogpt"}`}>
+              {providerId === "nanogpt" ? "Use Pay-As-You-Go instead" : "Use Pro instead"}
+            </Link>
+          )}
           {providerInfo.notice.apiKeyUrl && (
             <a
               href={providerInfo.notice.apiKeyUrl}
@@ -1918,7 +1947,7 @@ export default function ProviderDetailPage() {
       )}
 
       {/* Per-provider user overrides (custom headers / connect timeout) */}
-      <CustomConfigCard providerId={providerId} showEmpty={isCompatible} />
+      {!isNanoGpt && <CustomConfigCard providerId={providerId} showEmpty={isCompatible} />}
 
       {/* Models */}
       <Card>
@@ -1960,7 +1989,7 @@ export default function ProviderDetailPage() {
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id) && !(regionalStudioCatalog && disabledModelIds.includes(splitAlibabaStudioModel(id).model)));
             return (
               <div className="flex flex-wrap gap-2">
-                {ALIBABA_CATALOG_PROVIDERS.includes(providerId) && connections.some((item) => item.isActive !== false) && (
+                {(isNanoGpt || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && connections.some((item) => item.isActive !== false) && (
                   <Button size="sm" variant="secondary" icon="refresh" loading={refreshingCatalog} onClick={() => {
                     forceCatalogRefresh.current = true;
                     setRefreshingCatalog(true);
@@ -1983,6 +2012,11 @@ export default function ProviderDetailPage() {
             );
           })()}
         </div>
+        {providerId === "nanogpt" && (
+          <Toggle className="mb-4" checked={nanoGptAutoSync} onChange={saveNanoGptSync} disabled={savingNanoGptSync || refreshingCatalog}
+            label="Automatically update subscription models"
+            description="Refresh on use every five minutes. When off, only Refresh models updates the saved list. Paid models and balance fallback stay blocked." />
+        )}
         {!!modelsTestError && (
           <div className="mb-3">
             <p className="text-xs text-red-500 break-words">{modelsTestError}</p>

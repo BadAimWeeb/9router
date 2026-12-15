@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   getProviderCredentials,
   markAccountUnavailable,
@@ -14,12 +14,12 @@ import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { ZEN, authorizeZenVideo, loadZenVideoJob, newZenVideoJob } from "./zenVideoJobs.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
 
-// Video generation is xAI-only today; requests without a provider prefix
-// (bare model id, or multipart bodies we deliberately don't parse) land here.
+// Bare models and unparsed multipart requests retain the original xAI default.
 const DEFAULT_VIDEO_PROVIDER = "xai";
 
 /**
@@ -105,18 +105,18 @@ function withConnectionHeader(response, connectionId) {
   // Video jobs are account-bound upstream — clients echo this back as
   // `x-connection-id` on GET polls so the same account is used.
   headers.set("x-9router-connection-id", String(connectionId));
+  headers.set("Access-Control-Expose-Headers", "x-9router-connection-id");
   return new Response(response.body, { status: response.status, headers });
 }
 
 async function runVideoCreation(options, { model, connectionId, apiKey, endpoint }) {
   const startedAt = Date.now();
-  const requestId = randomUUID();
   const tokens = {};
   let success = false;
   try {
     const result = await handleVideoProxyCore({
       ...options,
-      onUsage: (usage) => {
+      onUsage: options.job ? undefined : (usage) => {
         if (!usage || usage.estimated === true) return;
         for (const key of ["prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
           if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) tokens[key] = usage[key];
@@ -126,12 +126,16 @@ async function runVideoCreation(options, { model, connectionId, apiKey, endpoint
     success = result.success;
     return result;
   } finally {
-    await saveRequestUsage({
-      provider: options.provider, model: model || "video",
-      connectionId: connectionId || undefined, apiKey: apiKey || undefined,
-      endpoint, requestId, timestamp: new Date(startedAt).toISOString(),
-      latencyMs: Date.now() - startedAt, tokens, status: success ? "success" : "error",
-    }).catch(() => {});
+    // Console only reports the bill on a settled poll. Record submission
+    // errors here, but never double-count accepted jobs as zero-cost calls.
+    if (!options.job || !success) {
+      await saveRequestUsage({
+        provider: options.provider, model: model || "video",
+        connectionId: connectionId || undefined, apiKey: apiKey || undefined,
+        endpoint, requestId: randomUUID(), timestamp: new Date(startedAt).toISOString(),
+        latencyMs: Date.now() - startedAt, tokens, status: success ? "success" : "error",
+      }).catch(() => {});
+    }
   }
 }
 
@@ -151,20 +155,31 @@ export async function handleVideoCreate(request, action) {
 
   // Per-key access control: the routed provider/model must be listed. A body
   // we cannot read a model from (multipart) is denied for restricted keys.
-  const keyAccessDenied = await enforceKeyAccessResolved(
-    await getKeyAccessContext(request), bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
-  );
-  if (keyAccessDenied) return keyAccessDenied;
+  const owner = provider === ZEN ? await authorizeZenVideo(request, action, model) : null;
+  if (owner instanceof Response) return owner;
+  if (!owner) {
+    const keyAccessDenied = await enforceKeyAccessResolved(
+      await getKeyAccessContext(request), bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
+    );
+    if (keyAccessDenied) return keyAccessDenied;
+  }
 
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
-  if (bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
+  if (owner) {
+    // The Console adapter translates the parsed body; avoid round-tripping inline media twice.
+    bodyInfo.parsed.model = model;
+    forwardBody = null;
+  } else if (bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
     forwardBody = JSON.stringify({ ...bodyInfo.parsed, model });
   }
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const idempotencyKey = request.headers.get("idempotency-key") || null;
+  let idempotencyKey = request.headers.get("idempotency-key") || null;
+  // Two local users can share one Console workspace. Never let one claim
+  // another's video by choosing the same client-supplied idempotency key.
+  if (owner && idempotencyKey) idempotencyKey = createHash("sha256").update(JSON.stringify([owner.key.id, idempotencyKey])).digest("hex");
   const usageContext = { model, apiKey: extractApiKey(request), endpoint: new URL(request.url).pathname };
 
   // noAuth providers — executor-driven generation, no credential needed
@@ -207,6 +222,7 @@ export async function handleVideoCreate(request, action) {
     const result = await runVideoCreation({
       provider,
       action,
+      job: owner ? newZenVideoJob(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
       rawBody: forwardBody,
       contentType: bodyInfo.contentType || null,
       idempotencyKey,
@@ -249,19 +265,22 @@ export async function handleVideoCreate(request, action) {
 
 /**
  * GET /v1/videos/{request_id} — poll job status.
- * Jobs are account-bound upstream, so no cross-account rotation here: the
- * caller pins the creating account via `x-connection-id` (returned on create).
+ * Console jobs are owned by the submitting key and connection. Other
+ * providers use the caller's x-connection-id to pin the original account.
  */
-export async function handleVideoGet(request, requestId) {
-  const authError = await requireValidApiKey(request);
+export async function handleVideoGet(request, requestId, { content = false } = {}) {
+  const owned = content || requestId?.startsWith("video_9r_");
+  const authError = owned ? null : await requireValidApiKey(request);
   if (authError) return authError;
 
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const provider = await resolveGetProvider(request, preferredConnectionId);
-
-  const credentials = await getProviderCredentials(provider, null, null, { preferredConnectionId });
+  const provider = owned ? ZEN : await resolveGetProvider(request, preferredConnectionId);
+  if (provider === ZEN && !owned) return errorResponse(404, "Video job not found.");
+  const resource = owned ? await loadZenVideoJob(request, requestId, content) : null;
+  if (resource instanceof Response) return resource;
+  const credentials = resource?.credentials || await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);
   }
@@ -271,6 +290,7 @@ export async function handleVideoGet(request, requestId) {
   const result = await handleVideoProxyCore({
     provider,
     requestId,
+    job: resource?.job,
     credentials: refreshedCredentials,
     signal: request.signal,
     log,
@@ -285,12 +305,14 @@ export async function handleVideoGet(request, requestId) {
   });
 
   if (result.success) {
-    await clearAccountError(credentials.connectionId, credentials, null);
+    await clearAccountError(credentials.connectionId, credentials, resource?.job.model ?? null);
     return withConnectionHeader(result.response, credentials.connectionId);
   }
 
-  await markAccountUnavailable(
-    credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
-  );
+  if (!owned || result.status !== 404) {
+    await markAccountUnavailable(
+      credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, resource?.job.model ?? null
+    );
+  }
   return result.response;
 }

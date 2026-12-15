@@ -1,10 +1,17 @@
 import { normalizeNousFreeModels } from "open-sse/services/nous.js";
+import { isNonChatModel } from "@/shared/constants/models";
 
 // Free OpenCode models that don't use the "-free" id suffix
 const KNOWN_FREE_OPENCODE_MODELS = ["big-pickle"];
 
 // Upstream returns "Model is unavailable" for this id (2026-09-02) — re-enable when fixed
 const DEAD_FREE_OPENCODE_MODELS = new Set(["deepseek-v4-flash-free"]);
+
+// OpenCode also lists decision and embedding endpoints. Older lists omit type.
+function isOpenCodeChat(model, provider) {
+  const type = model?.type || model?.kind;
+  return typeof model?.id === "string" && (!type || type === "chat" || type === "llm") && !isNonChatModel(provider, model.id);
+}
 
 export const FILTERS = {
   "openrouter-free": (models) =>
@@ -20,14 +27,13 @@ export const FILTERS = {
 
   "opencode-free": (models) =>
     models
-      .filter((m) => (m.id?.endsWith("-free") || KNOWN_FREE_OPENCODE_MODELS.includes(m.id)) && !DEAD_FREE_OPENCODE_MODELS.has(m.id))
+      .filter((m) => isOpenCodeChat(m, "opencode") && (m.id.endsWith("-free") || KNOWN_FREE_OPENCODE_MODELS.includes(m.id)) && !DEAD_FREE_OPENCODE_MODELS.has(m.id))
       .map((m) => ({ id: m.id, name: m.id })),
 
-  // Go subscription catalogue — every /models id is selectable; the endpoint lane
-  // per model is resolved by the family regex (see open-sse/providers/models/helpers.js)
+  // Go subscription catalogue — the provider page adds these suggestions as LLMs.
   "opencode-go": (models) =>
     (Array.isArray(models) ? models : [])
-      .filter((m) => typeof m?.id === "string")
+      .filter((m) => isOpenCodeChat(m, "opencode-go"))
       .map((m) => ({ id: m.id, name: m.id })),
 
   // models.dev returns a large catalog; keep only mimo models
