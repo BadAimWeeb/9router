@@ -178,21 +178,40 @@ describe("Schema migrations", () => {
     expect(await db.getApiKeyById(key.id)).toMatchObject(composed);
   });
 
-  it("moves local-only permission off the upstream visibility field", async () => {
+  it("keeps legacy local-only keys local without changing upstream grants", async () => {
     const db = await (await import("@/lib/db/driver.js")).getAdapter();
     const keys = await import("@/lib/db/repos/apiKeysRepo.js");
     const local = await keys.createApiKey("Local", "test");
     const remote = await keys.createApiKey("Remote", "test");
     db.run("UPDATE apiKeys SET quotaAccess = 'local' WHERE id = ?", [local.id]);
     db.run("UPDATE apiKeys SET quotaAccess = 'full' WHERE id = ?", [remote.id]);
-    db.exec("ALTER TABLE apiKeys DROP COLUMN localQuotaAccess");
+    db.exec("ALTER TABLE apiKeys DROP COLUMN quotaProviders");
     db.run("UPDATE _meta SET value = '3' WHERE key = 'schemaVersion'");
     db.close();
     delete global._dbAdapter;
     vi.resetModules();
     const { getApiKeyById } = await import("@/lib/db/repos/apiKeysRepo.js");
-    expect(await getApiKeyById(local.id)).toMatchObject({ localQuotaAccess: true, quotaAccess: "none" });
-    expect(await getApiKeyById(remote.id)).toMatchObject({ localQuotaAccess: false, quotaAccess: "full" });
+    expect(await getApiKeyById(local.id)).toMatchObject({ quotaProviders: null, quotaAccess: "none" });
+    expect(await getApiKeyById(remote.id)).toMatchObject({ quotaProviders: null, quotaAccess: "full" });
+  });
+
+  it("retires stored local opt-outs without exposing providers or resetting budgets", async () => {
+    const db = await (await import("@/lib/db/driver.js")).getAdapter();
+    const keys = await import("@/lib/db/repos/apiKeysRepo.js");
+    const key = await keys.createApiKey("Old", "test", { limit: { type: "usd", value: 7, reset: "never" } });
+    db.exec("ALTER TABLE apiKeys DROP COLUMN quotaProviders");
+    db.exec("ALTER TABLE apiKeys ADD COLUMN localQuotaAccess INTEGER NOT NULL DEFAULT 0 CHECK (localQuotaAccess IN (0, 1))");
+    db.run("UPDATE _meta SET value = '5' WHERE key = 'schemaVersion'");
+    db.close();
+    delete global._dbAdapter;
+    vi.resetModules();
+    const { GET } = await import("@/app/api/v1/key/route.js");
+    const response = await GET(new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } }));
+    const { data } = await response.json();
+    expect(data).toMatchObject({ limit: 7, limit_remaining: 7 });
+    expect(data).not.toHaveProperty("upstream_quotas");
+    const upgraded = await (await import("@/lib/db/driver.js")).getAdapter();
+    expect(upgraded.all("PRAGMA table_info(apiKeys)").map(c => c.name)).not.toContain("localQuotaAccess");
   });
 
   it("fresh DB + legacy db.json → imports data automatically", async () => {

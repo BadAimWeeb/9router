@@ -15,9 +15,10 @@ export async function readBalances(baseUrl, apiKey, request = fetch, signal) {
   const result = await request(`${root}/api/v1/key`, options);
   if (result.ok) {
     const { data } = await result.json();
-    if (Array.isArray(data?.local_quotas)) {
-      return data.local_quotas.length ? data.local_quotas : spendOnly(data.usage);
-    }
+    const local = data?.local_quotas;
+    const balances = Array.isArray(local) && local.length ? local : spendOnly(data?.usage);
+    if (data?.upstream_quotas) appendUpstream(balances, data.upstream_quotas);
+    return balances;
   } else if (result.status !== 404 && result.status !== 405) {
     throw new Error(`Quota request failed (HTTP ${result.status})`);
   }
@@ -31,13 +32,46 @@ export async function readBalances(baseUrl, apiKey, request = fetch, signal) {
     reset_interval: info.budget_duration, resets_at: info.budget_reset_at }];
 }
 
+// Keep providers' absolute counters separate from local budgets. A missing
+// unit does not imply tokens, USD, or even percentages (e.g. 100 requests).
+const units = new Set(["usd", "tokens", "requests", "credits", "minutes", "bytes", "percent"]);
+
+function appendUpstream(balances, upstream) {
+  function append(row, aggregate) {
+    const account = aggregate ? row.label : `${row.provider} · ${row.name || row.email || row.id}`;
+    for (const [key, q] of Object.entries(row.quotas || {})) {
+      if (!Number.isFinite(q?.used) || !Number.isFinite(q.total)) continue;
+      const unit = q.unit || q.currency || "";
+      const type = unit === "$" ? "usd" : unit === "%" ? "percent" : unit.toLowerCase();
+      const suffix = unit && !units.has(type) ? ` (${unit})` : "";
+      const balance = q.isCreditBalance === true;
+      const reset = q.resetAt || row.resetAt;
+      balances.push({
+        id: `upstream:${JSON.stringify([row.provider, aggregate ? null : row.id, key])}`,
+        name: `Upstream · ${account} · ${key}${suffix}`,
+        type: units.has(type) ? type : "unknown",
+        ...(balance ? { remaining: q.total } : { used: q.used, total: q.total, remaining: q.remaining }),
+        ...(reset ? { reset_interval: clean(key), resets_at: reset } : {}),
+      });
+    }
+  }
+  for (const row of upstream.aggregated || []) append(row, true);
+  for (const row of upstream.connections || []) append(row, false);
+  if (upstream.error || upstream.errors?.length) {
+    balances.push({ id: "upstream:unavailable", unavailable: true,
+      name: upstream.error ? "Upstream quotas unavailable" : `Upstream quotas unavailable for ${upstream.errors.length} ${upstream.errors.length === 1 ? "connection" : "connections"}` });
+  }
+}
+
 function spendOnly(used) {
   if (!Number.isFinite(used)) throw new Error("Missing quota data");
   return [{ id: "spend", name: "Spend", type: "usd", used }];
 }
 
+const clean = text => text.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+
 export function label(row) {
-  const name = row.name.replace(/[\p{Cc}\p{Cf}]/gu, " ");
+  const name = clean(row.name);
   if (row.mode === "hard") return `${name} · ${row.conditional ? "conditional cap" : "global cap"}`;
   return row.weight === undefined ? name : `${name} · ${row.weight}${row.stop_on_exhaustion ? " · hard stop" : ""}`;
 }

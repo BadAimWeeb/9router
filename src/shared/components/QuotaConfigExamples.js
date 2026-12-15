@@ -13,28 +13,33 @@ const SOURCE = `${REPO}/tree/${RELEASE}/integrations/9router-usage`;
 const DIR = `$HOME/.local/share/9router/${RELEASE}`;
 
 function installExtension(tool) {
+  const omp = tool === "omp";
   return `(
   set -eu
-  mkdir -p "${DIR}"
-  for file in ${tool}.js quotas.js${tool === "omp" ? " compaction.js" : ""}; do
-    curl -fsS ${shellQuote(extensionSource())}/"$file" -o "${DIR}/$file"
+  dir="${omp ? OMP_DIR : PI_DIR}"
+  mkdir -p "$dir"
+  tmp=$(mktemp -d "$dir/.install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  for file in quotas.js${omp ? " compaction.js" : ""} ${tool}.js; do
+    curl -fsS ${shellQuote(extensionSource())}/"$file" -o "$tmp/$file"
   done
+  mv "$tmp/quotas.js"${omp ? ' "$tmp/compaction.js"' : ""} "$dir/"
+  mv "$tmp/${tool}.js" "$dir/${omp ? "index" : "pi"}.js"
 )`;
 }
 
 function ompInstructions(url) {
-  return `Configure the 9Router usage extension for Oh My Pi (omp).
-1. Review ${SOURCE}. Download omp.js, quotas.js and compaction.js from ${extensionSource()}/ into "${DIR}". Keep all three together. No npm install is needed for the extension.
-2. Merge a provider named 9router into ~/.omp/agent/models.yml without replacing other providers or existing model overrides. Use baseUrl ${JSON.stringify(url)}, api openai-completions, authHeader true and discovery.type openai-models-list. Let the extension sync native compaction per model at startup. Reference NINEROUTER_API_KEY; do not ask me to paste a key into chat or write it to disk.
-3. Ask me to enable Show local quotas under the key's settings and export NINEROUTER_API_KEY in my shell if needed. Never print the key.
-4. Run omp usage --provider 9router -e "${DIR}/omp.js". Verify named USD and token balances, weights, reset windows and hard stops where configured. An uncapped key reports spend only.
-5. Show me how to launch omp -e "${DIR}/omp.js" and open /usage. The extension reads /api/v1/key, with /key/info as a fallback for older gateways. On HTTP 401 check the key; on 403 check Show local quotas. Do not enable upstream account access.`;
+  return `Configure the 9Router extension for Oh My Pi (omp) in my active profile.
+1. Review ${SOURCE}. Locate the agent directory (default ~/.omp/agent). Install from ${extensionSource()}/ into extensions/9router-usage/ inside that directory. Save omp.js as index.js, and keep quotas.js and compaction.js beside it. Download all three before replacing an existing installation. No npm install is needed.
+2. Merge the 9router provider into that profile's models.yml. Keep other providers, existing credentials and model overrides. Use baseUrl ${JSON.stringify(url)}, api openai-completions, authHeader true and discovery.type openai-models-list. For a new credential, reference NINEROUTER_API_KEY in the shell; never print, paste or save the secret.
+3. Restart omp normally. Remove any old -e argument from the interactive launch to avoid loading the extension twice. Select a 9router model and run /9router-sync to refresh native compaction.
+4. Enter /usage to check this key's balances. The standalone usage command may skip auto-discovery; for the default profile use ${OMP_USAGE}. For a named profile use its own installed index.js and profile flag. Upstream quotas depend on Upstream quota view. Do not change permissions.`;
 }
 
 const examples = [
   { value: "kimi", label: "omp · Kimi multi-quota", tool: "omp", hint: "Shows every balance as a percentage. Run in Bash with Node.js and omp installed. Uses a temporary profile, not your Kimi login." },
   { value: "litellm", label: "omp · LiteLLM fallback", tool: "omp", hint: "One USD budget or spend only. Keeps the 9router provider name and needs no plugin." },
-  { value: "omp", label: "omp · 9Router extension", tool: "omp", hint: "Sync compaction support at startup and show USD and token balances in /usage. Copy the setup prompt into omp or follow the manual steps below." },
+  { value: "omp", label: "omp · 9Router extension", tool: "omp", hint: "Auto-load compaction and /usage when omp starts. Copy the setup prompt into omp or follow the manual steps below." },
   { value: "pi", label: "pi · 9Router extension", tool: "pi", hint: "Install both files, select a 9router model and enter /9router-usage." },
 ];
 
@@ -131,7 +136,7 @@ function quotaConfigs(mode, harness, url, config, key) {
       ] : []),
       ...(mode === "pi" ? [
         { filename: "Install the pi extension · Bash", content: installExtension("pi") },
-        { filename: "Terminal", content: `pi -e "${DIR}/pi.js" --provider 9router` },
+        { filename: "Terminal", content: `pi -e "${PI_DIR}/pi.js" --provider 9router` },
       ] : []),
     ];
   }
@@ -139,7 +144,7 @@ function quotaConfigs(mode, harness, url, config, key) {
   return [
     ...(extension ? [
       { filename: "Setup prompt for omp · no key included", content: ompInstructions(url) },
-      { filename: "1. Install the extension · Bash", content: installExtension("omp") },
+      { filename: "1. Install in the default omp profile · Bash", content: installExtension("omp") },
     ] : []),
     { filename: extension ? "2. Merge into ~/.omp/agent/models.yml" : "~/.omp/agent/models.yml", content: `providers:
   9router:
@@ -151,8 +156,8 @@ function quotaConfigs(mode, harness, url, config, key) {
     discovery:
       type: ${mode === "litellm" ? "litellm" : "openai-models-list"}${config.yaml}` },
     ...(extension ? [
-      { filename: "3. Check balances · Terminal", content: `omp usage --provider 9router -e "${DIR}/omp.js"` },
-      { filename: "4. Start omp, then enter /usage", content: `omp -e "${DIR}/omp.js"` },
+      { filename: "3. Restart omp, select a 9router model and enter /9router-sync", content: "omp" },
+      { filename: "4. Enter /usage in omp, or check from a separate terminal", content: OMP_USAGE },
     ] : mode === "litellm" ? [{ filename: "Terminal", content: "omp usage --provider 9router" }] : []),
   ];
 }
@@ -161,7 +166,6 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, ap
   const [mode, setMode] = useState(tool ? "standard" : "kimi");
   const selection = useDemoKey(apiKeys);
   const { demo, reveal, setReveal } = selection;
-  const context = demo || apiKeys.find(key => key.key === currentKey);
   const options = tool ? [
     { value: "standard", label: "Standard model setup", hint: "Use the selected endpoint for model requests." },
     ...examples.filter(example => example.tool === tool.id),
@@ -200,9 +204,10 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, ap
       </div>}
       {mode !== "standard" && (
         <p className="text-xs leading-relaxed text-text-muted">
-          {context?.localQuotaAccess !== true && <strong>Enable Show local quotas for this key. </strong>}
+          Every active key can read its own local quotas.{" "}
           {(mode === "omp" || mode === "pi") && <>
-            Review the <a className="font-medium text-primary underline" href={SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing from this instance. Keep <code>{mode}.js</code>{mode === "omp" && <>, <code>compaction.js</code></>} and <code>quotas.js</code> together. Requires curl and {mode}.
+            Review the <a className="font-medium text-primary underline" href={SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing from this instance. Requires curl and {mode}.
+            {mode === "omp" && <> The installer saves <code>omp.js</code> as <code>index.js</code>. Start omp without <code>-e</code>. Only the standalone usage check needs the explicit path. For a named profile, use its agent directory for both the extension and <code>models.yml</code>, and run omp with that profile.</>}
           </>}
         </p>
       )}

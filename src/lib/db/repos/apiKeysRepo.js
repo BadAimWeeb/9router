@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
-import { normalizeQuotaAccess, QUOTA_ACCESS_NONE } from "@/shared/utils/quotaAccess.js";
+import { normalizeQuotaAccess, validateQuotaProviders } from "@/shared/utils/quotaAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { purgeRetainedPrompts } from "@/lib/promptRetention.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
@@ -37,9 +37,10 @@ function rowToKey(row) {
     quotaSetIds: JSON.parse(row.quotaSetIds),
     personalQuotaSet: row.personalQuotaSet === null ? null : JSON.parse(row.personalQuotaSet),
     allowAsyncWithQuota: !!row.allowAsyncWithQuota,
-    localQuotaAccess: row.localQuotaAccess === 1,
     expiresAt: row.expiresAt || null,
     quotaAccess: normalizeQuotaAccess(row.quotaAccess),
+    // Only SQL NULL inherits. Corrupt stored filters must never broaden scope.
+    quotaProviders: row.quotaProviders == null ? null : validateQuotaProviders(parseJson(row.quotaProviders, [])).value ?? [],
   };
 }
 
@@ -83,6 +84,8 @@ export async function createApiKey(name, machineId, limits = {}) {
   if (!machineId) throw new Error("machineId is required");
   const checked = validateKeyLimitInput(limits);
   if (!checked.ok) throw new Error(checked.error);
+  const providers = validateQuotaProviders(limits.quotaProviders ?? null);
+  if (!providers.ok) throw new Error(providers.error);
   const db = await getAdapter();
   const { generateApiKeyWithMachine } = await import("@/shared/utils/apiKey");
   const result = generateApiKeyWithMachine(machineId);
@@ -103,15 +106,15 @@ export async function createApiKey(name, machineId, limits = {}) {
     quotaSetIds: [],
     personalQuotaSet: null,
     allowAsyncWithQuota: false,
-    localQuotaAccess: false,
     expiresAt: checked.value.expiresAt ?? null,
-    quotaAccess: QUOTA_ACCESS_NONE,
+    quotaAccess: normalizeQuotaAccess(limits.quotaAccess),
+    quotaProviders: providers.value,
   };
   const cols = keyAccessToColumns(KEY_ACCESS_UNRESTRICTED);
   db.run(
-    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, limitMode, expiresAt, quotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, limitMode, expiresAt, quotaAccess, quotaProviders) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [apiKey.id, apiKey.key, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow, apiKey.note,
-      ...limitToColumns(apiKey.limit), apiKey.expiresAt, apiKey.quotaAccess]
+      ...limitToColumns(apiKey.limit), apiKey.expiresAt, apiKey.quotaAccess, providers.value && stringifyJson(providers.value)]
   );
   return apiKey;
 }
@@ -122,8 +125,8 @@ export async function updateApiKey(id, data) {
     if (!checked.ok) throw new Error(checked.error);
     data = { ...data, ...checked.value };
   }
-  for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
-    if (Object.hasOwn(data, field) && typeof data[field] !== "boolean") throw new Error(`${field} must be a boolean`);
+  if (Object.hasOwn(data, "allowAsyncWithQuota") && typeof data.allowAsyncWithQuota !== "boolean") {
+    throw new Error("allowAsyncWithQuota must be a boolean");
   }
   if (Object.hasOwn(data, "promptRetentionEnabled") && typeof data.promptRetentionEnabled !== "boolean") {
     throw new Error("promptRetentionEnabled must be a boolean");
@@ -146,16 +149,19 @@ export async function updateApiKey(id, data) {
     const merged = { ...rowToKey(row), ...data };
     const cols = keyAccessToColumns(merged.access);
     const quotaAccess = normalizeQuotaAccess(data.quotaAccess !== undefined ? data.quotaAccess : row.quotaAccess);
+    const providers = validateQuotaProviders(merged.quotaProviders);
+    if (!providers.ok) throw new Error(providers.error);
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, limitMode = ?, expiresAt = ?, quotaAccess = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ?, allowAsyncWithQuota = ?, localQuotaAccess = ? WHERE id = ?`,
+      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, limitMode = ?, expiresAt = ?, quotaAccess = ?, quotaProviders = ?, promptRetentionEnabled = ?, announce1mVariants = ?, tokenSaverOverride = ?, customPromptOverride = ?, allowAsyncWithQuota = ? WHERE id = ?`,
       [
         merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0,
         cols.accessRestricted, cols.accessAllow, merged.note || null, ...limitToColumns(merged.limit), merged.expiresAt || null, quotaAccess,
+        providers.value && stringifyJson(providers.value),
         merged.promptRetentionEnabled === true ? 1 : 0,
         merged.announce1mVariants === true ? 1 : 0,
         merged.tokenSaverOverride === "off" ? "off" : "inherit",
         merged.customPromptOverride ? stringifyJson(merged.customPromptOverride) : null,
-        merged.allowAsyncWithQuota ? 1 : 0, merged.localQuotaAccess ? 1 : 0,
+        merged.allowAsyncWithQuota ? 1 : 0,
         id,
       ]
     );

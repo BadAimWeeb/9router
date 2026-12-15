@@ -44,7 +44,7 @@ it("enforces a key-wide hard cap across weighted fallback, prior spend and overl
   const { a, b } = await configure([{ ...quota, weight: 10, value: 2 }, { ...quota, weight: 1 }],
     [{ mode: "fixed", value: 2, scope: [] }], usd, 100);
   await send(a, "first", { cost: 33 });
-  const key = await db.updateApiKey(a.id, { limit: { ...usd, mode: "hard", value: 6 }, localQuotaAccess: true });
+  const key = await db.updateApiKey(a.id, { limit: { ...usd, mode: "hard", value: 6 } });
   const snapshot = async () => (await (await GET(new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } }))).json()).data;
   expect((await snapshot()).limit_remaining).toBe(4);
   await send(key, "second", { cost: 50 });
@@ -87,7 +87,7 @@ it("charges matching personal and reusable caps alongside the selected tier, not
 it("does not let hard caps fund exhausted tiers or let opt-in async jobs bypass a matching cap", async () => {
   const { a } = await configure([{ ...quota, weight: 1, value: 1 },
     { ...quota, name: "Special", mode: "hard", scope: ["openai/special"], value: 2 }]);
-  const key = await db.updateApiKey(a.id, { allowAsyncWithQuota: true, localQuotaAccess: true });
+  const key = await db.updateApiKey(a.id, { allowAsyncWithQuota: true });
   const request = new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } });
   const auth = await asyncApi.authenticateAsync(request);
   await send(key, "special", { cost: 1 });
@@ -187,15 +187,14 @@ it("exposes only the caller's local balances, even when exhausted or forced to r
   const read = key => GET(new Request(`http://localhost/api/v1/key?force=1&keyId=${b.id}`, {
     headers: { Authorization: `Bearer ${key.key}` },
   }));
-  expect((await read(a)).status).toBe(403);
-  await db.updateApiKey(a.id, { localQuotaAccess: true, note: "admin only" });
-  await db.updateApiKey(b.id, { localQuotaAccess: true });
+  await db.updateApiKey(a.id, { note: "admin only" });
   await send(a, "special", { prompt_tokens: 13, cost: 1 });
   await send(a, "other", { cost: 10 });
   await send(b, "other", { cost: 7 });
   const response = await read(a);
   expect(response.headers.get("cache-control")).toContain("no-store");
   const { data } = await response.json();
+  expect(data).not.toHaveProperty("upstream_quotas");
   expect(data).toMatchObject({
     expires_at: null, limit: 10, limit_reset: null, limit_remaining: 0, usage: 11, effective_budget: null,
     budgets: [
@@ -219,12 +218,11 @@ it("exposes only the caller's local balances, even when exhausted or forced to r
 it("keeps local visibility local for a key without limits", async () => {
   const { GET } = await import("@/app/api/v1/key/route.js");
   const key = await db.createApiKey("No limit", "test");
-  await db.updateApiKey(key.id, { localQuotaAccess: true });
   const result = await GET(new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key.key } }));
   expect((await result.json()).data).toMatchObject({ limit: null, limit_remaining: null, usage: 0, budgets: [], local_quotas: [] });
 });
 
-it("keeps local access independent of provider visibility, including after backup restore", async () => {
+it("always returns local balances and restores upstream scope independently of legacy local flags", async () => {
   const { GET } = await import("@/app/api/v1/key/route.js");
   const { GET: upstream } = await import("@/app/api/quota/route.js");
   const { PUT } = await import("@/app/api/keys/[id]/route.js");
@@ -234,27 +232,34 @@ it("keeps local access independent of provider visibility, including after backu
   const local = () => GET(request("api/v1/key"));
   const remote = () => upstream(request("api/quota"));
   expect((await GET(new Request("http://localhost/api/v1/key"))).status).toBe(401);
-  expect((await update({ localQuotaAccess: "true" })).status).toBe(400);
-  expect((await update({ quotaAccess: "local" })).status).toBe(400);
-  expect((await update({ quotaAccess: "anonymized-account" })).status).toBe(200);
-  expect((await local()).status).toBe(403);
-  expect(await (await remote()).json()).toMatchObject({ mode: "anonymized-account", connections: [] });
-  await update({ localQuotaAccess: true });
-  await db.importDb(await db.exportDb());
-  expect((await local()).status).toBe(200);
-  expect((await remote()).status).toBe(200);
-  await update({ quotaAccess: "none" });
+  expect(key).not.toHaveProperty("localQuotaAccess");
   expect((await local()).status).toBe(200);
   expect((await remote()).status).toBe(403);
-  await update({ localQuotaAccess: false });
-  expect((await local()).status).toBe(403);
+  expect((await update({ quotaAccess: "local" })).status).toBe(400);
+  const updated = await update({ localQuotaAccess: false, quotaAccess: "anonymized-account", quotaProviders: ["Codex", "codex"] });
+  expect((await updated.json()).key).not.toHaveProperty("localQuotaAccess");
+  const backup = await db.exportDb();
+  const saved = backup.apiKeys.find(k => k.id === key.id);
+  expect(saved).toMatchObject({ quotaAccess: "anonymized-account", quotaProviders: ["codex"] });
+  expect(saved).not.toHaveProperty("localQuotaAccess");
+  saved.localQuotaAccess = false;
+  await db.importDb(backup);
+  expect(await db.getApiKeyById(key.id)).toMatchObject({ quotaProviders: ["codex"] });
+  const upstreamOnly = await (await remote()).json();
+  expect(upstreamOnly).toMatchObject({ mode: "anonymized-account", connections: [] });
+  expect(await (await local()).json()).toMatchObject({ data: { local_quotas: [], upstream_quotas: upstreamOnly } });
+  await update({ quotaAccess: "none" });
+  expect((await (await local()).json()).data).not.toHaveProperty("upstream_quotas");
+  expect((await remote()).status).toBe(403);
+  saved.quotaProviders = "all";
+  await expect(db.importDb(backup)).rejects.toThrow(/quotaProviders/);
+  expect((await db.getApiKeyById(key.id)).quotaAccess).toBe("none");
 });
 
 it("counts locally priced overlapping charges once and identifies the next active USD tier", async () => {
   const { GET } = await import("@/app/api/v1/key/route.js");
   const { a } = await configure([{ ...quota, weight: 50, value: 2 }, { ...quota, weight: 50 }],
     [{ mode: "fixed", value: 2, scope: [] }], usd);
-  await db.updateApiKey(a.id, { localQuotaAccess: true });
   const read = async () => (await (await GET(new Request("http://localhost/v1/key", { headers: { "x-api-key": a.key } }))).json()).data;
   expect((await read()).effective_budget).toMatchObject({ scope: "api_key", remaining_usd: 2 });
   await send(a, "model", { cost: 20 });
@@ -267,7 +272,6 @@ it("counts locally priced overlapping charges once and identifies the next activ
 it("uses UTC day, Monday and month windows and never translates a token limit into USD", async () => {
   const { GET } = await import("@/app/api/v1/key/route.js");
   const key = await db.createApiKey("Windows", "test", { limit: { type: "tokens", value: 50, reset: "never" } });
-  await db.updateApiKey(key.id, { localQuotaAccess: true });
   const amounts = [["2026-04-30", 1], ["2026-05-03", 2], ["2026-05-04", 4], ["2026-05-05", 8]];
   for (const [date, cost] of amounts) await send(key, "model", { cost, prompt_tokens: 2 }, { timestamp: `${date}T00:00:00.000Z` });
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -288,8 +292,6 @@ it("returns Kimi rows in charging order without leaking another key or manufactu
     { ...quota, name: "Priority", type: "tokens", weight: 50, reset: "daily" },
   ], [], usd, 20);
   const read = () => GET(new Request(`http://localhost/v1/usages?key=${b.key}`, { headers: { Authorization: `Bearer ${a.key}` } }));
-  expect((await read()).status).toBe(403);
-  await db.updateApiKey(a.id, { localQuotaAccess: true });
   await send(a, "special", { cost: 1, prompt_tokens: 12 });
   const response = await read();
   expect(response.headers.get("cache-control")).toContain("no-store");
@@ -309,7 +311,6 @@ it("reports global hard caps without treating a conditional balance as a key-wid
     { ...quota, name: "Daily", mode: "hard", value: 5 },
     { ...quota, name: "Special", mode: "hard", scope: ["openai/special"], value: 1 },
   ]);
-  await db.updateApiKey(a.id, { localQuotaAccess: true });
   const request = path => new Request(`http://localhost/${path}`, { headers: { "x-api-key": a.key } });
   await send(a, "special", { cost: 1 });
   expect((await gate(a, "openai/special")).status).toBe(429);
@@ -326,7 +327,6 @@ it("reports global hard caps without treating a conditional balance as a key-wid
 it("reports spend rather than a synthetic cap for an unlimited Kimi key", async () => {
   const { GET } = await import("@/app/api/v1/usages/route.js");
   const key = await db.createApiKey("Uncapped", "test");
-  await db.updateApiKey(key.id, { localQuotaAccess: true });
   await send(key, "model", { cost: 2 });
   const response = await GET(new Request("http://localhost/v1/usages", { headers: { Authorization: `Bearer ${key.key}` } }));
   expect(await response.json()).toEqual({ totalQuota: { name: "Spend (USD)", used: 2 } });
@@ -339,8 +339,6 @@ it("keeps plugin IDs stable on reorder and private across linked keys", async ()
     const res = await GET(new Request("http://localhost/v1/key", { headers: { Authorization: `Bearer ${key.key}` } }));
     return (await res.json()).data.local_quotas.map(q => q.id);
   };
-  await db.updateApiKey(a.id, { localQuotaAccess: true });
-  await db.updateApiKey(b.id, { localQuotaAccess: true });
   const original = await read(a);
   expect(original[0]).not.toBe(original[1]);
   expect(original[0]).not.toBe(set.quotas[1].id);
@@ -369,8 +367,6 @@ it("reports the active local USD tier to LiteLLM, ignoring requested key overrid
   const read = () => GET(new Request(`http://localhost/key/info?key=${b.key}`, { headers: { Authorization: `Bearer ${a.key}` } }));
   expect((await GET(new Request("http://localhost/key/info"))).status).toBe(401);
   await db.updateApiKey(a.id, { quotaAccess: "full" });
-  expect((await read()).status).toBe(403);
-  await db.updateApiKey(a.id, { localQuotaAccess: true, quotaAccess: "none" });
   await send(a, "model", { cost: 1 });
   const first = await read();
   expect(first.headers.get("cache-control")).toContain("no-store");
@@ -386,7 +382,6 @@ it("reports the active local USD tier to LiteLLM, ignoring requested key overrid
 it("does not present token limits or model-specific balances as global dollar caps", async () => {
   const { GET } = await import("@/app/api/key/info/route.js");
   const { a } = await configure([{ ...quota, scope: ["openai/special"] }], [], { ...usd, type: "tokens" });
-  await db.updateApiKey(a.id, { localQuotaAccess: true });
   await send(a, "special", { cost: 2, prompt_tokens: 1 });
   const response = await GET(new Request("http://localhost/api/key/info", { headers: { "x-api-key": a.key } }));
   expect(await response.json()).toEqual({ info: { spend: 2, max_budget: null, budget_duration: null, budget_reset_at: null, expires: null } });
