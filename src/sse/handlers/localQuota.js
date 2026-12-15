@@ -35,9 +35,8 @@ export async function localQuotaResponse(request, format) {
     const key = token && await getApiKeyByKey(token);
     const now = new Date();
     if (!key?.isActive || isKeyExpired(key, now)) return error(401, "Invalid API key");
-    if (!key.localQuotaAccess) return error(403, "Local quota access is disabled for this key");
     const snapshot = await getLocalQuotaSnapshot(key, now);
-    return Response.json(format(key, snapshot, effectiveUsd(snapshot)), { headers });
+    return Response.json(await format(key, snapshot, effectiveUsd(snapshot), request), { headers });
   } catch (err) {
     console.error("[Current key] Failed to read local quotas:", err);
     return error(500, "Failed to read local quotas");

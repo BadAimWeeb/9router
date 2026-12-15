@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { localQuotaResponse, quotaOptions } from "@/sse/handlers/localQuota.js";
 import { maskKeyForDisplay } from "@/lib/promptRetention.js";
+import { normalizeQuotaAccess, QUOTA_ACCESS_NONE } from "@/shared/utils/quotaAccess.js";
 
 export const dynamic = "force-dynamic";
 export const OPTIONS = quotaOptions;
 
-function currentKey(key, { base, quotas, usage }, effectiveStatus) {
+async function currentKey(key, { base, quotas, usage }, effectiveStatus, request) {
   const budgets = [];
   const local_quotas = [];
   let effective = null;
@@ -34,7 +35,7 @@ function currentKey(key, { base, quotas, usage }, effectiveStatus) {
     if (row === base) keyLimit = budget;
     if (status === effectiveStatus) effective = budget;
   }
-  return { data: {
+  const data = {
     label: maskKeyForDisplay(key.key), expires_at: key.expiresAt,
     limit: keyLimit?.limit_usd ?? null, limit_remaining: keyLimit?.remaining_usd ?? null,
     limit_reset: keyLimit?.reset_interval ?? null, include_byok_in_limit: false,
@@ -45,7 +46,26 @@ function currentKey(key, { base, quotas, usage }, effectiveStatus) {
     // No separate OpenRouter free-model request pool is enforced locally.
     free_model_daily_requests: { used: 0, limit: -1, remaining: -1 },
     rate_limit: { requests: -1, interval: "10s", note: "This field is deprecated and safe to ignore." },
-  } };
+  };
+  if (normalizeQuotaAccess(key.quotaAccess) !== QUOTA_ACCESS_NONE) {
+    // Don't load provider handlers for local-only keys. Keep local balances
+    // available even when a provider hangs past the extension's request budget.
+    const timeout = AbortSignal.timeout(8000);
+    const signal = AbortSignal.any([request.signal, timeout]);
+    try {
+      const { getUpstreamQuota } = await import("@/sse/services/upstreamQuota.js");
+      data.upstream_quotas = await Promise.race([
+        getUpstreamQuota(key, request, signal),
+        new Promise((_, reject) => {
+          signal.throwIfAborted();
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      ]);
+    } catch {
+      data.upstream_quotas = { mode: key.quotaAccess, error: "unavailable" };
+    }
+  }
+  return { data };
 }
 
 export function GET(request) {

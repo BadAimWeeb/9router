@@ -20,7 +20,10 @@ import EndpointRow from "./components/EndpointRow";
 import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
-import KeyAccessControls from "./components/KeyAccessControls";
+import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
+import KeyAccessControls, { KeyAccessSummary } from "./components/KeyAccessControls";
+import { keyEditPatch } from "./components/keyAccessDraft";
+import styles from "./components/KeyEditor.module.css";
 import KeyLimitFields from "./components/KeyLimitFields";
 import KeyExpiryFields, { expiryFormFromKey, expiryFormError, expiryFromForm } from "./components/KeyExpiryFields";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
@@ -42,11 +45,6 @@ const KEY_FLAGS = [
     label: "Allow async jobs with quotas",
     description: "Jobs are charged when results return and may exceed spending or token limits. An exhausted hard cap still blocks new jobs that match its scope.",
   },
-  {
-    field: "localQuotaAccess",
-    label: "Show local quotas",
-    description: "Allow this key to read its own budgets via OpenRouter, Kimi, and LiteLLM quota endpoints. Does not grant access to provider accounts."
-  },
 ];
 
 export default function APIPageClient({ machineId }) {
@@ -63,7 +61,8 @@ export default function APIPageClient({ machineId }) {
   const [createdKey, setCreatedKey] = useState(null);
   const [savingKey, setSavingKey] = useState(false);
   const [editAccess, setEditAccess] = useState(KEY_ACCESS_UNRESTRICTED);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(null);
+  const [expandingGroup, setExpandingGroup] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
   const [editKey, setEditKey] = useState(null);
   const [editName, setEditName] = useState("");
@@ -299,11 +298,12 @@ export default function APIPageClient({ machineId }) {
     const res = await fetch("/api/keys?retentionEvents=1");
     if (!res.ok) throw new Error("Could not refresh API keys.");
     const data = await res.json();
+    if (!Array.isArray(data.keys)) throw new Error("Invalid API key list");
     setRetentionEvents(Array.isArray(data.retentionEvents) ? data.retentionEvents : []);
-    return data.keys || [];
+    return data.keys;
   };
 
-  const fetchData = async () => {
+  const fetchData = async ({ provisionDefault = false } = {}) => {
     try {
       let existing = await fetchKeys();
       // Auto-provision a default key for first-time users so the endpoint works out of the box.
@@ -674,7 +674,7 @@ export default function APIPageClient({ machineId }) {
   };
 
   const handleCreateKey = async () => {
-    if (!newKeyName.trim()) return;
+    if (savingKey || !newKeyName.trim()) return;
     const budget = validateKeyLimitInput({ limit: newBudget });
     const invalid = budget.error || expiryFormError(newExpiry);
     if (invalid) return setCreateError(invalid);
@@ -684,7 +684,7 @@ export default function APIPageClient({ machineId }) {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName, limit: budget.value.limit, expiresAt: expiryFromForm(newExpiry) }),
+        body: JSON.stringify({ name: newKeyName.trim(), limit: budget.value.limit, expiresAt: expiryFromForm(newExpiry) }),
       });
       const data = await res.json().catch(() => ({}));
 
@@ -744,42 +744,16 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  // Save the key's visibility mode for GET /api/quota.
-  const handleUpdateQuotaAccess = async (id, quotaAccess) => {
-    try {
-      const res = await fetch(`/api/keys/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quotaAccess }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.key) {
-        setKeys(prev => prev.map(k => k.id === id ? { ...k, quotaAccess: data.key.quotaAccess } : k));
-      } else {
-        console.log("Error updating key quota access:", data.error || res.status);
-      }
-    } catch (error) {
-      console.log("Error updating key quota access:", error);
-    }
-  };
-
-  // Save a key's access (restricted flag + allow list).
-  const handleUpdateKeyAccess = async (id, access) => {
-    try {
-      const res = await fetch(`/api/keys/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ access }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.key) {
-        setKeys(prev => prev.map(k => k.id === id ? { ...k, access: data.key.access } : k));
-        return null;
-      }
-      return data.error || `Failed to update key (${res.status})`;
-    } catch (error) {
-      return error.message || "Failed to update key access";
-    }
+  const handleUpdateQuotaAccess = async (id, changes) => {
+    const res = await fetch(`/api/keys/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.key) throw new Error(data.error || "Could not save upstream quota settings.");
+    const { quotaAccess, quotaProviders } = data.key;
+    setKeys(prev => prev.map(k => k.id === id ? { ...k, quotaAccess, quotaProviders } : k));
   };
 
   const handleEditKey = (key) => {
@@ -787,18 +761,20 @@ export default function APIPageClient({ machineId }) {
     setEditName(key.name || "");
     setEditNote(key.note || "");
     setEditExpiry(expiryFormFromKey(key));
+    setEditAccess(key.access || KEY_ACCESS_UNRESTRICTED);
+    setExpandingGroup(false);
     setEditError("");
   };
 
   const handleSaveKeyEdit = async () => {
-    if (!editKey || !editName.trim()) return;
+    if (savingKey || expandingGroup || !editKey || !editName.trim()) return;
     const invalid = expiryFormError(editExpiry);
     if (invalid) return setEditError(invalid);
     const patch = keyEditPatch(editKey, {
       name: editName,
       note: editNote,
       access: editAccess,
-      ...limitPayloadFromForm(editLimits),
+      expiresAt: expiryFromForm(editExpiry),
     });
     if (!Object.keys(patch).length) return setEditKey(null);
 
@@ -807,10 +783,14 @@ export default function APIPageClient({ machineId }) {
       const res = await fetch(`/api/keys/${editKey.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName.trim(), note: editNote.trim(), expiresAt: expiryFromForm(editExpiry) }),
+        body: JSON.stringify(patch),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.key) {
+        // Keep the saved fields even if the usage and quota refresh fails.
+        setKeys(prev => prev.map(k => k.id === editKey.id
+          ? { ...k, ...data.key, limitStatus: "expiresAt" in patch ? null : k.limitStatus }
+          : k));
         await fetchData();
         setEditKey(null);
         setEditError("");
@@ -1307,7 +1287,7 @@ export default function APIPageClient({ machineId }) {
                     {key.limit && (
                       <p className="text-text-muted">
                         {key.limit.mode === "hard" ? "Global hard cap" : key.baseWeight == null ? "Weighted" : `Weight ${key.baseWeight}`}
-                        {key.limit.mode !== "hard" && key.limitStatus.blocked && (
+                        {key.limit.mode !== "hard" && key.limitStatus?.blocked && (
                           <span className="ml-1 text-amber-600 dark:text-amber-400">Exhausted</span>
                         )}
                       </p>
@@ -1355,6 +1335,7 @@ export default function APIPageClient({ machineId }) {
                   </button>
                 </div>
                 <div className="col-span-full flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs">
+                  <KeyAccessSummary access={key.access} onEdit={() => handleEditKey(key)} />
                   <button type="button" className="font-medium text-primary hover:underline" onClick={() => setQuotaManager({ keyId: key.id })}>
                     Manage key quotas
                   </button>
@@ -1409,11 +1390,6 @@ export default function APIPageClient({ machineId }) {
                           {status?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
                         </label>
                         <p id={statusId} className="text-xs text-text-muted mt-1">{description}</p>
-                        {field === "localQuotaAccess" && (
-                          <button type="button" className="mt-1 text-xs font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
-                            View configuration examples
-                          </button>
-                        )}
                         {status?.error && <p role="alert" className="text-xs text-red-500 mt-1">{status.error}</p>}
                       </div>
                     );
@@ -1448,25 +1424,16 @@ export default function APIPageClient({ machineId }) {
                     apiKey={key}
                     onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
                   />
+                  <div className="mt-3 text-xs text-text-muted">
+                    This key can always read its own usage and remaining local quotas.{" "}
+                    <button type="button" className="font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
+                      View configuration examples
+                    </button>
+                  </div>
                   <QuotaAccessControls
                     apiKey={key}
-                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
+                    onChange={(changes) => handleUpdateQuotaAccess(key.id, changes)}
                   />
-                  <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <KeyAccessControls
-                    inline
-                    apiKey={key}
-                    onChange={(access) => handleUpdateKeyAccess(key.id, access)}
-                    onRequestRestrict={() => setConfirmState({
-                      title: "Restrict API Key",
-                      message: `Restrict API key "${key.name}"?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`,
-                      onConfirm: async () => {
-                        setConfirmState(null);
-                        handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] });
-                      }
-                    })}
-                  />
-                </div>
                 </details>
               </div>
             ))}
@@ -1545,17 +1512,12 @@ export default function APIPageClient({ machineId }) {
           />
           <KeyExpiryFields idPrefix="new-key" value={newExpiry} onChange={(v) => { setNewExpiry(v); setCreateError(""); }} />
           <KeyLimitFields value={newBudget} onChange={(v) => { setNewBudget(v); setCreateError(""); }} />
-          <p className="text-xs text-text-muted">After creation, use “Manage key quotas” to change this budget, add model-specific caps or link templates.</p>
-          {createError && <p className="text-xs text-red-500">{createError}</p>}
-          <div className="flex gap-2">
-            <Button onClick={handleCreateKey} fullWidth disabled={!newKeyName.trim()}>
-              Create
-            </Button>
-            <Button onClick={closeAddModal} variant="ghost" fullWidth>
-              Cancel
-            </Button>
-          </div>
-        </div>
+          <p className="text-xs text-text-muted">
+            New keys allow all models. Edit the key before sharing it to restrict model access.
+            Use “Manage key quotas” to change the budget, add model-specific caps or link templates.
+          </p>
+          {createError && <p role="alert" className="text-sm text-danger">{createError}</p>}
+        </fieldset>
       </Modal>
 
       {/* Edit Key Modal */}
@@ -1564,14 +1526,14 @@ export default function APIPageClient({ machineId }) {
         title="Edit API Key"
         size="xl"
         className={styles.editor}
-        inert={pickerOpen}
+        inert={!!pickerOpen}
         onClose={() => !savingKey && setEditKey(null)}
         footer={
           <div className="flex w-full flex-col gap-2">
             {editError && <p role="alert" className="text-sm text-danger">{editError}</p>}
             <div className="flex justify-end gap-2">
               <Button onClick={() => setEditKey(null)} variant="ghost" disabled={savingKey}>Cancel</Button>
-              <Button onClick={handleSaveKeyEdit} loading={savingKey} disabled={!editName.trim()}>Save</Button>
+              <Button onClick={handleSaveKeyEdit} loading={savingKey} disabled={expandingGroup || !editName.trim()}>Save</Button>
             </div>
           </div>
         }
@@ -1585,12 +1547,14 @@ export default function APIPageClient({ machineId }) {
             maxLength={API_KEY_NAME_MAX_LENGTH}
             required
           />
-          <KeyLimitFields idPrefix="edit-key" value={editLimits} onChange={(v) => { setEditLimits(v); setEditError(""); }} />
+          <KeyExpiryFields idPrefix="edit-key" value={editExpiry} onChange={(v) => { setEditExpiry(v); setEditError(""); }} />
           <KeyAccessControls
             access={editAccess}
             onChange={(access) => { setEditAccess(access); setEditError(""); }}
             pickerOpen={pickerOpen}
             setPickerOpen={setPickerOpen}
+            expandingGroup={expandingGroup}
+            setExpandingGroup={setExpandingGroup}
           />
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
@@ -1607,19 +1571,7 @@ export default function APIPageClient({ machineId }) {
               className="w-full resize-y rounded-[14px] lg-inset px-3.5 py-2.5 text-base text-text-main placeholder-text-muted/70 sm:text-sm"
             />
           </div>
-          <div className="border-t border-black/5 pt-4 dark:border-white/10">
-            <KeyExpiryFields idPrefix="edit-key" value={editExpiry} onChange={(v) => { setEditExpiry(v); setEditError(""); }} />
-          </div>
-          {editError && <p className="text-xs text-red-500">{editError}</p>}
-          <div className="flex gap-2">
-            <Button onClick={handleSaveKeyEdit} fullWidth disabled={!editName.trim()}>
-              Save
-            </Button>
-            <Button onClick={() => setEditKey(null)} variant="ghost" fullWidth>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        </fieldset>
       </Modal>
 
       {/* Created Key Modal */}
