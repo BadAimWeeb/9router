@@ -4,6 +4,8 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Input } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import { ModelCompaction } from "./ModelCompaction";
+
 function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext, onRename }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -88,6 +90,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
               </span>
             </div>
           )}
+          <ModelCompaction modelId={modelId} />
         </div>
       </div>
       <button

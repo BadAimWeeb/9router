@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import Modal from "./Modal";
 import ProviderIcon from "./ProviderIcon";
 import CapacityBadges from "./CapacityBadges";
+import CompactionBadge from "./CompactionBadge";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { translate } from "@/i18n/runtime";
@@ -450,6 +451,7 @@ export default function ModelSelectModal({
                 const isSelected = selectedModel === model.value;
                 const isPlaceholder = model.isPlaceholder;
                 const isAdded = selectedValues.has(selectionKey(model.value));
+                const caps = isPlaceholder ? null : getCaps(model.value);
                 return (
                   <button
                     key={model.value}
@@ -477,16 +479,12 @@ export default function ModelSelectModal({
                           <span className="material-symbols-outlined text-[11px]">edit</span>
                           {model.name}
                         </>
-                      ) : model.isCustom ? (
-                        <>
-                          {model.name}
-                          <span className="text-[9px] opacity-60 font-normal">custom</span>
-                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
-                        </>
                       ) : (
                         <>
                           {model.name}
-                          <CapacityBadges caps={model.caps || getCaps(model.value)} />
+                          {model.isCustom && <span className="text-[9px] opacity-60 font-normal">custom</span>}
+                          <CapacityBadges caps={model.caps || caps} />
+                          <CompactionBadge capability={caps?.compaction} />
                         </>
                       )}
                       {!isPlaceholder && model.name !== model.value && (

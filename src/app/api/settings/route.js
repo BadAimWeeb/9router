@@ -53,6 +53,7 @@ export async function PATCH(request) {
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];
     // Update model defaults through the validated per-model route, not a map replacement.
     delete body.openrouterProviderDefaults;
+    delete body.compactionOverrides;
 
     // If updating password, hash it
     if (body.newPassword) {

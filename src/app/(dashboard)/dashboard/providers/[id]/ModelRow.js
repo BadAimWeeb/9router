@@ -1,6 +1,7 @@
 import { useState } from "react";
 import PropTypes from "prop-types";
 import { CapacityBadges } from "@/shared/components";
+import { ModelCompaction } from "./ModelCompaction";
 
 export default function ModelRow({ model, fullModel, alias, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onDisable, onRename, caps, thinkingSuffix, onConfigure, upstreamProvider }) {
   const [editingName, setEditingName] = useState(false);
@@ -80,6 +81,7 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
             {upstreamProvider && <span className="break-all text-primary" title="Upstream provider override">({upstreamProvider})</span>}
             <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
           </span>
+          <ModelCompaction modelId={model.id} />
         </div>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {onRename && !editingName && (

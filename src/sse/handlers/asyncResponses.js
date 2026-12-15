@@ -4,6 +4,9 @@ import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
 import { getModelUpstreamId } from "open-sse/config/providerModels.js";
+import { usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
+import { getSettings } from "@/lib/db/repos/settingsRepo.js";
+import { compactionError } from "../services/compactionPolicy.js";
 import {
   asyncError, asyncJson, asyncResourceConnection, authenticateAsync, authorizeAsyncSubmission,
   deleteAsyncResource, listAsyncResources, loadAsyncResource, requestAsyncUpstream, saveAsyncResource, selectAsyncConnection,
@@ -411,6 +414,10 @@ export async function maybeCreateAsyncResponse(request, body) {
     connection = await selectAsyncConnection(auth, provider, model);
   }
   if (connection instanceof Response) return connection;
+  if (usesResponsesCompaction(body)) {
+    const invalid = compactionError(body, provider, model, connection, await getSettings());
+    if (invalid) return asyncError(400, invalid);
+  }
   if (compatible) {
     if (resolveOpenAICompatibleApiType(provider, connection) !== "responses") {
       return asyncError(400, "Configure the OpenAI-compatible provider to use the Responses API.");

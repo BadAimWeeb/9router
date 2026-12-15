@@ -187,3 +187,37 @@ it("preserves signed Claude blocks and counts billed compaction iterations exact
   const message = { type: "message", input_tokens: 15, output_tokens: 2 };
   expect(extractUsage({ type: "message_delta", usage: { ...message, iterations: [...usage.iterations, message] } })).toMatchObject({ prompt_tokens: 215, completion_tokens: 10 });
 });
+
+it("enforces model opt-outs across standalone, trigger, threshold, async and signed Messages requests", async () => {
+  const settings = await import("@/app/api/models/compaction/route.js");
+  const edit = (provider, model, enabled) => settings.PATCH(request({ provider, model, enabled }));
+  const claude = "claude-sonnet-4-6";
+  const blocked = [["openai", "gpt-5.4"], ["codex", "gpt-6.2-sol-1m"], ["anthropic", claude]];
+  try {
+    for (const [provider, model] of blocked) expect((await edit(provider, model, false)).status).toBe(200);
+    for (const model of ["openai/gpt-5.4", "openai/gpt-5.4(high)", "cx/gpt-6.2-sol[1m]"]) {
+      expect((await compact.POST(request({ model, input }))).status).toBe(400);
+      expect((await responses.POST(request({ model, input: [...input, { type: "compaction_trigger" }] }, owner.key, "responses"))).status).toBe(400);
+    }
+    const context_management = [{ type: "compaction", compact_threshold: 100000 }];
+    for (const background of [false, true]) {
+      const res = await responses.POST(request({ ...api, context_management, background }, owner.key, "responses"));
+      expect((await res.json()).error.message).toMatch(/compaction is disabled/);
+    }
+    expect((await messages.POST(request({ model: `anthropic/${claude}`, messages: input, max_tokens: 100,
+      compaction: { type: "summarize" } }, owner.key, "messages"))).status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+    expect((await compact.POST(request({ model: "cx/gpt-6.2-sol", input }))).status).toBe(200);
+  } finally {
+    for (const [provider, model] of blocked) await edit(provider, model, null);
+  }
+});
+
+it("does not dispatch unsupported modes or change providers for opaque checkpoints", async () => {
+  await db.createCombo({ name: "switching", models: ["openai/gpt-5.4", "cx/gpt-6.2-sol"] });
+  const post = body => responses.POST(request(body, owner.key, "responses"));
+  expect((await post({ model: "switching", input: [checkpoint, ...input] })).status).toBe(400);
+  expect((await post({ model: "xai/grok-4.7", input: [...input, { type: "compaction_trigger" }] })).status).toBe(400);
+  expect((await compact.POST(request({ ...api, model: "openrouter/openai/gpt-5.4" }))).status).toBe(400);
+  expect(upstream).not.toHaveBeenCalled();
+});
