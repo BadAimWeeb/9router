@@ -1,29 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ompCompactionConfig, piModelOverride } from "../../../integrations/9router-usage/compaction.js";
+import { discoveredPiModel } from "../utils/piModels.js";
 import ManualConfigModal from "./ManualConfigModal";
 import Select from "./Select";
 import DemoKeySelect, { useDemoKey } from "./DemoKeySelect";
 
-const RELEASE = "v0.6.3-beta.3";
-const REPO = "https://github.com/BadAimWeeb/9router";
-const SOURCE = `${REPO}/tree/${RELEASE}/integrations/9router-usage`;
-const DIR = `$HOME/.local/share/9router/${RELEASE}`;
+const SOURCE = "https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage";
+const DIR = "$HOME/.local/share/9router/usage";
+
+function extensionSource() {
+  return `${window.location.origin}/api/integrations/9router-usage`;
+}
 
 function installExtension(tool) {
   return `(
   set -eu
   mkdir -p "${DIR}"
-  for file in ${tool}.js quotas.js; do
-    curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/${RELEASE}/integrations/9router-usage/$file" -o "${DIR}/$file"
+  for file in ${tool}.js quotas.js${tool === "omp" ? " compaction.js" : ""}; do
+    curl -fsS ${shellQuote(extensionSource())}/"$file" -o "${DIR}/$file"
   done
 )`;
 }
 
 function ompInstructions(url) {
   return `Configure the 9Router usage extension for Oh My Pi (omp).
-1. Review ${SOURCE}. Download omp.js and its sibling quotas.js from that release into "${DIR}". Keep both together. No npm install is needed for the extension.
-2. Merge a provider named 9router into ~/.omp/agent/models.yml without replacing other providers or existing model overrides. Use baseUrl ${JSON.stringify(url)}, api openai-completions, authHeader true and discovery.type openai-models-list. Reference NINEROUTER_API_KEY; do not ask me to paste a key into chat or write it to disk.
+1. Review ${SOURCE}. Download omp.js, quotas.js and compaction.js from ${extensionSource()}/ into "${DIR}". Keep all three together. No npm install is needed for the extension.
+2. Merge a provider named 9router into ~/.omp/agent/models.yml without replacing other providers or existing model overrides. Use baseUrl ${JSON.stringify(url)}, api openai-completions, authHeader true and discovery.type openai-models-list. Let the extension sync native compaction per model at startup. Reference NINEROUTER_API_KEY; do not ask me to paste a key into chat or write it to disk.
 3. Ask me to enable Show local quotas under the key's settings and export NINEROUTER_API_KEY in my shell if needed. Never print the key.
 4. Run omp usage --provider 9router -e "${DIR}/omp.js". Verify named USD and token balances, weights, reset windows and hard stops where configured. An uncapped key reports spend only.
 5. Show me how to launch omp -e "${DIR}/omp.js" and open /usage. The extension reads /api/v1/key, with /key/info as a fallback for older gateways. On HTTP 401 check the key; on 403 check Show local quotas. Do not enable upstream account access.`;
@@ -32,7 +36,7 @@ function ompInstructions(url) {
 const examples = [
   { value: "kimi", label: "omp · Kimi multi-quota", tool: "omp", hint: "Shows every balance as a percentage. Run in Bash with Node.js and omp installed. Uses a temporary profile, not your Kimi login." },
   { value: "litellm", label: "omp · LiteLLM fallback", tool: "omp", hint: "One USD budget or spend only. Keeps the 9router provider name and needs no plugin." },
-  { value: "omp", label: "omp · 9Router extension", tool: "omp", hint: "Show typed USD and token balances in /usage. Copy the setup prompt into omp or follow the manual steps below." },
+  { value: "omp", label: "omp · 9Router extension", tool: "omp", hint: "Sync compaction support at startup and show USD and token balances in /usage. Copy the setup prompt into omp or follow the manual steps below." },
   { value: "pi", label: "pi · 9Router extension", tool: "pi", hint: "Install both files, select a 9router model and enter /9router-usage." },
 ];
 
@@ -62,14 +66,75 @@ function kimiCommand(url, key) {
 )`;
 }
 
-function quotaConfigs(mode, url, models, key) {
+function useModelDiscovery(key, enabled) {
+  const [result, setResult] = useState(null);
+  // Share one snapshot across configuration types, never across credentials.
+  const ready = result !== null && result.key === key;
+  useEffect(() => {
+    if (!enabled || ready) return;
+    const controller = new AbortController();
+    fetch("/api/v1/models", {
+      cache: "no-store",
+      redirect: "error",
+      signal: controller.signal,
+      headers: key ? { Authorization: `Bearer ${key}` } : {},
+    })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!controller.signal.aborted) setResult({ key, models: Array.isArray(data?.data) ? data.data : null });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ key, models: null });
+      });
+    return () => controller.abort();
+  }, [enabled, key, ready]);
+  return ready ? result.models : undefined;
+}
+
+function modelConfig(harness, url, discovered, selected) {
+  if (harness === "pi") {
+    const catalog = new Map(discovered?.map(model => [model.id, model]));
+    const entries = selected?.length ? selected : Array.from(catalog.values(), discoveredPiModel);
+    const models = [];
+    let responses = 0;
+    for (const entry of entries) {
+      const model = catalog.get(entry.id);
+      if (discovered && !model) continue;
+      const override = model ? piModelOverride(model, url) : {};
+      if (override.api === "openai-responses") responses++;
+      models.push({ ...entry, ...override });
+    }
+    return { models, responses, omitted: entries.length - models.length };
+  }
+
+  const { models = [], modelOverrides = {} } = ompCompactionConfig(discovered || [], url);
+  const overrides = Object.entries(modelOverrides);
+  const v2 = overrides.filter(([, value]) => value.remoteCompaction.v2StreamingEnabled).length;
+  // JSON flow values are valid YAML, including model IDs with ':' or '#'.
+  const lines = [];
+  if (models.length) {
+    lines.push("    models:");
+    for (const model of models) lines.push(`      - ${JSON.stringify(model)}`);
+  }
+  if (overrides.length) {
+    lines.push("    modelOverrides:");
+    for (const [id, override] of overrides) lines.push(`      ${JSON.stringify(id)}: ${JSON.stringify(override)}`);
+  }
+  return { yaml: lines.length ? `\n${lines.join("\n")}` : "", responses: overrides.length, messages: models.length, v2 };
+}
+
+function quotaConfigs(mode, harness, url, config, key) {
   if (mode === "kimi") return [{ filename: "Bash · temporary quota profile", content: kimiCommand(url, key) }];
-  if (mode === "pi") {
-    const provider = { baseUrl: url, api: "openai-completions", apiKey: key || "$NINEROUTER_API_KEY", models };
+  if (harness === "pi") {
+    const provider = { baseUrl: url, api: "openai-completions", apiKey: key || "$NINEROUTER_API_KEY", models: config.models };
     return [
-      { filename: "~/.pi/agent/models.json", content: JSON.stringify({ providers: { "9router": provider } }, null, 2) },
-      { filename: "Install the pi extension · Bash", content: installExtension("pi") },
-      { filename: "Terminal", content: `pi -e "${DIR}/pi.js" --provider 9router` },
+      ...(config.models.length ? [
+        { filename: "~/.pi/agent/models.json", content: JSON.stringify({ providers: { "9router": provider } }, null, 2) },
+      ] : []),
+      ...(mode === "pi" ? [
+        { filename: "Install the pi extension · Bash", content: installExtension("pi") },
+        { filename: "Terminal", content: `pi -e "${DIR}/pi.js" --provider 9router` },
+      ] : []),
     ];
   }
   const extension = mode === "omp";
@@ -84,16 +149,17 @@ function quotaConfigs(mode, url, models, key) {
     apiKey: ${key ? JSON.stringify(key) : "NINEROUTER_API_KEY"}
     api: openai-completions
     authHeader: true
+    disableStrictTools: true
     discovery:
-      type: ${extension ? "openai-models-list" : "litellm"}` },
+      type: ${mode === "litellm" ? "litellm" : "openai-models-list"}${config.yaml}` },
     ...(extension ? [
       { filename: "3. Check balances · Terminal", content: `omp usage --provider 9router -e "${DIR}/omp.js"` },
       { filename: "4. Start omp, then enter /usage", content: `omp -e "${DIR}/omp.js"` },
-    ] : [{ filename: "Terminal", content: "omp usage --provider 9router" }]),
+    ] : mode === "litellm" ? [{ filename: "Terminal", content: "omp usage --provider 9router" }] : []),
   ];
 }
 
-export default function QuotaConfigExamples({ onClose, baseUrl, tool, standard, models, apiKeys = [], currentKey }) {
+export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, apiKeys = [], currentKey }) {
   const [mode, setMode] = useState(tool ? "standard" : "kimi");
   const selection = useDemoKey(apiKeys);
   const { demo, reveal, setReveal } = selection;
@@ -103,11 +169,15 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, standard, 
     ...examples.filter(example => example.tool === tool.id),
   ] : examples;
   const selected = options.find(example => example.value === mode);
-  const buildConfigs = key => mode === "standard"
-    ? standard(key || (tool.id === "pi" ? "$NINEROUTER_API_KEY" : "NINEROUTER_API_KEY"))
-    : quotaConfigs(mode, baseUrl, models?.length ? models : [{ id: "openai/gpt-4o" }], key);
-  const configs = buildConfigs(demo?.key);
-  if (demo && !reveal) {
+  const harness = selected.tool || tool.id;
+  const discover = mode !== "kimi";
+  const discovered = useModelDiscovery(demo?.key || currentKey, discover);
+  const loading = discover && discovered === undefined;
+  const config = useMemo(() => discover && !loading ? modelConfig(harness, baseUrl, discovered, models) : null,
+    [discover, loading, harness, baseUrl, discovered, models]);
+  const buildConfigs = key => quotaConfigs(mode, harness, baseUrl, config, key);
+  const configs = loading ? [] : buildConfigs(demo?.key);
+  if (!loading && demo && !reveal) {
     const masked = buildConfigs("••••••••");
     configs.forEach((config, i) => { config.preview = masked[i].content; });
   }
@@ -115,14 +185,27 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, standard, 
     <ManualConfigModal isOpen onClose={onClose} title={tool ? `${tool.name} Configuration` : "Local quota examples"} configs={configs} copyScope={`${mode}-${demo?.id || "env"}`}>
       <Select label="Configuration type" options={options} value={mode} onChange={event => { setMode(event.target.value); setReveal(false); }} hint={selected.hint} />
       <DemoKeySelect selection={selection} />
-      {!demo && <p className="text-xs text-text-muted">Set <code>NINEROUTER_API_KEY</code> in your shell before starting {selected.tool || tool.id}.</p>}
+      {!demo && <p className="text-xs text-text-muted">Set <code>NINEROUTER_API_KEY</code> in your shell before starting {harness}.</p>}
+      {discover && <div className="text-xs leading-relaxed text-text-muted" role="status">
+        {loading ? "Checking model capabilities on this 9Router instance…" : <>
+          {discovered === null ? "Model discovery failed. No native compaction overrides included. Check the key and reopen this example." : <>
+            {harness === "pi" ? <>
+              {config.responses} of {config.models.length} models use Responses. Pi selects the transport only; it does not read omp’s remote compaction settings.
+              {config.omitted > 0 && ` ${config.omitted} selected models aren’t listed for this key and were omitted.`}
+            </> : <>
+              Native compaction across {discovered.length} models: {config.responses} Responses ({config.v2} streaming V2), {config.messages} Messages. Other models keep the default compaction behavior.
+            </>}
+            {" "}Based on this instance’s model list{demo ? " for the demo key" : currentKey ? " for the selected key" : " without a key"}. Regenerate if the endpoint or key differs.
+          </>}
+          {harness === "pi" && !config.models.length && " No Pi configuration to copy. Select an available model or choose another key."}
+        </>}
+      </div>}
       {mode !== "standard" && (
         <p className="text-xs leading-relaxed text-text-muted">
           {context?.localQuotaAccess !== true && <strong>Enable Show local quotas for this key. </strong>}
           {(mode === "omp" || mode === "pi") && <>
-            Review the <a className="font-medium text-primary underline" href={SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing. Keep <code>{mode}.js</code> and <code>quotas.js</code> together. Requires curl and {mode}.
+            Review the <a className="font-medium text-primary underline" href={SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing from this instance. Keep <code>{mode}.js</code>{mode === "omp" && <>, <code>compaction.js</code></>} and <code>quotas.js</code> together. Requires curl and {mode}.
           </>}
-          {mode === "pi" && !models?.length && " Replace openai/gpt-4o with an available model."}
         </p>
       )}
     </ManualConfigModal>

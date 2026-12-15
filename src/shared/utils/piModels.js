@@ -157,6 +157,14 @@ export const buildPiModelEntry = (id, caps = {}) => {
   return entry;
 };
 
+export function discoveredPiModel(model) {
+  return buildPiModelEntry(model.id, capsFromModelInfo({
+    ...model.capabilities, thinking_levels: model.thinking_levels,
+    contextWindow: model.context_length ?? model.capabilities?.contextWindow,
+    maxOutput: model.max_completion_tokens ?? model.capabilities?.maxOutput,
+  }));
+}
+
 /** Read the card's model list and capabilities back out of a Pi models.json. */
 export const readPiModels = (cfg) => {
   const list = cfg?.providers?.[PI_PROVIDER_KEY]?.models;

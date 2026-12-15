@@ -5,6 +5,9 @@ import { AI_MODELS } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { modelCompaction } from "open-sse/providers/compaction.js";
+import { getSettings } from "@/lib/db/repos/settingsRepo.js";
+import { getProviderNodes } from "@/lib/db/repos/nodesRepo.js";
 
 // GET /api/models - Get models with aliases
 export async function GET() {
@@ -12,6 +15,12 @@ export async function GET() {
     const modelAliases = await getModelAliases();
     const disabled = await getDisabledModels();
     const displayNames = await getModelDisplayNames();
+    const { compactionOverrides } = await getSettings();
+    const nodes = new Map();
+    for (const node of await getProviderNodes()) {
+      nodes.set(node.id, node);
+      if (node.prefix) nodes.set(node.prefix, node);
+    }
 
     const models = AI_MODELS
       .filter((m) => {
@@ -37,6 +46,7 @@ export async function GET() {
           // seed thinking levels instead of guessing them (Pi, opencode).
           ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
           caps: {
+            compaction: modelCompaction(ALIAS_TO_ID[m.provider] || m.provider, m.model, compactionOverrides),
             vision: c.vision,
             pdf: c.pdf,
             audioInput: c.audioInput,
@@ -67,7 +77,8 @@ export async function GET() {
     });
     for (const m of customModels) {
       const fullModel = `${m.providerAlias}/${m.id}`;
-      const providerId = ALIAS_TO_ID[m.providerAlias] || m.providerAlias;
+      const node = nodes.get(m.providerAlias);
+      const providerId = node?.id || ALIAS_TO_ID[m.providerAlias] || m.providerAlias;
       const c = getCapabilitiesForModel(providerId, m.id);
       const thinkingLevels = getThinkingLevels(providerId, m.id);
       models.push({
@@ -76,7 +87,7 @@ export async function GET() {
         name: m.displayName || m.name || m.id,
         displayName: m.displayName || null,
         fullModel,
-        routedModel: fullModel,
+        routedModel: node?.prefix ? `${node.prefix}/${m.id}` : fullModel,
         alias: modelAliases[fullModel] || m.id,
         ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0 ? { thinking_levels: thinkingLevels } : {}),
         caps: {
@@ -89,6 +100,7 @@ export async function GET() {
           contextWindow: c.contextWindow,
           maxOutput: c.maxOutput,
           ...(m.caps || {}),
+          compaction: modelCompaction(providerId, m.id, compactionOverrides, node?.apiType),
         },
       });
     }

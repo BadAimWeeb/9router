@@ -739,24 +739,24 @@ With **Show local quotas** enabled, `omp usage` reads `GET /key/info` for `sk-` 
 
 **9Router extension for omp.** Use this for named USD and token balances, weights, reset windows and hard stops in `/usage`. It changes usage reporting, not model routing. You do not need a local 9Router checkout.
 
-1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/v0.6.3-beta.3/integrations/9router-usage). Install the two files from the same release, keeping `quotas.js` next to `omp.js`:
+1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage). Install the matching files from your trusted gateway, keeping `quotas.js` and `compaction.js` next to `omp.js`:
 
    ```bash
    (
      set -eu
-     dir="$HOME/.local/share/9router/v0.6.3-beta.3"
+     dir="$HOME/.local/share/9router/usage"
      mkdir -p "$dir"
-     for file in omp.js quotas.js; do
-       curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/v0.6.3-beta.3/integrations/9router-usage/$file" -o "$dir/$file"
+     for file in omp.js quotas.js compaction.js; do
+       curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$dir/$file"
      done
    )
    ```
 
 2. Merge the `9router` provider above into `~/.omp/agent/models.yml`, using `discovery.type: openai-models-list` instead of `litellm` for model discovery. Keep your other providers. Export `NINEROUTER_API_KEY` in the shell that starts omp.
-3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/v0.6.3-beta.3/omp.js"`. Compare the balances with the key's dashboard. An uncapped key shows spend only. For interactive use, start `omp -e "$HOME/.local/share/9router/v0.6.3-beta.3/omp.js"` and enter `/usage`.
+3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/usage/omp.js"`. For interactive use, start `omp -e "$HOME/.local/share/9router/usage/omp.js"` and enter `/usage`. The extension checks the selected 9router model's compaction support at startup. Run `/9router-sync` after changing the gateway's model settings. This does not rewrite your models.yml or require quota visibility.
 4. On HTTP 401, check that the key is active and unexpired. On 403, enable **Show local quotas** for that key. Both extensions read `GET /api/v1/key` and fall back to `GET /key/info` when the detailed endpoint is absent, not on an authorization error.
 
-**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` instead of `omp.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/v0.6.3-beta.3/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/usage/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
 
 ```json
 {
@@ -1107,6 +1107,12 @@ Models:
 **Pro Tip:** Use Opus for complex tasks, Sonnet for speed. 9Router tracks quota per model!
 
 ### Provider-native context compaction
+
+**Discovery.** `GET /v1/models` and `GET /v1/models/{provider}/{model}` publish `capabilities.compaction` for each visible language model. `protocol` selects the wire format. `endpoint` is the gateway path for an explicit request, or `null` for automatic-only or unsupported models. `trigger` indicates Responses V2, `streaming` indicates streaming compaction, and `automatic` indicates threshold support. A combo never advertises native compaction: different seats may not be able to read each other's checkpoints.
+
+**Providers → Available Models** shows these capabilities. Select **Auto** for the gateway's provider/model defaults, **Off** to block native compaction for that model, or **On** to opt in a compatible deployment. Only opt in after confirming upstream support. Discovery is not a live probe and does not guarantee your account has access.
+
+**CLI Tools → Oh My Pi / Pi → Manual Config** generates key-specific examples. Apply or `9router connect` writes the corresponding settings. omp uses Responses for eligible models, enables streaming V2 only with a trigger, and uses Anthropic Messages for Claude. Models with no standalone support keep local summarization. Pi uses its Responses adapter where supported, not omp's `remoteCompaction` options. Regenerate static profiles after changing keys or overrides.
 
 Send `POST /v1/responses/compact` (also `/v1/compact`) before the history exceeds the model's context window. Use a single provider/model, not a combo. The gateway requests a checkpoint from the provider; it does not generate a text summary or switch to a chat model. Model permissions, key budgets and usage accounting apply.
 

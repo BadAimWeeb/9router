@@ -24,6 +24,7 @@ import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActi
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { claudeCompactionBeta, usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
+import { compactionError } from "../services/compactionPolicy.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
@@ -67,7 +68,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // on a model that has a `-1m` variant is normalized onto that id; other
   // markers (e.g. Claude `claude-opus-5[1m]`) are just stripped — the beta
   // header carries the capability.
-  const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
+  let { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
   if (contextMarker) body.model = modelStr;
   let announceMarker = contextMarker || null;
 
@@ -90,7 +91,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // custom prompt override below.
   const keyRecord = await resolveApiKeyRecord(apiKey);
   if (contextMarker && contextMarker.toLowerCase() === "1m" && hasOneMCatalogVariant(modelStr)) {
-    body.model = `${modelStr}-1m`;
+    modelStr = `${modelStr}-1m`;
+    body.model = modelStr;
     announceMarker = null;
   }
   if (authHeader && apiKey) {
@@ -135,7 +137,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
 
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
-  const bypassResponse = hasAstraPersistence(body) || usesResponsesCompaction(body) || claudeCompactionBeta(body)
+  const nativeCompaction = usesResponsesCompaction(body) || claudeCompactionBeta(body);
+  const bypassResponse = hasAstraPersistence(body) || nativeCompaction
     ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
@@ -144,6 +147,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // Check if model is a combo (has multiple models with fallback)
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {
+    if (nativeCompaction) return errorResponse(400, "Compaction requires a single model, not a combo.");
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
@@ -211,7 +215,9 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
 
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
-  const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
+  // Checkpoints are opaque to other providers. Never migrate them through a capacity adapter.
+  const soloAugmented = nativeCompaction ? [modelStr]
+    : await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
@@ -420,8 +426,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     // Use shared chatCore
     const chatSettings = await getSettings();
-    const { active, presets } = chatSettings.customPromptConfig || {};
-    const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
+    const invalidCompaction = compactionError(body, provider, model, credentials, chatSettings);
+    if (invalidCompaction) return errorResponse(400, invalidCompaction);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     // Per-key overrides: tokenSaverOverride "off" forces every saver off for
     // this key; customPromptOverride replaces the global custom prompt pair.
