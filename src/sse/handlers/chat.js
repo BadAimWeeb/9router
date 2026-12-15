@@ -28,6 +28,7 @@ import {
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { claudeCompactionBeta, usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
+import { compactionError } from "../services/compactionPolicy.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
@@ -71,7 +72,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // on a model that has a `-1m` variant is normalized onto that id; other
   // markers (e.g. Claude `claude-opus-5[1m]`) are just stripped — the beta
   // header carries the capability.
-  const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
+  let { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
   if (contextMarker) body.model = modelStr;
   let announceMarker = contextMarker || null;
 
@@ -94,7 +95,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // custom prompt override below.
   const keyRecord = await resolveApiKeyRecord(apiKey);
   if (contextMarker && contextMarker.toLowerCase() === "1m" && hasOneMCatalogVariant(modelStr)) {
-    body.model = `${modelStr}-1m`;
+    modelStr = `${modelStr}-1m`;
+    body.model = modelStr;
     announceMarker = null;
   }
   if (authHeader && apiKey) {
@@ -139,7 +141,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
 
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
-  const bypassResponse = hasAstraPersistence(body) || usesResponsesCompaction(body) || claudeCompactionBeta(body)
+  const nativeCompaction = usesResponsesCompaction(body) || claudeCompactionBeta(body);
+  const bypassResponse = hasAstraPersistence(body) || nativeCompaction
     ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
@@ -341,8 +344,8 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
 
     // Use shared chatCore
     const chatSettings = await getSettings();
-    const { active, presets } = chatSettings.customPromptConfig || {};
-    const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
+    const invalidCompaction = compactionError(body, provider, model, credentials, chatSettings);
+    if (invalidCompaction) return errorResponse(400, invalidCompaction);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     // Per-key overrides: tokenSaverOverride "off" forces every saver off for
     // this key; customPromptOverride replaces the global custom prompt pair.

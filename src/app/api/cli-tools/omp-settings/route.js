@@ -2,6 +2,9 @@
 
 import { NextResponse } from "next/server";
 import { resolveCliApiKey } from "../resolveApiKey.js";
+import { parseYAML, stringifyYAML } from "confbox/yaml";
+import { cliModelCatalog } from "../modelCatalog.js";
+import { ompProviderConfig } from "../../../../../integrations/9router-usage/compaction.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -39,29 +42,17 @@ const checkOmpInstalled = async () => {
 const readModelsYml = async () => {
   try {
     return await fs.readFile(getOmpModelsYmlPath(), "utf-8");
-  } catch {
-    return "";
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
   }
 };
 
 const has9RouterInYml = (content) => {
   if (!content) return false;
-  return content.includes("9router:") || content.includes("localhost:20128");
+  return !!parseYAML(content)?.providers?.[PROVIDER_ID];
 };
 
-// Build standard 9Router provider block for models.yml
-const buildOmpProviderYaml = (baseUrl, apiKey) => {
-  const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
-  const key = apiKey || "";
-  return `  ${PROVIDER_ID}:
-    baseUrl: ${normalizedBaseUrl}
-    apiKey: ${key}
-    api: openai-completions
-    authHeader: true
-    disableStrictTools: true
-    discovery:
-      type: openai-models-list`;
-};
 
 export async function GET() {
   try {
@@ -105,22 +96,11 @@ export async function POST(request) {
 
     await fs.mkdir(getOmpDir(), { recursive: true });
 
-    let ymlContent = await readModelsYml();
-    const providerBlock = buildOmpProviderYaml(baseUrl, resolvedKey);
-
-    // Remove existing 9router provider if present
-    const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");
-    ymlContent = ymlContent.replace(regex, "");
-
-    if (!ymlContent.trim()) {
-      ymlContent = `providers:\n${providerBlock}\n`;
-    } else if (ymlContent.includes("providers:")) {
-      ymlContent = ymlContent.replace(/providers:/, `providers:\n${providerBlock}`);
-    } else {
-      ymlContent = `${ymlContent.trim()}\n\nproviders:\n${providerBlock}\n`;
-    }
-
-    await fs.writeFile(getOmpModelsYmlPath(), ymlContent, "utf-8");
+    const config = parseYAML(await readModelsYml()) || {};
+    config.providers ??= {};
+    const url = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
+    config.providers[PROVIDER_ID] = ompProviderConfig(await cliModelCatalog(resolvedKey), url, resolvedKey, config.providers[PROVIDER_ID]);
+    await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), { mode: 0o600 });
 
     // Best-effort update to agent.db if better-sqlite3 or node:sqlite is present
     try {
@@ -162,14 +142,12 @@ export async function POST(request) {
 
 export async function DELETE() {
   try {
-    let ymlContent = await readModelsYml();
-    const regex = new RegExp(`\\s*${PROVIDER_ID}:[\\s\\S]*?(?=\\n\\s*\\w+:|$)`, "g");
-    ymlContent = ymlContent.replace(regex, "");
-
-    if (ymlContent.trim() === "providers:") {
-      await fs.rm(getOmpModelsYmlPath(), { force: true });
-    } else {
-      await fs.writeFile(getOmpModelsYmlPath(), ymlContent, "utf-8");
+    const config = parseYAML(await readModelsYml());
+    if (config?.providers?.[PROVIDER_ID]) {
+      delete config.providers[PROVIDER_ID];
+      if (!Object.keys(config.providers).length) delete config.providers;
+      if (Object.keys(config).length) await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), "utf-8");
+      else await fs.rm(getOmpModelsYmlPath());
     }
 
     return NextResponse.json({

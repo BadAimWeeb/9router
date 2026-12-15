@@ -28,6 +28,8 @@ import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import { modelCompaction } from "open-sse/providers/compaction.js";
+import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
@@ -563,6 +565,7 @@ export async function buildModelsList(kindFilter, options = {}) {
     console.log("Could not fetch custom models");
   }
   const displayNames = await getModelDisplayNames().catch(() => ({}));
+  const { compactionOverrides } = kindFilter.includes(LLM_KIND) ? await getSettings() : {};
 
   let modelAliases = {};
   try {
@@ -659,7 +662,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       entry.kind = combo.kind;
     } else {
       const comboCaps = aggregateComboCapabilities(combo.models, comboByName, (seat) => comboSeatCapabilities(seat, customCapabilities));
-      if (comboCaps) entry.capabilities = comboCaps;
+      entry.capabilities = { ...comboCaps, compaction: modelCompaction("combo", combo.name) };
       // Any seat can serve the request, so the only window a combo can promise is
       // its smallest. Combo entries were the only models on this endpoint that
       // published no limits at all, which leaves a client to guess from the name —
@@ -686,7 +689,8 @@ export async function buildModelsList(kindFilter, options = {}) {
           object: "model",
           owned_by: alias,
           ...listingName(displayNames[`${providerId}/${model.id}`] || displayNames[`${alias}/${model.id}`] || model.name),
-          capabilities: getCapabilitiesForModel(alias, model.id),
+          capabilities: { ...getCapabilitiesForModel(alias, model.id),
+            ...(modelKind(model) === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides) }) },
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
           ...(pricing ? { pricing } : {}),
         });
@@ -710,6 +714,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         object: "model",
         owned_by: providerAlias,
         ...listingName(customModel.displayName || displayNames[`${providerAlias}/${modelId}`] || customModel.name),
+        capabilities: { compaction: modelCompaction(ALIAS_TO_PROVIDER_ID[providerAlias] || providerAlias, modelId, compactionOverrides) },
         ...(pricing ? { pricing } : {}),
       });
     }

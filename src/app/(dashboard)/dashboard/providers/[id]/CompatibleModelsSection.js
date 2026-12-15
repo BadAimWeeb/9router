@@ -4,7 +4,10 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Input } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, contextWindow, onEditContext, onRename }) {
+import { ModelCompaction } from "./ModelCompaction";
+
+function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting, contextWindow, onEditContext, onRename }) {
+  const testStatus = testResult ? (testResult.ok ? "ok" : "error") : null;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -88,6 +91,7 @@ function CompatibleModelRow({ modelId, displayName, fullModel, copied, onCopy, o
               </span>
             </div>
           )}
+          <ModelCompaction modelId={modelId} />
         </div>
         {testStatus === "error" && !isTesting && (
           <p role="status" className="mt-1 break-words text-xs text-red-500">{testResult.error}</p>
@@ -327,7 +331,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
                   onCopy={onCopy}
                   onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
                   onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
-                  testStatus={modelTestResults[id]}
+                  testResult={modelTestResults[id]}
                   isTesting={testingModelId === id}
                   contextWindow={Number.isFinite(savedContext) && savedContext > 0 ? savedContext : null}
                   onEditContext={source === "custom" ? () => startEditContext(id) : undefined}
