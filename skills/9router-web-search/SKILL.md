@@ -1,6 +1,6 @@
 ---
 name: 9router-web-search
-description: Web and X search via 9Router /v1/search using Tavily / Exa / Brave / Serper / SearXNG / Google PSE / Linkup / SearchAPI / You.com / Perplexity / Xquik. Use when the user wants to search the web, find articles, or search public X posts.
+description: Web and X search via 9Router /v1/search using Parallel / Tavily / Exa / Brave / Serper / SearXNG / Google PSE / Linkup / SearchAPI / You.com / Perplexity / Xquik. Use when the user wants to search the web, find articles, or search public X posts.
 ---
 
 # 9Router — Web Search
@@ -37,6 +37,16 @@ curl -X POST $NINEROUTER_URL/v1/search \
   -H "Content-Type: application/json" \
   -d '{"model":"tavily","query":"9Router open source","max_results":5}'
 ```
+
+Free [Parallel MCP](https://parallel.ai/mcp) search, using the standard REST response:
+
+```bash
+curl -X POST $NINEROUTER_URL/v1/search \
+  -H "Authorization: Bearer $NINEROUTER_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"parallel","query":"IANA example domains","max_results":3}'
+```
+
+No Parallel credentials are needed. Use short keyword queries; `max_results` and `offset` select from one ranked response, not additional pages. Anonymous calls are rate limited. Wait on HTTP 429; 9Router does not switch to a paid Parallel API.
 
 JS:
 
@@ -106,6 +116,7 @@ All accept `query` + `max_results`. Optional fields vary:
 | `google-pse` | country, language, time_range, offset | **`cx` required** (providerOptions) |
 | `searchapi` | country, language, pagination | — |
 | `youcom` | country, language, time_range, domain_filter, full_page | — |
+| `parallel` | `web` only; default 5, up to 10 results; `offset` 0–9 | Anonymous, no Parallel key |
 | `searxng` | language, time_range | Self-hosted, **noAuth** |
 | `xquik` | X/Twitter search operators, language, cursor pagination | `queryType: Latest/Top`, `cursor` (options) |
 

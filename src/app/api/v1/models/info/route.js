@@ -12,7 +12,7 @@ const KIND_ENDPOINT = {
   video: "/v1/videos/generations",
   imageToText: "/v1/chat/completions",
   webSearch: "/v1/search",
-  webFetch: "/v1/fetch",
+  webFetch: "/v1/web/fetch",
 };
 
 const TTS_VOICES_API = new Set(["elevenlabs", "edge-tts", "deepgram", "inworld", "local-device"]);
@@ -39,6 +39,7 @@ function buildInfo({ alias, providerId, model, kind, providerInfo }) {
     if (cfg.maxMaxResults) out.maxResults = cfg.maxMaxResults;
     if (cfg.requiredOptions) out.required = cfg.requiredOptions;
   }
+  if (kind === "webFetch" && providerInfo?.fetchConfig?.formats) out.formats = providerInfo.fetchConfig.formats;
   return out;
 }
 
@@ -66,7 +67,7 @@ function lookup(fullId, requestedKind) {
   if (modelId === "search" && providerInfo?.searchConfig) {
     return buildInfo({
       alias, providerId, kind: "webSearch", providerInfo,
-      model: { id: "search", name: `${providerInfo.name} Search`, params: ["query", "max_results", "country", "language", "time_range", "domain_filter", "search_type"] },
+      model: { id: "search", name: `${providerInfo.name} Search`, params: providerInfo.searchConfig.params || ["query", "max_results", "country", "language", "time_range", "domain_filter", "search_type"] },
     });
   }
   if (modelId === "fetch" && providerInfo?.fetchConfig) {
