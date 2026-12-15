@@ -155,6 +155,8 @@ import p160 from "./google-ai-plan.js";
 import p161 from "./chatgpt.js";
 import p162 from "./upstage.js";
 import pollinations from "./pollinations.js";
+import nanogpt from "./nanogpt.js";
+import nanogptPayg from "./nanogpt-payg.js";
 export default [
   p0,
   p1,
@@ -310,4 +312,6 @@ export default [
   p161,
   p162,
   pollinations,
+  nanogpt,
+  nanogptPayg,
 ];

@@ -1,4 +1,4 @@
-import { PROVIDER_MODELS } from "@/shared/constants/models";
+import { PROVIDER_MODELS, getModelKind } from "@/shared/constants/models";
 
 /**
  * Handle CORS preflight
@@ -37,6 +37,8 @@ export async function GET() {
     
     for (const [provider, providerModels] of Object.entries(PROVIDER_MODELS)) {
       for (const model of providerModels) {
+        const kind = getModelKind(model, "llm");
+        if (kind !== "llm" && !(provider === "gemini" && kind === "tts")) continue;
         addModel({
           name: `models/${provider}/${model.id}`,
           displayName: model.name || model.id,

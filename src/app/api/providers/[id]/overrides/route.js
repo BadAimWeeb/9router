@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { resolveProviderAlias } from "open-sse/services/model.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +97,9 @@ export async function PUT(request, { params }) {
     const { override, error } = normalizeOverride(body);
     if (error) {
       return NextResponse.json({ error }, { status: 400 });
+    }
+    if (NANO_GPT_PROVIDERS.includes(canonical) && override) {
+      return NextResponse.json({ error: "NanoGPT does not allow custom billing or routing headers." }, { status: 400 });
     }
     const current = await readOverrides();
     const next = { ...current };

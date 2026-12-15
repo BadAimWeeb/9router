@@ -16,6 +16,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/models", () => ({
   getModelAliases: vi.fn(async () => ({})),
+  addCustomModel: vi.fn(),
+  updateCustomModelDisplayName: vi.fn(),
+  deleteCustomModel: vi.fn(),
   setModelAlias: vi.fn(),
   getCustomModels: vi.fn(async () => []),
   getModelDisplayNames: vi.fn(async () => ({})),
@@ -25,7 +28,8 @@ vi.mock("@/lib/disabledModelsDb", () => ({
 }));
 
 import { GET } from "@/app/api/models/route.js";
-import { getCustomModels } from "@/models";
+import { POST } from "@/app/api/models/custom/route.js";
+import { addCustomModel, getCustomModels } from "@/models";
 
 function jsonRes(obj) {
   return { json: async () => obj };
@@ -44,6 +48,24 @@ beforeEach(() => {
 });
 
 describe("/api/models — custom-model shadow dedupe", () => {
+  it("excludes dedicated models even when old chat suggestions were saved under either provider key", async () => {
+    const ids = ["jev-1.14", "gemini-decision-1", "gpt-6-luna-decision", "text-embedding-3-small"];
+    vi.mocked(getCustomModels).mockResolvedValueOnce(ids.map((id, i) => ({
+      providerAlias: i % 2 ? "ocg" : "opencode-go", id, type: "llm",
+    })));
+    const models = await fetchModels();
+    expect(models.some((m) => m.routedModel === "ocg/claude-haiku-5-5")).toBe(true);
+    expect(models.filter((m) => ["ocg", "opencode-go"].includes(m.provider) && ids.includes(m.model))).toEqual([]);
+  });
+
+  it("rejects a manual chat shadow but accepts registration in its dedicated kind", async () => {
+    const save = (type) => POST({ json: async () => ({ providerAlias: "ocg", id: "gemini-decision-1", type }) });
+    expect((await save("llm")).status).toBe(400);
+    expect(addCustomModel).not.toHaveBeenCalled();
+    expect((await save("systemone")).status).toBe(200);
+    expect(addCustomModel).toHaveBeenCalledWith(expect.objectContaining({ type: "systemone", id: "gemini-decision-1" }));
+  });
+
   it("drops the ocg/claude-haiku-5-5 shadow and keeps the 1M registry entry", async () => {
     vi.mocked(getCustomModels).mockResolvedValueOnce([
       { providerAlias: "ocg", id: "claude-haiku-5-5", type: "llm", name: "claude-haiku-5-5", caps: { vision: true, reasoning: true } },

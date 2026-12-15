@@ -73,6 +73,9 @@ export const KIND_EXAMPLE_CONFIG = {
       // Image-to-video (muse-web and other executor-driven providers):
       // an image URL or an uploaded file (sent as a data: URL).
       { key: "image", label: "Image (URL or upload)", type: "image", default: "" },
+      { key: "duration", label: "Seconds", type: "number", min: 1, max: 15, default: "" },
+      { key: "aspect_ratio", label: "Aspect ratio", type: "select", default: "", options: ["", "16:9", "9:16"] },
+      { key: "resolution", label: "Resolution", type: "select", default: "", options: ["", "720p", "1080p"] },
     ],
   },
   music: {

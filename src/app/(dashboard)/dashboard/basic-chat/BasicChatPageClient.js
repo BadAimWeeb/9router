@@ -120,7 +120,7 @@ function isChatModel(model) {
 }
 
 function normalizeStaticModel(model, connection) {
-  if (!model?.id) return null;
+  if (!model?.id || getModelKind(model, "llm") !== "llm") return null;
   return {
     id: `${connection.provider}/${model.id}`,
     requestModel: `${connection.provider}/${model.id}`,
@@ -133,7 +133,8 @@ function normalizeStaticModel(model, connection) {
 
 function normalizeLiveModel(model, connection) {
   const rawId = typeof model === "string" ? model : model?.id || model?.name || model?.model || "";
-  if (!rawId) return null;
+  if (!rawId || isNonChatModel(connection.provider, rawId)) return null;
+  if (["systemone", "decision", "embedding", "tts", "speech", "stt", "transcription", "video"].includes(getModelKind(model))) return null;
 
   const displayName = typeof model === "string"
     ? model

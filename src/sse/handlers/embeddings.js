@@ -12,6 +12,7 @@ import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAc
 import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { extractUsageCost } from "open-sse/utils/usageTracking.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
@@ -21,8 +22,9 @@ function exactEmbeddingUsage(raw) {
   const promptTokens = raw.prompt_tokens ?? raw.input_tokens;
   const completionTokens = raw.completion_tokens ?? raw.output_tokens ?? 0;
   const totalTokens = raw.total_tokens ?? promptTokens;
-  if (!Number.isSafeInteger(promptTokens) || promptTokens <= 0 || completionTokens !== 0 || totalTokens !== promptTokens) return null;
-  return { prompt_tokens: promptTokens, completion_tokens: 0, total_tokens: totalTokens };
+  const cost = extractUsageCost(raw);
+  if (!Number.isSafeInteger(promptTokens) || promptTokens <= 0 || completionTokens !== 0 || totalTokens !== promptTokens) return cost;
+  return { prompt_tokens: promptTokens, completion_tokens: 0, total_tokens: totalTokens, ...cost };
 }
 
 /**

@@ -127,6 +127,8 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
 
   const providerAlias = providerAliasOverride || getProviderAlias(providerId);
   const effectiveType = kindFilter || "llm";
+  // These operations require explicit voice/job options. Never probe via chat or start a paid video as a test.
+  const canPing = effectiveType !== "video" && effectiveType !== "tts";
 
   const fetchData = useCallback(async () => {
     try {
@@ -229,7 +231,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
               copied={copied}
               onCopy={copy}
               testStatus={modelTestResults[model.id]}
-              onTest={() => handleTestModel(model.id)}
+              onTest={canPing ? () => handleTestModel(model.id) : undefined}
               isTesting={testingModelId === model.id}
               isFree={model.isFree}
               onConfigure={kindFilter === "tts" ? () => configure(model) : undefined}
@@ -245,7 +247,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
               onCopy={copy}
               onDeleteAlias={() => handleDeleteCustomModel(model.id)}
               testStatus={modelTestResults[model.id]}
-              onTest={() => handleTestModel(model.id)}
+              onTest={canPing ? () => handleTestModel(model.id) : undefined}
               isTesting={testingModelId === model.id}
               isCustom
               onConfigure={kindFilter === "tts" ? () => configure(model) : undefined}

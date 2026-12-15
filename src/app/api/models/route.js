@@ -4,9 +4,10 @@ import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { createDisabledModelCheck } from "@/shared/utils/disabledModels";
 import { fetchOpencodeLiveModels, openCodeFreeLimits } from "@/app/api/providers/suggested-models/filters.js";
 import openCode from "open-sse/providers/registry/opencode.js";
-import { AI_MODELS } from "@/shared/constants/models";
+import { AI_MODELS, isNonChatModel } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { modelCompaction } from "open-sse/providers/compaction.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
@@ -30,9 +31,10 @@ export async function GET() {
     const live = new Map((catalog?.models || []).map((model) => [model.id, model]));
     const known = new Set(openCode.models.map((model) => model.id));
     const extra = [...live.values()].filter((model) => !known.has(model.id))
-      .map(({ id, name }) => ({ provider: freeAlias, model: id, name }));
+      .map(({ id, name }) => ({ provider: freeAlias, model: id, name, kind: "llm" }));
     const models = AI_MODELS.concat(extra)
       .filter((m) => {
+        if (m.kind !== "llm") return false;
         const alias = getProviderAlias(m.provider) || m.provider;
         return !isDisabled(m.provider === openCode.alias ? openCode.id : m.provider, alias, m.model);
       })
@@ -84,6 +86,8 @@ export async function GET() {
       const providerId = ALIAS_TO_ID[m.providerAlias] || m.providerAlias;
       if (isDisabled(providerId, getProviderAlias(providerId), m.id)) return false;
       if (providerId === openCode.id && seenRouted.has(`${freeAlias}/${m.id}`)) return false;
+      if (NANO_GPT_PROVIDERS.includes(m.providerAlias)) return false;
+      if (isNonChatModel(m.providerAlias, m.id)) return false;
       if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
       return !seenFull.has(`${m.providerAlias}/${m.id}`);
     });

@@ -106,13 +106,22 @@ export default {
     // wire translate to Claude and land on the matched transport (chatCore guard).
     { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", targetFormat: "claude", supportedFormats: ["claude"] },
     { id: "jev-1.14", name: "Jev 1.14", kind: "systemone" },
+    { id: "gemini-decision-1", name: "Gemini Decision 1", kind: "systemone" },
+    { id: "gpt-6-luna-decision", name: "GPT-6 Luna Decision", kind: "systemone" },
+    { id: "text-embedding-3-small", name: "Text Embedding 3 Small", kind: "embedding" },
+    { id: "qwen3-embedding-8b", name: "Qwen3 Embedding 8B", kind: "embedding" },
+    { id: "gemini-embedding-2", name: "Gemini Embedding 2", kind: "embedding" },
     // Served by /inference/go/v1/models only via Google Generative AI wire protocol.
     { id: "gemini-4-argon-contributor", name: "Gemini 4 Argon Contributor", targetFormat: "gemini", supportedFormats: ["gemini"] },
     { id: "longcat-2.5-preview-free", name: "LongCat 2.5 Preview (Free)", supportedFormats: ["openai"] },
     { id: "step-5-preview", name: "Step 5 Preview", supportedFormats: ["openai"] },
     { id: "beam-free", name: "Beam (Free)", supportedFormats: ["openai"] },
   ],
-  serviceKinds: ["llm", "systemone"],
+  serviceKinds: ["llm", "systemone", "embedding"],
+  embeddingConfig: {
+    baseUrl: "https://opencode.ai/inference/go/openai/v1/embeddings",
+    authType: "apikey", authHeader: "bearer",
+  },
   systemoneConfig: {
     baseUrl: "https://opencode.ai/inference/go/systemone/v1/systemone",
   },

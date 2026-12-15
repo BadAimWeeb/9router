@@ -1,6 +1,7 @@
 import openCode from "open-sse/providers/registry/opencode.js";
 import { getCapabilitiesForModel, PROVIDER_CAPABILITIES } from "open-sse/providers/capabilities.js";
 import { normalizeNousFreeModels } from "open-sse/services/nous.js";
+import { isNonChatModel } from "@/shared/constants/models";
 
 // Free OpenCode models that don't use the "-free" id suffix
 const KNOWN_FREE_OPENCODE_MODELS = ["big-pickle"];
@@ -23,6 +24,12 @@ export function openCodeFreeLimits(id, model) {
   };
 }
 
+// OpenCode also lists decision and embedding endpoints. Older lists omit type.
+function isOpenCodeChat(model, provider) {
+  const type = model?.type || model?.kind;
+  return typeof model?.id === "string" && (!type || type === "chat" || type === "llm") && !isNonChatModel(provider, model.id);
+}
+
 export const FILTERS = {
   "openrouter-free": (models) =>
     models
@@ -37,14 +44,13 @@ export const FILTERS = {
 
   "opencode-free": (models) =>
     models
-      .filter((m) => isOpenCodeFreeId(m?.id))
+      .filter((m) => isOpenCodeChat(m, "opencode") && isOpenCodeFreeId(m.id))
       .map((m) => ({ id: m.id, name: m.id })),
 
-  // Go subscription catalogue — every /models id is selectable; the endpoint lane
-  // per model is resolved by the family regex (see open-sse/providers/models/helpers.js)
+  // Go subscription catalogue — the provider page adds these suggestions as LLMs.
   "opencode-go": (models) =>
     (Array.isArray(models) ? models : [])
-      .filter((m) => typeof m?.id === "string")
+      .filter((m) => isOpenCodeChat(m, "opencode-go"))
       .map((m) => ({ id: m.id, name: m.id })),
 
   // models.dev returns a large catalog; keep only mimo models
@@ -108,7 +114,7 @@ export async function fetchOpencodeLiveModels() {
       const data = await res.json();
       const raw = Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
       const models = raw
-        .filter((m) => isOpenCodeFreeId(m?.id || m?.name))
+        .filter((m) => isOpenCodeChat(m, "opencode") && isOpenCodeFreeId(m.id))
         .map((m) => {
           const id = m.id || m.name;
           const caps = { ...getCapabilitiesForModel(openCode.id, id), ...openCodeFreeLimits(id, m) };

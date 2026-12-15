@@ -6,8 +6,9 @@
 import openrouter from "./openrouter.js";
 import vertex from "./vertex.js";
 import pollinations from "./pollinations.js";
+import zen from "./opencode-zen.js";
 
-const ADAPTERS = { openrouter, vertex, pollinations };
+const ADAPTERS = { openrouter, vertex, pollinations, "opencode-zen": zen };
 
 export function getVideoAdapter(provider) {
   return ADAPTERS[provider] || null;

@@ -1,4 +1,4 @@
-import { PROVIDER_MODELS } from "open-sse/config/providerModels.js";
+import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
 
@@ -8,6 +8,8 @@ const KIND_ENDPOINT = {
   tts: "/v1/audio/speech",
   stt: "/v1/audio/transcriptions",
   embedding: "/v1/embeddings",
+  systemone: "/v1/systemone",
+  video: "/v1/videos/generations",
   imageToText: "/v1/chat/completions",
   webSearch: "/v1/search",
   webFetch: "/v1/fetch",
@@ -51,7 +53,7 @@ function lookup(fullId, requestedKind) {
   const providerInfo = AI_PROVIDERS[providerId];
 
   // PROVIDER_MODELS lookup (by alias key, fallback to providerId)
-  const list = PROVIDER_MODELS[alias] || PROVIDER_MODELS[providerId] || [];
+  const list = PROVIDER_MODELS[alias] || PROVIDER_MODELS[PROVIDER_ID_TO_ALIAS[providerId] || providerId] || [];
   const m = requestedKind
     ? list.find((x) => x.id === modelId && getModelKind(x, "llm") === requestedKind)
     : list.find((x) => x.id === modelId);

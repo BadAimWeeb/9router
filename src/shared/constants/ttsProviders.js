@@ -3,6 +3,22 @@
  * Centralized config for TTS provider UI behavior
  */
 export const TTS_PROVIDER_CONFIG = {
+  "opencode-zen": {
+    hasModelSelector: true,
+    hasVoiceIdInput: true,
+    hasLanguageHint: true,
+    hasStyleInput: true,
+    voiceSource: "hardcoded",
+    voicesPerModel: true,
+    formatOptions: [
+      { value: "mp3", label: "MP3 (Binary)" },
+      { value: "wav", label: "WAV (Binary)" },
+      { value: "pcm", label: "PCM (Raw)" },
+      { value: "flac", label: "FLAC (Binary)" },
+      { value: "opus", label: "Opus (Binary)" },
+      { value: "json", label: "JSON (Base64)" },
+    ],
+  },
   "codex": {
     hasModelSelector: true,
     defaultModel: "speech",

@@ -58,7 +58,7 @@ export async function handleStt(request) {
     if (!valid) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
   }
 
-  if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
+  if (typeof modelStr !== "string" || !modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   if (!formData.get("file")) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: file");
 
   const modelInfo = await getModelInfo(modelStr);
@@ -73,7 +73,8 @@ export async function handleStt(request) {
 
   log.info("ROUTING", `Provider: ${provider}, Model: ${model}`);
 
-  const modelTransport = await resolveCustomModelTransport(provider, model);
+  const isZen = provider === "opencode-zen";
+  const modelTransport = isZen ? null : await resolveCustomModelTransport(provider, model);
 
   // noAuth providers
   if (!CREDENTIALED_PROVIDERS.has(provider)) {
@@ -108,19 +109,20 @@ export async function handleStt(request) {
     let result;
     try {
       const isCodex = provider === "codex";
-      if (isCodex) credentials = await checkAndRefreshToken(provider, credentials);
-      const proxyOptions = (isCodex || isXai || provider === "openrouter")
+      const canRefresh = isCodex || (isZen && credentials.refreshToken);
+      if (canRefresh) credentials = await checkAndRefreshToken(provider, credentials);
+      const proxyOptions = (isCodex || isXai || isZen || provider === "openrouter")
         ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData)
         : undefined;
       const args = { provider, model, formData, credentials, sttConfig: AI_PROVIDERS[provider]?.sttConfig, transport: modelTransport, signal: request.signal, proxyOptions };
       result = await runSpeechInference(handleSttCore, args, usageContext);
-      if (isCodex && result.status === 401 && credentials.refreshToken && !request.signal.aborted) {
+      if (canRefresh && result.status === 401 && credentials.refreshToken && !request.signal.aborted) {
         const previous = credentials.accessToken;
         credentials = await checkAndRefreshToken(provider, credentials, { force: true });
         if (credentials.accessToken !== previous) result = await runSpeechInference(handleSttCore, { ...args, credentials }, usageContext);
       }
       if (result.success) {
-        if (isCodex) await clearAccountError(credentials.connectionId, credentials, model);
+        if (isCodex || isZen) await clearAccountError(credentials.connectionId, credentials, model);
         return result.response;
       }
     } catch {
@@ -133,7 +135,7 @@ export async function handleStt(request) {
       return result.response || errorResponse(result.status, result.error);
     }
 
-    if (isXai && [400, 413, 415, 422, 504].includes(result.status)) {
+    if ((isXai || isZen) && [400, 413, 415, 422, 504].includes(result.status)) {
       return result.response || errorResponse(result.status, result.error);
     }
 

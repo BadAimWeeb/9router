@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getCustomModels, addCustomModel, updateCustomModelDisplayName, deleteCustomModel } from "@/models";
-import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
+import { CAPACITY_META, isNonChatModel, isSttTransport } from "@/shared/constants/models";
 import { normalizeDisplayName } from "@/lib/displayName";
 import { TTS_UPSTREAM_FORMATS } from "open-sse/config/ttsCodecs.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,12 @@ export async function POST(request) {
     const { providerAlias, id, type, name, caps, transport, upstreamModelId, upstreamFormat } = body;
     if (!providerAlias || !id) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
+    }
+    if (NANO_GPT_PROVIDERS.includes(providerAlias)) {
+      return NextResponse.json({ error: "NanoGPT models come only from the selected billing mode’s catalog." }, { status: 400 });
+    }
+    if ((type || "llm") === "llm" && isNonChatModel(providerAlias, id)) {
+      return NextResponse.json({ error: "This model is not a chat model. Add it on its dedicated provider page." }, { status: 400 });
     }
     let displayName;
     if (Object.hasOwn(body, "displayName")) {

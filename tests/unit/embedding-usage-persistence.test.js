@@ -66,6 +66,18 @@ describe("embedding usage persistence", () => {
     }));
   });
 
+  it.each([0, 0.000024])("keeps an upstream embedding charge of %s instead of estimating it", async cost => {
+    mocks.handleEmbeddingsCore.mockResolvedValue({
+      success: true, usage: { input_tokens: 12, cost }, response: Response.json({ data: [] }),
+    });
+    await handleEmbeddings(new Request("http://localhost/v1/embeddings", {
+      method: "POST", body: JSON.stringify({ model: "openai/text-embedding-3-small", input: "hello" }),
+    }));
+    expect(mocks.saveRequestUsage.mock.calls[0][0].tokens).toEqual({
+      prompt_tokens: 12, completion_tokens: 0, total_tokens: 12, cost, cost_source: "upstream",
+    });
+  });
+
   it.each([
     null,
     {},

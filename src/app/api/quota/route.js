@@ -28,6 +28,7 @@ import { getProviderConnections, getApiKeyByKey, getSettings } from "@/lib/local
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { getAlibabaQuota } from "@/lib/alibabaQuota.js";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
@@ -90,8 +91,8 @@ function aggregateQuotas(rows) {
   const aggregates = [];
   const fallbacks = [];
   for (const [provider, members] of byProvider) {
-    // Multiple Alibaba inference connections can share one console quota.
-    if (members.length < 2 || ALIBABA_CATALOG_PROVIDERS.includes(provider)) { fallbacks.push(...members); continue; }
+    // Multiple API keys may share one console quota, member budget, or subscription.
+    if (members.length < 2 || provider === "opencode-zen" || NANO_GPT_PROVIDERS.includes(provider) || ALIBABA_CATALOG_PROVIDERS.includes(provider)) { fallbacks.push(...members); continue; }
     // Every row in a group must carry numeric totals for "used"/"total" keys.
     const quotaKeys = new Set();
     for (const m of members) {
@@ -180,10 +181,11 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force }
         quotas[quotaName] = {
           used: q.used,
           total: q.total,
-          remaining: q.total - q.used,
-          remainingPercentage: pct(q.used, q.total),
+          remaining: conn.provider === "nanogpt" ? q.remaining : q.total - q.used,
+          remainingPercentage: conn.provider === "nanogpt" ? q.remainingPercentage : q.unit === "USD" && q.total === 0 ? 0 : pct(q.used, q.total),
           resetAt: q.resetAt ?? q.resets_at ?? q.resetTime ?? q.window?.resetAt ?? null,
           ...(q.unit ? { unit: q.unit } : {}),
+          ...(conn.provider === "nanogpt-payg" && q.isCreditBalance ? { isCreditBalance: true, currency: q.currency, remainingPercentage: null } : {}),
         };
       }
     }

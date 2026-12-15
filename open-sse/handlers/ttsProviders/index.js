@@ -7,6 +7,7 @@ import elevenlabs, { fetchElevenLabsVoices, fetchElevenLabsModels } from "./elev
 import openai from "./openai.js";
 import xai from "./xai.js";
 import openrouter from "./openrouter.js";
+import zen from "./zen.js";
 import gemini, { fetchGeminiVoices } from "./gemini.js";
 import xiaomiMimo from "./xiaomi-mimo.js";
 import selfhostedTts from "./selfhostedTts.js";
@@ -26,6 +27,7 @@ const SPECIAL_ADAPTERS = {
   openai,
   xai,
   openrouter,
+  "opencode-zen": zen,
   gemini,
   "xiaomi-mimo": xiaomiMimo,
   "selfhosted-tts": selfhostedTts,

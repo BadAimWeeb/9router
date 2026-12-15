@@ -41,6 +41,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const safeProviderAlias = resolvedId === providerId ? providerAlias : providerId;
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
   const exConfig = KIND_EXAMPLE_CONFIG[kind];
+  const zenVideo = providerId === "opencode-zen" && kind === "video";
   const safeExConfig = exConfig || {};
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
   const hasFormats = Array.isArray(formats) && formats.length > 0;
@@ -76,6 +77,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const [partialImage, setPartialImage] = useState(null);
   const [imageOutputFormat, setImageOutputFormat] = useState("json"); // json | binary
   const [binaryImageUrl, setBinaryImageUrl] = useState("");
+  const [videoBlob, setVideoBlob] = useState(null);
+  useEffect(() => () => { if (videoBlob) URL.revokeObjectURL(videoBlob); }, [videoBlob]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [connections, setConnections] = useState([]);
@@ -142,15 +145,16 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const useStreaming = kind === "image" && providerId === "codex" && !wantBinary;
   const apiPathWithQuery = `${apiPath}${wantBinary ? "?response_format=binary" : ""}`;
   const headersPreview = `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${curlKey}"${pinnedConnectionId ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId}"` : ""}${useStreaming ? ` \\\n  -H "Accept: text/event-stream"` : ""}`;
-  const curlSnippet = `curl -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
+  const curlSnippet = `curl${zenVideo ? " -i" : ""} -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
   ${headersPreview.replace(/\\\n  /g, "\\\n  ")} \\
-  -d '${JSON.stringify(requestBody)}'${wantBinary ? " \\\n  --output image.png" : ""}`;
+  -d '${JSON.stringify(requestBody).replaceAll("'", "'\\''")}'${wantBinary ? " \\\n  --output image.png" : ""}`;
 
   const handleRun = async () => {
     if (!input.trim() || !modelFull) return;
     setRunning(true);
     setError("");
     setResult(null);
+    setVideoBlob(null);
     setProgress(null);
     setPartialImage(null);
     if (binaryImageUrl) { try { URL.revokeObjectURL(binaryImageUrl); } catch {} setBinaryImageUrl(""); }
@@ -217,7 +221,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
       } else {
         const data = await res.json();
         const latencyMs = Date.now() - start;
-        setResult({ data, latencyMs });
+        setResult({ data, latencyMs, connectionId: res.headers.get("x-9router-connection-id") });
       }
     } catch (e) {
       setError(e.message || "Network error");
@@ -225,6 +229,39 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
       setRunning(false);
     }
   };
+
+  const jobId = zenVideo && result?.data?.request_id;
+  const jobPath = jobId ? `/v1/videos/${encodeURIComponent(jobId)}` : null;
+  const status = result?.data?.status;
+  const canPoll = jobPath && !["completed", "failed", "cancelled", "expired"].includes(status);
+  const contentPath = jobPath && result?.data.video?.url?.startsWith(`${jobPath}/content?`)
+    ? result.data.video.url : null;
+
+  async function checkVideo(download) {
+    setRunning(true);
+    setError("");
+    const start = Date.now();
+    try {
+      const headers = { Authorization: `Bearer ${apiKey}` };
+      if (result.connectionId) headers["x-connection-id"] = result.connectionId;
+      // Never send a router credential to a provider-supplied external URL.
+      const response = await fetch(`/api${download ? contentPath : jobPath}`, { headers, redirect: "error", cache: "no-store" });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error?.message || `Video request failed: HTTP ${response.status}`);
+      }
+      if (download) {
+        setVideoBlob(URL.createObjectURL(await response.blob()));
+      } else {
+        const data = await response.json();
+        setResult({ data, latencyMs: Date.now() - start, connectionId: result.connectionId });
+      }
+    } catch (error) {
+      setError(error.message || "Video request failed");
+    } finally {
+      setRunning(false);
+    }
+  }
 
   // Mask large b64_json strings in JSON view to keep it readable
   const maskB64 = (obj) => {
@@ -244,9 +281,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   };
   const resultJson = result ? JSON.stringify(maskB64(result.data), null, 2) : "";
   // Video preview: xAI/grok shape {video:{url}} or array shape {data:[{url}]}
-  const videoUrl = result
-    ? result.data?.video?.url || result.data?.data?.[0]?.url || null
-    : null;
+  const videoUrl = contentPath ? videoBlob : result?.data?.video?.url || result?.data?.data?.[0]?.url;
 
   return (
     <Card>
@@ -520,6 +555,9 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
           </Row>
         )}
 
+        {zenVideo && <p className="text-xs text-amber-700 dark:text-amber-400">
+          Each submission creates a paid OpenCode Zen job. Select an API key to run it here. Keep the same key to check status and download the video.
+        </p>}
         {/* Curl + Run */}
         <div className="mt-1">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
@@ -532,8 +570,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull} className="w-full sm:w-auto">
-                {running ? "Running..." : "Run"}
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull || (zenVideo && (!apiKey || canPoll))} className="w-full sm:w-auto">
+                {zenVideo ? "Submit video" : running ? "Running..." : "Run"}
               </Button>
             </div>
           </div>
@@ -586,6 +624,13 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               </button>
             )}
           </div>
+          {jobPath && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-text-muted" role="status">
+              <span>Job: {status}{typeof result.data.progress === "number" && ` · ${result.data.progress}%`}</span>
+              {canPoll && <Button size="sm" variant="secondary" disabled={!apiKey || running} onClick={() => checkVideo(false)}>Check status</Button>}
+              {contentPath && !videoBlob && <Button size="sm" variant="secondary" disabled={!apiKey || running} onClick={() => checkVideo(true)}>Load video</Button>}
+            </div>
+          )}
           {kind === "image" && (binaryImageUrl || result?.data?.data?.[0]) && (
             <div className="mb-2">
               <div className="flex items-center justify-end mb-1.5">
@@ -627,7 +672,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
             </div>
           )}
           <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
-            {result ? resultJson : exConfig.defaultResponse}
+            {result ? resultJson : zenVideo ? "The server will return a request_id and job status." : exConfig.defaultResponse}
           </pre>
         </div>
       </div>

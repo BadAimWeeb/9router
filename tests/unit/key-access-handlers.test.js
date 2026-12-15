@@ -104,6 +104,22 @@ const chat = (model, k) => handleChat(post("/v1/chat/completions", { model, stre
 describe("chat (/v1/chat/completions, /v1/messages, /v1/responses all use handleChat)", () => {
   beforeEach(() => mocks.getProviderCredentials.mockResolvedValue({ connectionId: "conn", connectionName: "mock" }));
 
+  it.each([
+    ["ocg/gemini-decision-1", "systemone"],
+    ["opencode-go/gpt-6-luna-decision", "systemone"],
+    ["ocg/jev-1.14", "systemone"],
+    ["ocg/text-embedding-3-small", "embeddings"],
+    ["ocz/sonic-3", "audio/speech"],
+    ["ocz/whisper-large-v3", "audio/transcriptions"],
+    ["ocz/seedance-2.5", "videos/generations"],
+  ])("directs %s to the dedicated endpoint before touching a chat provider", async (model, endpoint) => {
+    const response = await chat(model, "sk-open");
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain(`/v1/${endpoint}`);
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+    expect(mocks.handleChatCore).not.toHaveBeenCalled();
+  });
+
   it("rejects realtime models before credential lookup, including combo members", async () => {
     fx.combos.push({ id: "realtime", name: "RealtimeOnly", models: ["cx/gpt-live-1-codex"] });
     try {
@@ -238,6 +254,9 @@ describe("/v1/models routes filter by key", () => {
   });
   it("/v1/models/{kind} and single-model lookup are filtered too", async () => {
     const kind = async (k, path) => modelsKindRoute.GET(new Request(`http://localhost/v1/models/${path.join("/")}`, { headers: auth(k) }), { params: Promise.resolve({ model: path }) });
+    const decisions = await (await kind("sk-open", ["systemone"])).json();
+    expect(decisions.data.map(entry => entry.id)).toContain("opencode-go/gpt-6-luna-decision");
+    expect((await (await kind("sk-empty", ["systemone"])).json()).data).toEqual([]);
     const emb = await (await kind("sk-open", ["embedding"])).json();
     expect(emb.data.length).toBeGreaterThan(0);
     expect((await (await kind("sk-empty", ["embedding"])).json()).data).toEqual([]);

@@ -13,8 +13,23 @@ Subscription tier providers are your **primary** choice - you're already paying 
 - ✅ **Gemini CLI** (FREE tier!) - 180K completions/month
 - ✅ **GitHub Copilot** - GPT-5, Claude 4.5, Gemini 3
 - ✅ **Antigravity** (Google) - Gemini 3 Pro, Claude Sonnet 4.5
+- **NanoGPT Pro** - subscription-only API keys, 60M input-token units per week
 
 **Strategy:** Use these first, track quota in real-time, fallback to cheap/free when exhausted.
+
+---
+
+## NanoGPT Pro
+
+1. Open [NanoGPT API keys](https://nano-gpt.com/api/keys) and set the key’s **Billing mode** to **Subscription only**. The default **Subscription first** can spend your balance. 9Router rejects keys whose subscription-only billing cannot be verified.
+2. In **Providers → NanoGPT Pro**, add the inference API key. **Check** reads key settings and subscription usage; it does not send a chat request.
+3. Copy a model from **Available Models**, for example `nanogpt/z-ai/glm-5.3`. Only models on the [subscription list](https://docs.nano-gpt.com/api-reference/endpoint/models#endpoint-variants) can be used, including for direct requests and combos. Paid routing, hosted add-ons, explicit prompt caching, and balance fallback are not supported.
+
+**Automatically update subscription models** refreshes the list on demand every five minutes. Turn it off to keep the last saved list across restarts. Use **Refresh models** to fetch changes manually. The list is not a guarantee of availability: NanoGPT still checks the key and current coverage when a request arrives.
+
+The quota dashboard shows [NanoGPT’s reported usage](https://docs.nano-gpt.com/api-reference/endpoint/subscription-usage), limit and reset time. Pro normally includes 60 million input-token units each week, resetting Monday at 00:00 UTC. Cached input counts, some models cost two units per input token, and included output does not count. If the weekly counter cannot be verified or is exhausted, 9Router stops sending requests rather than falling back to your balance.
+
+For explicit balance billing, connect [NanoGPT Pay-As-You-Go](cheap.md#nanogpt-pay-as-you-go) with a separate key. The `nanogpt/` prefix never switches to `nanogpt-payg/` on its own.
 
 ---
 

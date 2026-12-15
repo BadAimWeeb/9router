@@ -40,6 +40,20 @@ export function buildSystemoneUrl(override, cfg) {
   return host + path;
 }
 
+function getSystemoneUsage(usage) {
+  if (!isPlainObject(usage)) return null;
+  const tokens = {
+    ...usage,
+    prompt_tokens: usage.prompt_tokens ?? usage.input_tokens ?? 0,
+    completion_tokens: usage.completion_tokens ?? usage.output_tokens ?? 0,
+  };
+  // Pricing and quota storage fall back to native aliases on zero. Keep both
+  // names consistent on the accounting copy without changing the provider reply.
+  if (usage.input_tokens !== undefined) tokens.input_tokens = tokens.prompt_tokens;
+  if (usage.output_tokens !== undefined) tokens.output_tokens = tokens.completion_tokens;
+  return tokens;
+}
+
 /**
  * Core System One (Jev) handler — native decision payload pass-through.
  * URL/headers come from the registry's systemoneConfig; body and JSON response
@@ -135,12 +149,9 @@ export async function handleSystemoneCore({
 
   if (onRequestSuccess) await onRequestSuccess();
 
-  const usage = responseBody?.usage;
   return {
     success: true,
-    usage: usage
-      ? { ...usage, prompt_tokens: usage.prompt_tokens ?? usage.input_tokens ?? 0, completion_tokens: usage.completion_tokens ?? usage.output_tokens ?? 0 }
-      : null,
+    usage: getSystemoneUsage(responseBody?.usage),
     response: new Response(JSON.stringify(responseBody), {
       headers: {
         "Content-Type": "application/json",

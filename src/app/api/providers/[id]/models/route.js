@@ -128,6 +128,14 @@ export async function GET(request, { params }) {
     }
 
     const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
+      const catalog = await resolveNanoGptModels(connection.provider, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+        proxyOptions: await resolveConnectionProxyConfig(connection.providerSpecificData || {}),
+      });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        ...catalog, models: withModelCapabilities(connection.provider, catalog.models) });
+    }
     if (ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) {
       const { models, warning } = await resolveAlibabaModels(connection, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

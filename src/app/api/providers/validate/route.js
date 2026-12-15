@@ -17,6 +17,7 @@ import {
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/kimi.js";
 import { validatePollinationsKey } from "open-sse/services/pollinationsModels.js";
+import { validateNanoGptKey } from "open-sse/services/usage/nanogpt.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { testAlibabaKey } from "@/lib/alibabaKeyTest.js";
@@ -468,6 +469,12 @@ export async function POST(request) {
           }
           break;
         }
+
+        case "nanogpt":
+        case "nanogpt-payg":
+          await validateNanoGptKey(provider, apiKey);
+          isValid = true;
+          break;
 
         case "opencode-go": {
           // ponytail: session id derived from key hash so validate looks like a normal session; upgrade path = per-request session from executor

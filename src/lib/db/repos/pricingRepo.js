@@ -52,6 +52,10 @@ export async function getPricingForModel(provider, model) {
   if (!model) return null;
   const userPricing = await getUserPricing();
   if (provider && userPricing[provider]?.[model]) return userPricing[provider][model];
+  if (provider === "nanogpt" || provider === "nanogpt-payg") {
+    const { nanoGptPricing } = await import("open-sse/services/nanogptModels.js");
+    return nanoGptPricing(provider, model);
+  }
   const { getPricingForModel: resolveConst, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
   // A hand-written gateway price and a free namespace stay authoritative; next
   // comes the list price synced daily from models.dev, so a price change upstream

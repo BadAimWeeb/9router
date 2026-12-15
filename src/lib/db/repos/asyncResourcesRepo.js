@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
-const PREFIX = { response: "resp_9r_", batch: "batch_9r_", file: "file-9r-" };
+const PREFIX = { response: "resp_9r_", batch: "batch_9r_", file: "file-9r-", video: "video_9r_" };
 
 function decode(row) {
   return row && { ...row, metadata: parseJson(row.metadata, {}) };
@@ -30,4 +30,9 @@ export async function readAsyncResources(keyId, kind) {
 export async function removeAsyncResource(keyId, kind, id) {
   const db = await getAdapter();
   db.run(`DELETE FROM asyncResources WHERE keyId = ? AND kind = ? AND id = ?`, [keyId, kind, id]);
+}
+
+export async function hasAsyncUsageReceipt(id) {
+  const db = await getAdapter();
+  return !!db.get(`SELECT 1 FROM asyncUsageReceipts WHERE id = ?`, [id]);
 }

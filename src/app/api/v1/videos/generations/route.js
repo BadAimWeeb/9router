@@ -5,12 +5,12 @@ export async function OPTIONS() {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "*",
+      "Access-Control-Allow-Headers": "Authorization, *",
     },
   });
 }
 
-/** POST /v1/videos/generations - async video generation (xAI Grok Imagine) */
+/** POST /v1/videos/generations - async video generation */
 export async function POST(request) {
   return await handleVideoCreate(request, "generations");
 }

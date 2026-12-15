@@ -779,6 +779,8 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
+      case "opencode-zen":
+      case "nanogpt-payg":
       case "openrouter":
       case "cloudflare-ai":
         for (const [name, quota] of Object.entries(data.quotas || {})) {
@@ -882,6 +884,7 @@ export function parseQuotaData(provider, data) {
       case "opendesign-go":
       case "deeprelay":
       case "synthetic":
+      case "nanogpt":
         // Gateway quota rows: windows carry remainingPercentage; wallet/spend
         // rows also carry a currency unit and an explicit unlimited flag.
         if (data.quotas) {
