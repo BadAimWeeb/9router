@@ -1,3 +1,10 @@
+# v0.6.3-beta.4 (2026-12-14)
+
+- Discover and override native compaction per model. Generate compatible omp and Pi configurations and refresh omp support with `/9router-sync`.
+- Keep OpenCode Go and Zen decision and embedding models out of chat lists and route them through System One and embeddings.
+- Use OpenCode Zen for speech, transcription and video jobs. Track member budgets when Console permissions allow it.
+- Choose NanoGPT Pro (`nanogpt/`) or Pay-As-You-Go (`nanogpt-payg/`) explicitly. Sync eligible models and track subscription usage or wallet balances without switching billing modes automatically.
+
 # v0.6.3-beta.3 (2026-12-14)
 
 - Manage key budgets, personal quotas and reusable templates in one place. Existing limits remain weighted.
