@@ -230,9 +230,7 @@ export default function GenericCliToolCard({
           delete payload.baseUrl;
         }
       } else if (tool.id === "pi") {
-        payload.models = (selectedModels.length > 0 ? selectedModels : ["provider/model-id"]).map((id) =>
-          buildPiModelEntry(id, modelCaps[id])
-        );
+        payload.models = selectedModels.map((id) => buildPiModelEntry(id, modelCaps[id]));
       } else {
         payload.model = selectedModel;
       }
@@ -460,41 +458,12 @@ export default function GenericCliToolCard({
     }
   };
 
-  const getManualConfigContent = (exampleKey = manualKey) => {
+  const getManualConfigContent = () => {
     const effectiveUrl = getEffectiveBaseUrl();
-    const key = exampleKey || "sk_9router";
+    const key = manualKey;
     const mod = selectedModel || "provider/model-id";
 
     switch (tool.id) {
-      case "pi": {
-        const modelsList = selectedModels.length > 0 ? selectedModels : [mod];
-        return [
-          {
-            filename: "~/.pi/agent/models.json",
-            content: JSON.stringify(
-              {
-                providers: {
-                  "9router": {
-                    baseUrl: effectiveUrl,
-                    apiKey: key,
-                    api: "openai-completions",
-                    models: modelsList.map((id) => buildPiModelEntry(id, modelCaps[id])),
-                  },
-                },
-              },
-              null,
-              2
-            ),
-          },
-        ];
-      }
-      case "omp":
-        return [
-          {
-            filename: "~/.omp/agent/models.yml",
-            content: `providers:\n  9router:\n    baseUrl: ${JSON.stringify(effectiveUrl)}\n    apiKey: ${JSON.stringify(key)}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: openai-models-list`,
-          },
-        ];
       case "crush":
         return [
           {
@@ -713,7 +682,7 @@ export default function GenericCliToolCard({
                     <div className="min-w-0 flex-1 flex flex-col gap-2">
                       <div className={`flex flex-wrap items-center gap-1.5 min-h-9 px-3 py-1.5 lg-inset rounded-[18px] ${managed ? "max-h-64 overflow-y-auto" : ""}`}>
                         {selectedModels.length === 0 ? (
-                          <span className="text-xs text-text-muted italic">{managed ? "Add a model or combo to get started." : "No models selected. Add models to use in Pi."}</span>
+                          <span className="text-xs text-text-muted italic">{managed ? "Add a model or combo to get started." : "Use all models available to this key, or add models to limit the list."}</span>
                         ) : managed ? (
                           selectedModels.map(id => (
                             <span key={id} className="inline-flex max-w-full items-center rounded-xl bg-surface px-1 text-xs">
@@ -885,6 +854,11 @@ export default function GenericCliToolCard({
                     </button>
                   </div>
                 )}
+                {tool.id === "omp" && (
+                  <p className="text-xs text-text-muted">
+                    Apply Settings configures native compaction for supported models. For automatic updates at startup, choose the 9Router extension in Manual Config.
+                  </p>
+                )}
                 </>}
               </div>
 
@@ -966,7 +940,6 @@ export default function GenericCliToolCard({
           baseUrl={getEffectiveBaseUrl()}
           apiKeys={apiKeys}
           currentKey={keyToUse}
-          standard={getManualConfigContent}
           models={selectedModels.map(id => buildPiModelEntry(id, modelCaps[id]))}
         />
       ) : (

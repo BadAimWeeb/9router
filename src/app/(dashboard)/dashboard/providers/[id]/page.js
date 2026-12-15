@@ -21,6 +21,7 @@ import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
 import CompatibleModelsSection from "./CompatibleModelsSection";
+import { ModelCompactionProvider } from "./ModelCompaction";
 import OpenRouterUpstreamProvider from "./OpenRouterUpstreamProvider";
 import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
@@ -1998,7 +1999,9 @@ export default function ProviderDetailPage() {
         {!!liveModelsError && (
           <p className="text-xs text-red-500 mb-3 break-words">{liveModelsError}</p>
         )}
-        {renderModelsSection()}
+        <ModelCompactionProvider providerId={providerId} apiType={providerNode?.apiType}>
+          {renderModelsSection()}
+        </ModelCompactionProvider>
       </Card>
 
       {bulkActionModal}

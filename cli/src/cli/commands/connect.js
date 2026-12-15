@@ -239,7 +239,7 @@ async function listModels(server, apiKey) {
   const res = await request(`${server}/v1/models`, { apiKey });
   if (res.status === 401) throw new Error("API key rejected by server (/v1/models returned 401)");
   if (res.status !== 200) return null;
-  return new Set((res.data?.data || []).map((m) => m.id));
+  return new Map((res.data?.data || []).map(model => [model.id, model]));
 }
 
 async function promptTools() {
@@ -375,7 +375,7 @@ async function runConnect(argv) {
       console.log(`⏭  ${t.name}: no model configured on the server — skipped (pass --model <model>)`);
       continue;
     }
-    const ctx = { baseUrl: server, apiKey, model: toolModels[t.id], claudeModels };
+    const ctx = { baseUrl: server, apiKey, model: toolModels[t.id], claudeModels, catalog: available };
     try {
       const files = await t.apply(ctx);
       console.log(`✅ ${t.name} → ${files.join(", ")}`);

@@ -91,6 +91,7 @@ graphify-out/*
 .kiro/
 9router-*
 !integrations/9router-usage/
+!src/app/api/integrations/9router-usage/
 
 # Local sensitive / temp files
 .engine-token.txt

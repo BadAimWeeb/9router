@@ -3,6 +3,8 @@
 import { NextResponse } from "next/server";
 import { describeCliKey, resolveCliApiKey, sameCliEndpoint } from "../resolveApiKey.js";
 import { parseYAML, stringifyYAML } from "confbox";
+import { cliModelCatalog } from "../modelCatalog.js";
+import { ompProviderConfig } from "../../../../../integrations/9router-usage/compaction.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -140,16 +142,10 @@ export async function POST(request) {
       return NextResponse.json({ error: { message: "Select an API key for the new endpoint." } }, { status: 400 });
     }
     const resolvedKey = await resolveCliApiKey(keepKey ? current.apiKey : apiKey);
-    config.providers[PROVIDER_ID] = {
-      baseUrl: baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`,
-      apiKey: resolvedKey,
-      api: "openai-completions",
-      authHeader: true,
-      disableStrictTools: true,
-      discovery: { type: "openai-models-list" },
-    };
+    const url = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
+    config.providers[PROVIDER_ID] = ompProviderConfig(await cliModelCatalog(resolvedKey), url, resolvedKey, config.providers[PROVIDER_ID]);
     await fs.mkdir(getOmpDir(), { recursive: true });
-    await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), "utf-8");
+    await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), { mode: 0o600 });
 
     try {
       await updateStoredKey(resolvedKey, baseUrl);

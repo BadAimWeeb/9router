@@ -7,7 +7,9 @@ import path from "path";
 import os from "os";
 import { exec } from "child_process";
 import { promisify } from "util";
-import { sanitizePiModelCaps } from "@/shared/utils/piModels";
+import { discoveredPiModel, sanitizePiModelCaps } from "@/shared/utils/piModels";
+import { cliModelCatalog } from "../modelCatalog.js";
+import { piModelOverride } from "../../../../../integrations/9router-usage/compaction.js";
 
 const execAsync = promisify(exec);
 
@@ -121,13 +123,15 @@ export async function POST(request) {
     try {
       const raw = await fs.readFile(configPath, "utf-8");
       existing = JSON.parse(raw);
-    } catch {
-      /* No existing config */
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
     }
 
     if (!existing.providers) existing.providers = {};
 
     const existingProvider = existing.providers["9router"] || {};
+    const resolvedKey = await resolveCliApiKey(apiKey || existingProvider.apiKey);
+    const catalog = new Map((await cliModelCatalog(resolvedKey)).map(row => [row.id, row]));
     const prevModels = new Map(
       (Array.isArray(existingProvider.models) ? existingProvider.models : [])
         .map((m) => (typeof m === "string" ? { id: m } : m))
@@ -140,7 +144,7 @@ export async function POST(request) {
       return Number.isFinite(n) && n > 0 && n <= max ? n : fallback;
     };
 
-    const normalizedBaseUrl = baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
+    const normalizedBaseUrl = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
     const withDefaults = (m) => {
       const prev = prevModels.get(m.id) || {};
       const merged = { ...prev, ...m };
@@ -160,31 +164,28 @@ export async function POST(request) {
       delete next.reasoning;
       delete next.thinkingLevelMap;
       Object.assign(next, sanitizePiModelCaps(merged));
+      if (next.api === "openai-responses") delete next.api;
+      Object.assign(next, piModelOverride(catalog.get(m.id)));
 
       return next;
     };
 
-    let modelList = [];
-    if (Array.isArray(rawBody.models) && rawBody.models.length > 0) {
-      modelList = rawBody.models.map((m) =>
-        typeof m === "string"
-          ? withDefaults({ id: m })
-          : withDefaults({ ...m, id: m.id || "provider/model-id" })
-      );
-    } else {
-      const modelId = model || "provider/model-id";
-      modelList = [withDefaults({ id: modelId })];
-    }
+    const selected = rawBody.models?.length ? rawBody.models : model ? [model] : null;
+    const modelList = selected
+      ? selected.map(item => typeof item === "string" ? { id: item } : item)
+        .filter(item => catalog.has(item?.id)).map(withDefaults)
+      : Array.from(catalog.values(), row => withDefaults(discoveredPiModel(row)));
+    if (!modelList.length) return NextResponse.json({ error: { message: "No selected models are available to this key." } }, { status: 400 });
 
     existing.providers["9router"] = {
       ...existingProvider,
       baseUrl: normalizedBaseUrl,
-      apiKey: apiKey || existingProvider.apiKey || await resolveCliApiKey(null),
+      apiKey: resolvedKey,
       api: existingProvider.api || "openai-completions",
       models: modelList,
     };
 
-    await fs.writeFile(configPath, JSON.stringify(existing, null, 2), "utf-8");
+    await fs.writeFile(configPath, JSON.stringify(existing, null, 2), { mode: 0o600 });
 
     return NextResponse.json({
       success: true,

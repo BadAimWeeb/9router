@@ -9,6 +9,7 @@ import { extractUsageFromResponse } from "open-sse/handlers/chatCore/requestDeta
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { resolveTransport } from "open-sse/services/provider.js";
 import { compactionTransport } from "open-sse/services/responsesCompaction.js";
+import { compactionError } from "../services/compactionPolicy.js";
 import { stripThinkingSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 import { FORMATS } from "open-sse/translator/formats.js";
 import { convertResponsesStreamToJson } from "open-sse/transformer/streamToJsonConverter.js";
@@ -129,11 +130,7 @@ export async function handleCompact(request) {
   const denied = key && await enforceKeyAccessResolved(await buildKeyAccessContext(key), requested, provider, model);
   if (denied) return denied;
   const formats = getModelSupportedFormats(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
-  const config = PROVIDERS[provider];
-  if (provider === "openrouter") return errorResponse(400, "OpenRouter supports context_management on /v1/responses, not standalone compaction.");
-  if (provider === "github" || (formats && !formats.includes(FORMATS.OPENAI_RESPONSES)) ||
-      (provider !== "azure" && !isOpenAICompatibleProvider(provider) && !config?.responsesUrl &&
-      config?.format !== FORMATS.OPENAI_RESPONSES && !resolveTransport(provider, FORMATS.OPENAI_RESPONSES))) {
+  if (formats && !formats.includes(FORMATS.OPENAI_RESPONSES)) {
     return errorResponse(400, "Choose a provider and model with native Responses compaction support.");
   }
   let credentials;
@@ -152,6 +149,8 @@ export async function handleCompact(request) {
     if (credentials.allRateLimited) return errorResponse(429, `No ${provider} account is currently available.`);
     if (credentials.authType === "oauth" || credentials.refreshToken) credentials = await checkAndRefreshToken(provider, credentials);
   }
+  const unsupported = compactionError(body, provider, model, credentials, settings, true);
+  if (unsupported) return errorResponse(400, unsupported);
   let result;
   try {
     const upstream = await compactUpstream(request, provider, model, body, credentials, settings, pinned);

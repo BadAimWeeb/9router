@@ -34,6 +34,7 @@ const PUBLIC_API_PATHS = [
   "/api/auth/oidc",
   "/api/auth/saml",
   "/api/version",
+  "/api/integrations/9router-usage",
   "/api/settings/require-login",
 ];
 

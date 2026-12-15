@@ -433,6 +433,16 @@ const piPath = () => {
   return !fs.existsSync(agent) && fs.existsSync(root) ? root : agent;
 };
 
+// Installed packages contain the traced extension sources in app/. In a source
+// checkout use the same module as the dashboard without requiring a CLI build.
+async function compactionConfig() {
+  const { pathToFileURL } = require("node:url");
+  const root = path.resolve(__dirname, "../../..");
+  const file = "integrations/9router-usage/compaction.js";
+  const checkout = fs.existsSync(path.join(root, "scripts/build-cli.js"));
+  return import(pathToFileURL(path.resolve(root, checkout ? ".." : "app", file)).href);
+}
+
 const pi = {
   id: "pi",
   name: "Pi",
@@ -443,7 +453,9 @@ const pi = {
     const id = typeof m === "string" ? m : m?.id;
     return isStr(id) ? id : null;
   },
-  async apply({ baseUrl, apiKey, model }) {
+  async apply({ baseUrl, apiKey, model, catalog }) {
+    const { piModelOverride } = await compactionConfig();
+    const row = catalog?.get(model);
     const file = piPath();
     const cfg = readJson(file) || {};
     cfg.providers = cfg.providers || {};
@@ -452,7 +464,8 @@ const pi = {
       baseUrl: v1(baseUrl),
       apiKey,
       api: "openai-completions",
-      models: [{ id: model, name: model, contextWindow: 128000, maxTokens: 16384 }],
+      models: [{ id: model, name: model, contextWindow: row?.context_length || 128000,
+        maxTokens: row?.max_completion_tokens || 16384, ...piModelOverride(row) }],
     };
     writeJson(file, cfg);
     return [file];
@@ -478,7 +491,7 @@ const pi = {
 };
 
 // ── Oh My Pi ────────────────────────────────────────────────────────────────
-// Proxy discovery lists every server model under /model, so no model is written.
+// Discovery supplies the roster. Keep the gateway's per-model adapter choices.
 // The dashboard also mirrors the key into agent.db; models.yml is the primary
 // source, so that best-effort sqlite write is skipped here.
 const ompPath = () => path.join(home(), ".omp", "agent", "models.yml");
@@ -499,19 +512,13 @@ const omp = {
   name: "Oh My Pi",
   paths: () => [ompPath()],
   needsModel: false,
-  async apply({ baseUrl, apiKey }) {
+  async apply({ baseUrl, apiKey, catalog }) {
+    const { ompProviderConfig } = await compactionConfig();
     const { stringifyYAML } = await toml();
     const file = ompPath();
     const cfg = (await readYaml(file)) || {};
     cfg.providers = cfg.providers || {};
-    cfg.providers["9router"] = {
-      baseUrl: v1(baseUrl),
-      apiKey,
-      api: "openai-completions",
-      authHeader: true,
-      disableStrictTools: true,
-      discovery: { type: "openai-models-list" },
-    };
+    cfg.providers["9router"] = ompProviderConfig(catalog?.values() || [], v1(baseUrl), apiKey, cfg.providers["9router"]);
     writeFile(file, stringifyYAML(cfg));
     return [file];
   },
@@ -520,7 +527,7 @@ const omp = {
     return {
       baseUrl: p?.baseUrl,
       apiKey: p?.apiKey,
-      models: p?.discovery?.type === "proxy" ? { main: "(all server models, via discovery)" } : {},
+      models: p?.discovery?.type ? { main: "(all server models, via discovery)" } : {},
     };
   },
   async reset() {
