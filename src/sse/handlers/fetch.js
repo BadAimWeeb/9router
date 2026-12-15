@@ -1,5 +1,6 @@
 import {
   getProviderCredentials,
+  resolveNoAuthProxy,
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
@@ -36,8 +37,6 @@ export async function handleFetch(request) {
   // Accept either `provider` or `model` (UI sends `model` since provider IS the model for webFetch)
   const providerInput = body.provider || body.model;
   const targetUrl = body.url;
-  const format = body.format;
-  const maxCharacters = body.max_characters;
 
   log.request("POST", `${reqUrl.pathname} | ${providerInput}`);
 
@@ -75,9 +74,12 @@ export async function handleFetch(request) {
 
   // Validate URL format
   try {
-    new URL(targetUrl);
+    const target = new URL(targetUrl);
+    if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) {
+      return errorResponse(HTTP_STATUS.BAD_REQUEST, "Expected an HTTP(S) URL without credentials");
+    }
   } catch {
-    log.warn("FETCH", "Invalid URL", { url: targetUrl });
+    log.warn("FETCH", "Invalid URL");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid URL format");
   }
 
@@ -86,18 +88,19 @@ export async function handleFetch(request) {
   try {
     await assertPublicUrlResolved(targetUrl);
   } catch (err) {
-    log.warn("FETCH", "Blocked URL", { url: targetUrl });
+    log.warn("FETCH", "Blocked URL");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, err.message);
   }
 
   // Combo expansion: providerInput may be a combo name → run fallback/round-robin across providers
   const combos = await getCombos();
   const comboModels = getComboModelsFromData(providerInput, combos);
+  const requested = providerInput.endsWith("/fetch") ? providerInput.slice(0, -"/fetch".length) : providerInput;
 
   // Per-key access control: the provider IS the model here, so a
   // restricted key needs the provider id (or the combo) on its list.
   const access = await getKeyAccessContext(request);
-  const keyAccessDenied = await enforceKeyAccessProvider(access, providerInput, comboModels);
+  const keyAccessDenied = await enforceKeyAccessProvider(access, requested, comboModels);
   if (keyAccessDenied) return keyAccessDenied;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
@@ -107,7 +110,7 @@ export async function handleFetch(request) {
     return handleComboChat({
       body,
       models: comboModels,
-      handleSingleModel: (b, m) => handleSingleProviderFetch(b, m, request, apiKey, access?.budget),
+      handleSingleModel: (b, m) => handleSingleProviderFetch(b, m, request, apiKey, access?.budget, settings),
       log,
       comboName: providerInput,
       comboStrategy,
@@ -115,10 +118,10 @@ export async function handleFetch(request) {
     });
   }
 
-  return handleSingleProviderFetch(body, providerInput, request, apiKey, access?.budget);
+  return handleSingleProviderFetch(body, requested, request, apiKey, access?.budget, settings);
 }
 
-async function handleSingleProviderFetch(body, providerInput, request, apiKey, budget) {
+async function handleSingleProviderFetch(body, providerInput, request, apiKey, budget, settings) {
   const targetUrl = body.url;
   const format = body.format;
   const maxCharacters = body.max_characters;
@@ -148,7 +151,6 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, b
     log.info("ROUTING", `Provider: ${providerId}`);
   }
 
-  // No-auth fetch path (kept for parity though no current fetch provider sets noAuth)
   if (resolvedProvider.noAuth) {
     log.info("AUTH", `\x1b[32m${providerId} no-auth mode\x1b[0m`);
     const result = await handleFetchCore({
@@ -158,15 +160,18 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, b
       provider: resolvedProvider.id,
       providerConfig,
       credentials: null,
+      signal: request.signal,
+      proxyOptions: await resolveNoAuthProxy(providerId, settings),
       log
     });
     if (result.success) {
-      if (budget) await record();
+      await record();
       return new Response(JSON.stringify(result.data), {
         headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
       });
     }
-    return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Fetch failed");
+    return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Fetch failed",
+      result.retryAfter ? { "Retry-After": result.retryAfter } : null);
   }
 
   // Credential + fallback loop

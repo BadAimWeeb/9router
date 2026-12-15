@@ -157,6 +157,7 @@ import p162 from "./upstage.js";
 import pollinations from "./pollinations.js";
 import nanogpt from "./nanogpt.js";
 import nanogptPayg from "./nanogpt-payg.js";
+import parallel from "./parallel.js";
 export default [
   p0,
   p1,
@@ -314,4 +315,5 @@ export default [
   pollinations,
   nanogpt,
   nanogptPayg,
+  parallel,
 ];

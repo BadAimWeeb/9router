@@ -30,7 +30,7 @@ export const KIND_EXAMPLE_CONFIG = {
     inputPlaceholder: "https://example.com",
     defaultInput: "https://example.com",
     bodyKey: "url",
-    defaultResponse: `{\n  "content": "...",\n  "title": "...",\n  "url": "..."\n}`,
+    defaultResponse: `{\n  "content": { "format": "markdown", "text": "...", "length": 3 },\n  "title": "...",\n  "url": "..."\n}`,
     extraFields: [
       { key: "format", label: "Format", type: "select", default: "markdown", options: ["markdown", "text", "html"] },
       { key: "max_characters", label: "Max chars", type: "number", default: 0, min: 0 },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { Button, Card } from "@/shared/components";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, getProviderAlias, resolveProviderId } from "@/shared/constants/providers";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
@@ -35,6 +35,12 @@ function toImagePreviewSrc(value) {
   return `data:image/png;base64,${trimmed}`;
 }
 
+// The origin is constant for the lifetime of the document. Use a server
+// snapshot so the example hydrates without guessing the browser's origin.
+const subscribeOrigin = () => () => {};
+const browserOrigin = () => window.location.origin;
+const serverOrigin = () => "";
+
 export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const providerAlias = getProviderAlias(providerId);
   const resolvedId = resolveProviderId(providerAlias);
@@ -45,11 +51,14 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const safeExConfig = exConfig || {};
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
   const hasFormats = Array.isArray(formats) && formats.length > 0;
-  const extraFields = (safeExConfig.extraFields || []).map((field) => (
-    field.key === "format" && hasFormats
-      ? { ...field, options: formats, default: formats.includes(field.default) ? field.default : formats[0] }
-      : field
-  ));
+  const search = kind === "webSearch" ? AI_PROVIDERS[providerId]?.searchConfig : null;
+  const extraFields = (safeExConfig.extraFields || []).filter(field => !search?.params || search.params.includes(field.key)).map(field => {
+    if (field.key === "max_results" && search) {
+      return { ...field, default: search.defaultMaxResults ?? field.default, max: search.maxMaxResults ?? field.max };
+    }
+    const options = field.key === "format" && hasFormats ? formats : field.key === "search_type" ? search?.searchTypes : null;
+    return options?.length ? { ...field, options, default: options.includes(field.default) ? field.default : options[0] } : field;
+  });
 
   // Get models for this kind (e.g., type="image")
   const kindModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes(kind) || getModelKind(m) === kind);
@@ -70,7 +79,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   );
   const { apiKey, curlKey, picker, preview } = useCurlExample();
   const [useTunnel, setUseTunnel] = useState(false);
-  const [localEndpoint, setLocalEndpoint] = useState("");
+  const localEndpoint = useSyncExternalStore(subscribeOrigin, browserOrigin, serverOrigin);
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState(null); // { stage, bytesReceived }
@@ -87,7 +96,6 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const { copied: copiedRes, copy: copyRes } = useCopyToClipboard();
 
   useEffect(() => {
-    setLocalEndpoint(window.location.origin);
     fetch("/api/tunnel/status")
       .then((r) => r.json())
       .then((d) => { if (d.publicUrl) setTunnelEndpoint(d.publicUrl); })

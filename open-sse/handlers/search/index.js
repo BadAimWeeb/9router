@@ -11,6 +11,7 @@ import { buildSearchRequest } from "./callers.js";
 import { normalizeSearchResponse } from "./normalizers.js";
 import { handleChatSearch } from "./chatSearch.js";
 import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
+import { callParallelTool } from "../parallelMcp.js";
 
 const GLOBAL_TIMEOUT_MS = 15000;
 const NON_RETRIABLE = new Set([400, 401, 403, 404]);
@@ -44,12 +45,14 @@ function jsonResponse(payload, status = 200) {
 }
 
 /** Wrap an error result with a Response object so the auth wrapper can return it directly. */
-function errorResult(status, error) {
+function errorResult(status, error, retryAfter) {
+  const response = jsonResponse({ error: { message: error, code: status } }, status);
+  if (retryAfter) response.headers.set("Retry-After", retryAfter);
   return {
     success: false,
     status,
     error,
-    response: jsonResponse({ error: { message: error, code: status } }, status)
+    response,
   };
 }
 
@@ -71,12 +74,16 @@ function configuredOrigin(providerConfig) {
  * Run a single dedicated search provider attempt.
  * @returns {Promise<{success:boolean, status?:number, error?:string, data?:object}>}
  */
-async function tryDedicatedProvider({ provider, providerConfig, body, credentials, log, globalStartTime }) {
+async function tryDedicatedProvider({ provider, providerConfig, body, credentials, log, globalStartTime, signal, proxyOptions }) {
   const startTime = Date.now();
   const token = credentials?.apiKey || credentials?.accessToken || undefined;
 
   if (providerConfig.authType !== "none" && !token) {
     return { success: false, status: 401, error: `No credentials for provider: ${provider.id}` };
+  }
+
+  if (provider.id === "parallel" && body.max_results != null && (!Number.isInteger(body.max_results) || body.max_results < 1)) {
+    return { success: false, status: 400, error: "max_results must be a positive integer" };
   }
 
   const params = {
@@ -104,31 +111,37 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   // Timeout = min(provider timeout, remaining global)
   const remaining = GLOBAL_TIMEOUT_MS - (Date.now() - globalStartTime);
   const timeout = Math.min(providerConfig.timeoutMs || 10000, Math.max(remaining, 1000));
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  let timer;
 
   log?.info?.("SEARCH", `${provider.id} | "${params.query.slice(0, 80)}" | type=${params.searchType}`);
 
   try {
-    // The provider's own endpoint is admin-configured and may be internal
-    // (self-hosted SearXNG on loopback / a private Docker network). Client
-    // overrides and every redirect still go through the SSRF guard.
-    const resp = await fetchPublic(url, { ...init, headers: sanitizeHeaders(init.headers), signal: controller.signal }, {
-      trustedOrigins: configuredOrigin(providerConfig),
-      maxRedirects: providerConfig.maxRedirects,
-    });
-    clearTimeout(timer);
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      const detail = (token ? errText.replaceAll(token, "[redacted]") : errText).slice(0, 200);
-      log?.error?.("SEARCH", `${provider.id} ${resp.status}: ${detail}`);
-      return { success: false, status: resp.status, error: `${provider.id} returned ${resp.status}: ${detail}` };
+    let data;
+    if (provider.id === "parallel") {
+      const result = await callParallelTool({ url, init }, { timeoutMs: timeout, signal, proxyOptions });
+      if (!result.success) return result;
+      data = result.data;
+    } else {
+      const controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), timeout);
+      // Configured endpoints may be internal. Overrides and redirects must be public.
+      const resp = await fetchPublic(url, { ...init, headers: sanitizeHeaders(init.headers), signal: controller.signal }, {
+        trustedOrigins: configuredOrigin(providerConfig),
+        maxRedirects: providerConfig.maxRedirects,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => "");
+        const detail = (token ? errText.replaceAll(token, "[redacted]") : errText).slice(0, 200);
+        log?.error?.("SEARCH", `${provider.id} ${resp.status}: ${detail}`);
+        return { success: false, status: resp.status, error: `${provider.id} returned ${resp.status}: ${detail}` };
+      }
+      data = await resp.json();
     }
-    const data = await resp.json();
     const normalized = normalizeSearchResponse(provider.id, data, params.query, params.searchType);
-    // TinyFish uses fixed 10-result pages; offset within a page is applied locally.
-    const pageOffset = provider.id === "tinyfish" && Number.isInteger(params.offset) && params.offset > 0
-      ? params.offset % 10 : 0;
+    // Anonymous Parallel returns one ranked set; TinyFish has fixed 10-result pages.
+    const pageOffset = provider.id === "parallel" ? (params.offset ?? 0)
+      : provider.id === "tinyfish" && Number.isInteger(params.offset) && params.offset > 0 ? params.offset % 10 : 0;
     const results = normalized.results.slice(pageOffset, pageOffset + params.maxResults);
     const duration = Date.now() - startTime;
     const usage = {
@@ -173,8 +186,10 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
  * @param {object}   [options.providerConfig] Provider's searchConfig (if dedicated)
  * @param {object|null} options.credentials  Provider credentials
  * @param {object}   [options.log]           Logger
+ * @param {AbortSignal} [options.signal]
+ * @param {object} [options.proxyOptions]
  */
-export async function handleSearchCore({ body, provider, providerConfig, credentials, log }) {
+export async function handleSearchCore({ body, provider, providerConfig, credentials, log, signal, proxyOptions }) {
   const globalStartTime = Date.now();
 
   // 1. Sanitize query
@@ -191,6 +206,8 @@ export async function handleSearchCore({ body, provider, providerConfig, credent
       body: normalizedBody,
       credentials,
       log,
+      signal,
+      proxyOptions,
       globalStartTime
     });
   } else if (provider.searchViaChat) {
@@ -227,5 +244,5 @@ export async function handleSearchCore({ body, provider, providerConfig, credent
     if (fallback.success) return successResult(fallback.data);
   }
 
-  return errorResult(result.status || 502, result.error || "Search failed");
+  return errorResult(result.status || 502, result.error || "Search failed", result.retryAfter);
 }

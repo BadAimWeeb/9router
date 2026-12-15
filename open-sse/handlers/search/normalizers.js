@@ -120,6 +120,20 @@ function normalizeDesearch(data) {
   };
 }
 
+function normalizeParallel(data) {
+  const now = new Date().toISOString();
+  const results = data.results.map((item, idx) => {
+    if (typeof item?.url !== "string" || !/^https?:\/\//i.test(item.url) || !Array.isArray(item.excerpts)
+      || !item.excerpts.every(text => typeof text === "string")) {
+      throw new Error("Invalid Parallel search result");
+    }
+    return makeResult("parallel", {
+      url: item.url, title: item.title, snippet: item.excerpts.join("\n\n"), published_at: item.publish_date,
+    }, idx, now);
+  });
+  return { results, totalResults: results.length };
+}
+
 function normalizeTinyfish(data) {
   const now = new Date().toISOString();
   const items = Array.isArray(data?.results) ? data.results : [];
@@ -323,6 +337,7 @@ const NORMALIZERS = {
   "brave-search": normalizeBrave,
   "jina-reader": normalizeJina,
   "desearch": normalizeDesearch,
+  "parallel": normalizeParallel,
   "perplexity": normalizePerplexity,
   "exa": normalizeExa,
   "tavily": normalizeTavily,
