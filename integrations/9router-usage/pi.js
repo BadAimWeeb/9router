@@ -1,8 +1,8 @@
 import { label, readBalances } from "./quotas.js";
 
-export default function (pi) {
+export default function nineRouterUsage(pi) {
   pi.registerCommand("9router-usage", {
-    description: "Show the active 9Router key's local budgets",
+    description: "Show local balances and authorized upstream quotas for the active 9Router key",
     async handler(_args, ctx) {
       const model = ctx.model;
       if (model?.provider !== "9router") {
@@ -18,14 +18,20 @@ export default function (pi) {
         const baseUrl = auth.baseUrl ?? model.baseUrl ?? ctx.modelRegistry.getProvider(model.provider)?.baseUrl;
         const balances = await readBalances(baseUrl, auth.apiKey);
         const lines = balances.map(row => {
-          const amount = row.type === "usd" ? n => `$${n}` : n => `${n.toLocaleString()} tokens`;
+          if (row.unavailable) return label(row);
+          const amount = n => {
+            if (row.type === "usd") return `$${n}`;
+            if (row.type === "percent") return `${n}%`;
+            return `${n.toLocaleString()}${row.type === "unknown" ? "" : ` ${row.type}`}`;
+          };
+          if (row.used == null) return `${label(row)}: ${amount(row.remaining)} remaining`;
           const limit = row.total == null ? "" : ` / ${amount(row.total)}`;
           const reset = row.resets_at ? ` · resets ${new Date(row.resets_at).toLocaleString()}` : "";
           return `${label(row)}: ${amount(row.used)}${limit}${reset}`;
         });
         ctx.ui.notify(lines.join("\n"), "info");
       } catch {
-        ctx.ui.notify("Could not read 9Router quotas. Check the provider URL, API key and Show local quotas permission.", "error");
+        ctx.ui.notify("Could not read 9Router quotas. Check the provider URL and that the API key is active and unexpired.", "error");
       }
     },
   });

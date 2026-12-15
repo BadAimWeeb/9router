@@ -140,7 +140,7 @@ const groupPrefix = /^@group\//i;
 const groupReference = /^@group\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 /** Resolve linked groups once for this access check; group members are never expanded recursively. */
-export async function expandKeyAccessAllow(allow) {
+async function expandKeyAccessAllow(allow) {
   const entries = Array.isArray(allow) ? allow : [];
   let groups;
   const expanded = [];
@@ -169,9 +169,9 @@ export async function expandKeyAccessAllow(allow) {
 
 // Resolve the allow list once per request: combo names, resolved model ids,
 // and resolved provider ids (for provider-as-model kinds).
-async function getAllowSets(ctx) {
+async function getAllowSets(ctx, availableCombos) {
   if (ctx._sets) return ctx._sets;
-  const comboNames = new Set((await getCombos()).map((c) => lower(c.name)));
+  const comboNames = new Set((availableCombos ?? await getCombos()).map((c) => lower(c.name)));
   const combos = new Set();
   const models = new Set();
   const providers = new Set();
@@ -193,6 +193,29 @@ async function getAllowSets(ctx) {
   }
   ctx._sets = { combos, models, providers, modelProviders };
   return ctx._sets;
+}
+
+// Quota visibility follows the same groups, aliases, provider wildcards and
+// case-insensitive combo names as admission, even when the key is exhausted.
+export async function getAllowedQuotaProviders(access) {
+  if (!access?.restricted) return null;
+  const combos = await getCombos();
+  const sets = await getAllowSets({ allow: access.allow }, combos);
+  const allowed = sets.providers;
+  for (const provider of sets.modelProviders) allowed.add(provider);
+  for (const target of sets.models) allowed.add(target.slice(0, target.indexOf("/")));
+  for (const combo of combos) {
+    if (!sets.combos.has(lower(combo.name))) continue;
+    for (const member of combo.models) {
+      if (KEY_ACCESS_PROVIDER_AS_MODEL_KINDS.includes(combo.kind)) {
+        allowed.add(lower(resolveProviderId(member)));
+      } else {
+        const info = await getModelInfo(member);
+        if (info?.provider) allowed.add(lower(info.provider));
+      }
+    }
+  }
+  return allowed;
 }
 
 async function isModelStringAllowed(ctx, requested) {

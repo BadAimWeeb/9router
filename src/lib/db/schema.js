@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -128,11 +128,12 @@ export const TABLES = {
       quotaSetIds: "TEXT NOT NULL DEFAULT '[]'",
       personalQuotaSet: "TEXT",
       allowAsyncWithQuota: "INTEGER NOT NULL DEFAULT 0 CHECK (allowAsyncWithQuota IN (0, 1))",
-      localQuotaAccess: "INTEGER NOT NULL DEFAULT 0 CHECK (localQuotaAccess IN (0, 1))",
-      // Quota visibility for this key on /api/quota: "none" (default — key is
-      // denied), "full", "anonymized-account" or "anonymized-aggregate".
+      // Upstream visibility on /api/quota and /api/v1/key: "none" (default),
+      // "full", "anonymized-account" or "anonymized-aggregate".
       // Additive column, synced on boot; legacy/empty rows read as "none".
       quotaAccess: "TEXT",
+      // NULL follows inference access. An explicit JSON list is quota-only.
+      quotaProviders: "TEXT",
       // Announce Codex extended-context variants as `[1m]` (Claude Code marker)
       // instead of `-1m` on /v1/models; `[1m]`-suffixed requests are normalized
       // to the `-1m` catalog id either way. Additive column, synced on boot.

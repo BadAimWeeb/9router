@@ -42,11 +42,6 @@ const KEY_FLAGS = [
     label: "Allow async jobs with quotas",
     description: "Jobs are charged when results return and may exceed spending or token limits. An exhausted hard cap still blocks new jobs that match its scope.",
   },
-  {
-    field: "localQuotaAccess",
-    label: "Show local quotas",
-    description: "Allow this key to read its own budgets via OpenRouter, Kimi, and LiteLLM quota endpoints. Does not grant access to provider accounts."
-  },
 ];
 
 export default function APIPageClient({ machineId }) {
@@ -738,23 +733,16 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
-  // Save the key's visibility mode for GET /api/quota.
-  const handleUpdateQuotaAccess = async (id, quotaAccess) => {
-    try {
-      const res = await fetch(`/api/keys/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quotaAccess }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.key) {
-        setKeys(prev => prev.map(k => k.id === id ? { ...k, quotaAccess: data.key.quotaAccess } : k));
-      } else {
-        console.log("Error updating key quota access:", data.error || res.status);
-      }
-    } catch (error) {
-      console.log("Error updating key quota access:", error);
-    }
+  const handleUpdateQuotaAccess = async (id, changes) => {
+    const res = await fetch(`/api/keys/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.key) throw new Error(data.error || "Could not save upstream quota settings.");
+    const { quotaAccess, quotaProviders } = data.key;
+    setKeys(prev => prev.map(k => k.id === id ? { ...k, quotaAccess, quotaProviders } : k));
   };
 
   // Save a key's access (restricted flag + allow list).
@@ -1392,11 +1380,6 @@ export default function APIPageClient({ machineId }) {
                           {status?.saving && <span className="text-xs text-text-muted" role="status">Saving…</span>}
                         </label>
                         <p id={statusId} className="text-xs text-text-muted mt-1">{description}</p>
-                        {field === "localQuotaAccess" && (
-                          <button type="button" className="mt-1 text-xs font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
-                            View configuration examples
-                          </button>
-                        )}
                         {status?.error && <p role="alert" className="text-xs text-red-500 mt-1">{status.error}</p>}
                       </div>
                     );
@@ -1431,9 +1414,15 @@ export default function APIPageClient({ machineId }) {
                     apiKey={key}
                     onChange={(customPromptOverride) => handleUpdatePromptOverride(key.id, customPromptOverride)}
                   />
+                  <div className="mt-3 text-xs text-text-muted">
+                    This key can always read its own usage and remaining local quotas.{" "}
+                    <button type="button" className="font-medium text-primary hover:underline" onClick={() => setQuotaExampleKey(key.id)}>
+                      View configuration examples
+                    </button>
+                  </div>
                   <QuotaAccessControls
                     apiKey={key}
-                    onChange={(quotaAccess) => handleUpdateQuotaAccess(key.id, quotaAccess)}
+                    onChange={(changes) => handleUpdateQuotaAccess(key.id, changes)}
                   />
                   <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <KeyAccessControls

@@ -5,6 +5,7 @@ import { getQuotaSummary } from "@/lib/db/repos/quotaUsageRepo.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { hasQuotaRules, keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
+import { QUOTA_ACCESS_MODES, validateQuotaProviders } from "@/shared/utils/quotaAccess.js";
 
 export const dynamic = "force-dynamic";
 
@@ -50,10 +51,17 @@ export async function POST(request) {
 
     const limits = validateKeyLimitInput(body);
     if (!limits.ok) return NextResponse.json({ error: limits.error }, { status: 400 });
+    if (body.quotaAccess !== undefined && !QUOTA_ACCESS_MODES.includes(body.quotaAccess)) {
+      return NextResponse.json({ error: "Invalid quotaAccess mode" }, { status: 400 });
+    }
+    const providers = validateQuotaProviders(body.quotaProviders ?? null);
+    if (!providers.ok) return NextResponse.json({ error: providers.error }, { status: 400 });
 
     // Always get machineId from server
     const machineId = await getConsistentMachineId();
-    let apiKey = await createApiKey(name, machineId, limits.value);
+    let apiKey = await createApiKey(name, machineId, {
+      ...limits.value, quotaAccess: body.quotaAccess, quotaProviders: providers.value,
+    });
     if (promptRetentionEnabled === true) {
       apiKey = await updateApiKey(apiKey.id, { promptRetentionEnabled });
       recordRetentionChange(apiKey.id, apiKey.name, maskKeyForDisplay(apiKey.key), true, "key-created");
@@ -65,6 +73,8 @@ export async function POST(request) {
       id: apiKey.id,
       machineId: apiKey.machineId,
       promptRetentionEnabled: apiKey.promptRetentionEnabled,
+      quotaAccess: apiKey.quotaAccess,
+      quotaProviders: apiKey.quotaProviders,
     }, { status: 201 });
   } catch (error) {
     console.log("Error creating key:", error);

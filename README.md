@@ -705,13 +705,32 @@ The first matching pricing rule sets a fixed USD charge per successful invocatio
 
 **Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it permits background and batch submissions even when weighted budgets are exhausted, but exhausted hard caps still block new matching submissions. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
 
-Enable **Key settings & access → Show local quotas** (`localQuotaAccess: true`, off by default) to let a key holder call `GET /api/v1/key` with `Authorization: Bearer <key>`. The [OpenRouter current-key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) response reports the base USD limit, UTC usage totals and USD budgets. `effective_budget` is null when the applicable budget depends on the model. `data.local_quotas` adds named token and USD balances, weights, reset timestamps and hard stops. Usage counts a request once even when multiple budgets are charged. For older records without a separate billed amount, totals use the recorded base charge or original cost.
+#### Quota API
 
-This endpoint uses local records only and remains readable when a budget runs out. **Upstream quota view** (`quotaAccess`) independently controls provider visibility at `GET /api/quota`. Existing local-only keys keep local access without gaining upstream access.
+Every active, unexpired key can read its own balances, even after exhausting a budget. This includes existing keys that previously had local reporting disabled. Send `Authorization: Bearer <key>` to `GET /api/v1/key` (also `/v1/key`). Missing, invalid, paused or expired keys receive HTTP 401. Never send a provider credential.
+
+```bash
+curl -H "Authorization: Bearer $NINEROUTER_API_KEY" http://localhost:20128/api/v1/key
+```
+
+The [OpenRouter current-key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) response reports the base USD limit, UTC usage totals and USD budgets. `data.effective_budget` is null when the applicable budget depends on the model. `data.local_quotas` adds named token and USD balances, weights, reset timestamps and hard stops. Usage counts a request once even when multiple budgets are charged. Older records without a separate billed amount use the recorded base charge or original cost. `GET /v1/usages` (Kimi) and `GET /key/info` (LiteLLM) always report **local** data only.
+
+**Upstream quota view** (`quotaAccess`) determines whether `data.upstream_quotas` is included. This section has the same `mode`, `connections`, `aggregated` and `errors` as `GET /api/quota` for the same key. Provider balances are not added to local budgets.
+
+| `quotaAccess` | Provider information visible to the key |
+| --- | --- |
+| `none` (default) | No upstream requests or section. The separate `/api/quota` endpoint returns 403. |
+| `anonymized-account` | Individual balances with stable `conn-…` labels instead of account names, emails or IDs. |
+| `anonymized-aggregate` | Compatible balances combined per provider. Single accounts, shared subscriptions and incompatible rows keep anonymous labels. |
+| `full` | Real connection IDs, names, emails and provider quota visibility settings. Grant only to trusted users. |
+
+By default, restricted keys see only providers reachable through their allowed models, groups and combos. Set `quotaProviders` in `PUT /api/keys/{id}` to give a key a **separate** provider list for quota viewing. For example, `{"quotaAccess":"anonymized-account","quotaProviders":["codex","claude"]}` shows only those two providers, even if the key can call different models. This never grants inference access. An empty list shows no providers; `null` restores the inference-based scope. `none` overrides any list.
+
+Use `?force=1` to request a refresh where supported. Failed connections appear in `errors` as `unavailable`. If the upstream lookup fails or times out, `/api/v1/key` still returns the local balances with `data.upstream_quotas.error` set to `unavailable`.
 
 #### Local quota reporting in omp and pi
 
-Enable **Show local quotas** for the key, set `NINEROUTER_API_KEY` in your shell, and replace the example host with your 9Router server. Keep the key out of config files. All three formats use the same local balances and permission, not upstream credentials.
+Set `NINEROUTER_API_KEY` in your shell and replace the example host with your 9Router server. Keep the key out of config files. Every active key can read its own balances without a separate permission. **Upstream quota view** controls only provider account information.
 
 Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. The **Default demo key** selector is shared across these examples and the media provider, batch and combo curl examples in this browser. It remembers only the key ID. Selecting a key masks its preview but includes the actual key when you copy a configuration or curl command. Browser tests also use the selected key. Use a limited demo key and a trusted endpoint. Choose **Use NINEROUTER_API_KEY** to clear the selection: curl then reads the shell variable, and browser tests send no key unless you supply a one-time override. The setup prompt for omp never includes the key.
 
@@ -751,28 +770,52 @@ providers:
       type: litellm
 ```
 
-With **Show local quotas** enabled, `omp usage` reads `GET /key/info` for `sk-` keys. This shows one USD budget: the tightest one in the active tier, or the base USD limit when the tier depends on the model. Without a representable USD limit, only spend is reported. Use the OpenRouter endpoint for all named balances and token limits.
+`omp usage` reads `GET /key/info` for `sk-` keys. This shows one USD budget: the tightest one in the active tier, or the base USD limit when the tier depends on the model. Without a representable USD limit, only spend is reported. Use the OpenRouter endpoint for all named balances and token limits.
 
-**9Router extension for omp.** Use this for named USD and token balances, weights, reset windows and hard stops in `/usage`. It changes usage reporting, not model routing. You do not need a local 9Router checkout.
+**9Router extension for omp.** Install once in your omp profile to sync native compaction for the active model and see permitted balances in `/usage`. Compaction works without quota access. No 9Router checkout is required.
 
-1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage). Install the matching files from your trusted gateway, keeping `quotas.js` and `compaction.js` next to `omp.js`:
+1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage). Download all three files from your trusted gateway. Save `omp.js` as `index.js` so [omp loads it automatically](https://github.com/can1357/oh-my-pi/blob/main/docs/extension-loading.md). For `omp --profile NAME`, set `agent` below to that profile’s agent directory (normally `~/.omp/profiles/NAME/agent`) and use the same profile for the remaining steps.
 
    ```bash
    (
      set -eu
-     dir="$HOME/.local/share/9router/usage"
+     agent="${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}"
+     dir="$agent/extensions/9router-usage"
      mkdir -p "$dir"
-     for file in omp.js quotas.js compaction.js; do
-       curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$dir/$file"
+     tmp=$(mktemp -d "$dir/.install.XXXXXX")
+     trap 'rm -rf "$tmp"' EXIT
+     for file in quotas.js compaction.js omp.js; do
+       curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$tmp/$file"
      done
+     mv "$tmp/quotas.js" "$tmp/compaction.js" "$dir/"
+     mv "$tmp/omp.js" "$dir/index.js"
    )
    ```
 
-2. Merge the `9router` provider above into `~/.omp/agent/models.yml`, using `discovery.type: openai-models-list` instead of `litellm` for model discovery. Keep your other providers. Export `NINEROUTER_API_KEY` in the shell that starts omp.
-3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/usage/omp.js"`. For interactive use, start `omp -e "$HOME/.local/share/9router/usage/omp.js"` and enter `/usage`. The extension checks the selected 9router model's compaction support at startup. Run `/9router-sync` after changing the gateway's model settings. This does not rewrite your models.yml or require quota visibility.
-4. On HTTP 401, check that the key is active and unexpired. On 403, enable **Show local quotas** for that key. Both extensions read `GET /api/v1/key` and fall back to `GET /key/info` when the detailed endpoint is absent, not on an authorization error.
+2. Merge the `9router` provider above into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Set `authHeader: true` and `discovery.type: openai-models-list` instead of `litellm`. Keep existing providers and overrides. Export `NINEROUTER_API_KEY` in the shell that starts omp.
+3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Select a 9router model and use `/9router-sync` to refresh compaction after gateway changes. To update the extension itself, repeat step 1 and restart omp.
+4. Enter `/usage` in omp. The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
 
-**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/usage/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+   ```bash
+   omp usage --provider 9router -e "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-usage/index.js"
+   ```
+
+   On HTTP 401, check that the key is active and unexpired. The extensions read `GET /api/v1/key` and only fall back to `GET /key/info` if the detailed endpoint is absent.
+
+**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. For pi, download [pi.js and quotas.js](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage) from your trusted gateway into a separate directory:
+
+```bash
+(
+  set -eu
+  dir="$HOME/.local/share/9router/usage"
+  mkdir -p "$dir"
+  for file in pi.js quotas.js; do
+    curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$dir/$file"
+  done
+)
+```
+
+Run `pi -e "$HOME/.local/share/9router/usage/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
 
 ```json
 {
