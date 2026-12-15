@@ -1,4 +1,4 @@
-import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind } from "@/shared/constants/models";
+import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind, isNonChatModel } from "@/shared/constants/models";
 import {
   ALIAS_TO_ID,
   AI_PROVIDERS,
@@ -33,6 +33,8 @@ import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
+import { resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 import { openRouterPricingForListing } from "@/shared/utils/openrouterPricing.js";
@@ -301,6 +303,9 @@ const MODEL_TYPE_TO_KIND = {
   // them as LLMs makes clients pick them for chat, where the upstream rejects
   // the protocol with 400 ModelProtocolUnsupported.
   systemone: "systemone",
+  decision: "systemone",
+  speech: "tts",
+  transcription: "stt",
   realtime: "realtime",
 };
 
@@ -702,10 +707,11 @@ export async function buildModelsList(kindFilter, options = {}) {
       // Custom models without active connection are LLM-only by current schema
       if (!kindFilter.includes(LLM_KIND)) continue;
       const providerAlias = customModel.providerAlias;
-      if (!providerAlias) continue;
+      if (!providerAlias || NANO_GPT_PROVIDERS.includes(providerAlias)) continue;
 
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
+      if (isNonChatModel(providerAlias, modelId)) continue;
 
       const pricing = staticPricingForListing(configuredPricing[providerAlias]?.[modelId] || getCatalogPricing(providerAlias, modelId) || getStaticPricingForModel(providerAlias, modelId));
       if (pricing) pricingById.set(`${providerAlias}/${modelId}`, pricing);
@@ -729,8 +735,9 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
 
       const staticAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
+      const nanoGptCatalog = NANO_GPT_PROVIDERS.includes(providerId);
       const outputAlias = (
-        conn?.providerSpecificData?.prefix
+        (!nanoGptCatalog && conn?.providerSpecificData?.prefix)
         || getProviderAlias(providerId)
         || staticAlias
       ).trim();
@@ -825,7 +832,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         }
       }
 
-      const modelIds = rawModelIds
+      const modelIds = nanoGptCatalog ? rawModelIds : rawModelIds
         .map((modelId) => {
           if (modelId.startsWith(`${outputAlias}/`)) {
             return modelId.slice(outputAlias.length + 1);
@@ -848,7 +855,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       const customModelKindById = new Map();
       const customContextById = new Map();
       const customNamesById = new Map();
-      const customModelIds = customModels
+      const customModelIds = nanoGptCatalog ? [] : customModels
         .filter((m) => {
           if (!m?.id) return false;
           const kind = getModelKind(m) || LLM_KIND;
@@ -872,7 +879,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => modelId !== "");
 
-      const aliasModelIds = Object.values(modelAliases || {})
+      const aliasModelIds = nanoGptCatalog ? [] : Object.values(modelAliases || {})
         .filter((fullModel) => {
           if (typeof fullModel !== "string" || !fullModel.includes("/")) return false;
           return (
@@ -899,10 +906,12 @@ export async function buildModelsList(kindFilter, options = {}) {
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
 
       for (const modelId of mergedModelIds) {
-        // Resolve kind: prefer custom/live metadata, then static, then ID heuristics.
+        // An older suggestion imported as chat cannot change a dedicated endpoint.
         const customKind = customModelKindById.get(modelId);
         const liveKind = liveModelKindById.get(modelId);
-        const kind = customKind || liveKind || staticModelKindById.get(modelId) || inferKindFromUnknownModelId(modelId);
+        const registered = staticModelKindById.get(modelId);
+        const kind = registered && registered !== LLM_KIND && customKind === LLM_KIND
+          ? registered : customKind || liveKind || registered || inferKindFromUnknownModelId(modelId);
         // imageToText custom models stay in the LLM list (vision-capable chat models)
         const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
@@ -911,8 +920,8 @@ export async function buildModelsList(kindFilter, options = {}) {
         const listedModelId = studio ? formatAlibabaStudioModel(studio.region, modelId) : modelId;
         if (listedModelId !== modelId && isDisabled(outputAlias, listedModelId)) continue;
         const pricing = staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
-          || openRouterPricingForListing(livePricingById.get(modelId))
-          || (!regionalStudio && (staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
+          || (nanoGptCatalog ? staticPricingForListing(livePricingById.get(modelId)) : openRouterPricingForListing(livePricingById.get(modelId)))
+          || (!nanoGptCatalog && !regionalStudio && (staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
             || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
             || staticPricingForListing(getStaticPricingForModel(providerId, modelId))
             || staticPricingForListing(getStaticPricingForModel(outputAlias, modelId))));

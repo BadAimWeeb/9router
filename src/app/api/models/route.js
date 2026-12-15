@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getModelAliases, setModelAlias, getCustomModels, getModelDisplayNames } from "@/models";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
-import { AI_MODELS } from "@/shared/constants/models";
+import { AI_MODELS, isNonChatModel } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { modelCompaction } from "open-sse/providers/compaction.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
@@ -24,6 +25,7 @@ export async function GET() {
 
     const models = AI_MODELS
       .filter((m) => {
+        if (m.kind !== "llm") return false;
         const alias = getProviderAlias(m.provider) || m.provider;
         const list = disabled[alias] || disabled[m.provider] || [];
         return !list.includes(m.model);
@@ -72,6 +74,8 @@ export async function GET() {
     const seenRouted = new Set(models.map((m) => m.routedModel));
     const customModels = (await getCustomModels()).filter((m) => {
       if (!m?.id || (m.kind || m.type || "llm") !== "llm") return false;
+      if (NANO_GPT_PROVIDERS.includes(m.providerAlias)) return false;
+      if (isNonChatModel(m.providerAlias, m.id)) return false;
       if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
       return !seenFull.has(`${m.providerAlias}/${m.id}`);
     });

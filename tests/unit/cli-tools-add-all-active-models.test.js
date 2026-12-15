@@ -105,14 +105,14 @@ describe("buildModelGroups / collectModelValues for Add All Active Models", () =
 
   it("returns unique values only", () => {
     const customModels = [
-      { providerAlias: "oc", id: "jev-1.13-free", type: "llm" },
-      { providerAlias: "oc", id: "jev-1.13-free", type: "llm" },
+      { providerAlias: "oc", id: "custom-chat", type: "llm" },
+      { providerAlias: "oc", id: "custom-chat", type: "llm" },
     ];
     const values = collectModelValues(
       buildModelGroups({ connections: [], allConnections: [], modelAliases: {}, customModels, disabledModels: {} })
     );
 
-    expect(values.filter((value) => value === "oc/jev-1.13-free")).toHaveLength(1);
+    expect(values.filter((value) => value === "oc/custom-chat")).toHaveLength(1);
   });
 
   it("tolerates empty and missing inputs", () => {

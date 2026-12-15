@@ -124,7 +124,7 @@ export const liveModelCaps = (model) => {
   };
 };
 
-export const TYPED_KINDS = new Set(["image", "tts", "stt", "embedding", "imageToText", "systemone", "realtime"]);
+export const TYPED_KINDS = new Set(["image", "video", "tts", "stt", "embedding", "imageToText", "systemone", "realtime"]);
 
 export function buildStandardProviderModels({ alias, hardcodedModels, customModels, modelAliases, kindFilter, modelDisplayNames }) {
   const typed = TYPED_KINDS.has(kindFilter);
@@ -161,9 +161,9 @@ export function buildStandardProviderModels({ alias, hardcodedModels, customMode
     return true;
   });
 
-  if (kindFilter) return unique;
-  // A custom typed model (for example imageToText) may also be a valid chat target.
-  return unique.filter((m) => m.isCustom || !m.kind || m.kind === "llm");
+  if (kindFilter && kindFilter !== "llm") return unique;
+  // Custom image-to-text models may also be valid chat targets.
+  return unique.filter((m) => !m.kind || m.kind === "llm" || (m.isCustom && m.kind === "imageToText"));
 }
 
 export const ALL_PROVIDERS = { ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS };
@@ -321,7 +321,7 @@ export function buildModelGroups({
           .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
           .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m) }))
           .filter((m) => !seen.has(m.value));
-        combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
+        combined = [...registeredLlms, ...chatAliases, ...hardcoded];
       }
 
       if (combined.length > 0) {
@@ -390,8 +390,11 @@ export function buildModelGroups({
       const hardcodedModels = liveModels.length > 0
         ? liveModels
         : getModelsByProviderId(providerId);
+      const nanoGptCatalog = NANO_GPT_PROVIDERS.includes(providerId);
       let allModels = buildStandardProviderModels({
-        alias, hardcodedModels, customModels: customModelsSafe, modelAliases: modelAliasesSafe, kindFilter, modelDisplayNames,
+        alias, hardcodedModels, kindFilter, modelDisplayNames,
+        customModels: nanoGptCatalog ? [] : customModelsSafe,
+        modelAliases: nanoGptCatalog ? {} : modelAliasesSafe,
       });
 
       // Provider-as-model fallback: providers that support the kind but have no hardcoded models

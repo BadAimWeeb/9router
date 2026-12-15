@@ -9,12 +9,14 @@ import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFi
 import { parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
 import AlibabaStudioRegionFields from "@/shared/components/AlibabaStudioRegionFields";
 import { ALIBABA_STUDIO_PROVIDER, validateAlibabaStudioConnection } from "open-sse/config/alibabaStudio.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 const BULK_PLACEHOLDER = `name1|sk-key1\nname2|sk-key2\nsk-key-only-auto-named`;
 
 export default function AddApiKeyModal({ isOpen, provider, providerName, isCompatible, isAnthropic, authType, authHint, website, proxyPools, error, existingNames, onSave, onBulkDone, onClose }) {
   const NONE_PROXY_POOL_VALUE = "__none__";
   const isOllamaLocal = provider === "ollama-local";
+  const isNanoGpt = NANO_GPT_PROVIDERS.includes(provider);
   const isCookie = authType === "cookie";
   const isXaiApiKey = provider === "xai" && !isCookie;
   const credentialLabel = isCookie ? "Cookie Value" : provider === "qoder" || provider === "qoder-cn" ? "Personal Access Token (PAT)" : "API Key";
@@ -67,6 +69,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [plan, setPlan] = useState(defaultPlan);
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
+  const [validationError, setValidationError] = useState("");
   const [saving, setSaving] = useState(false);
   const [cliDetecting, setCliDetecting] = useState(false);
   const [cliDetectError, setCliDetectError] = useState(null);
@@ -182,6 +185,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
       });
       const data = await res.json();
       setValidationResult(data.valid ? "success" : "failed");
+      setValidationError(data.error || "");
     } catch {
       setValidationResult("failed");
     } finally {
@@ -213,12 +217,14 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         const data = await res.json();
         isValid = !!data.valid;
         setValidationResult(isValid ? "success" : "failed");
+        setValidationError(data.error || "");
       } catch {
         setValidationResult("failed");
       } finally {
         setValidating(false);
       }
 
+      if (isNanoGpt && !isValid) return;
       await onSave({
         name: formData.name || (isOllamaLocal ? "Ollama Local" : ""),
         apiKey: formData.apiKey,
@@ -265,6 +271,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         } catch {
           isValid = false;
         }
+        if (isNanoGpt && !isValid) {
+          failed++;
+          continue;
+        }
         const res = await fetch("/api/providers", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -295,6 +305,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   return (
     <Modal isOpen={isOpen} title={`Add ${providerName || provider} ${credentialLabel}`} onClose={() => { if (!saving && !validating && !cliDetecting) onClose(); }}>
       <div className="flex flex-col gap-4">
+        {isNanoGpt && <p className="text-xs text-text-muted">{AI_PROVIDERS[provider].notice.text}</p>}
         {/* Mode switcher. Hidden for AWS credentials: bulk lines carry only a key, so a
             Bedrock entry would be saved with no access key id or profile and never work. */}
         {!usesAwsCredentialForm && (
@@ -446,6 +457,9 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           <Badge variant={validationResult === "success" ? "success" : "error"}>
             {validationResult === "success" ? "Valid" : "Invalid"}
           </Badge>
+        )}
+        {isNanoGpt && validationResult === "failed" && validationError && (
+          <p className="text-xs text-red-500 break-words">{validationError}</p>
         )}
         {error && (
           <p className="text-xs text-red-500 break-words">{error}</p>

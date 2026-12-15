@@ -293,6 +293,11 @@ async function transcribeHuggingFace(cfg, file, model, token) {
 
 // Default: OpenAI/Groq/Whisper-compatible multipart
 async function transcribeOpenAICompatible(cfg, file, model, token, formData, onUsage, signal, proxyOptions) {
+  const isZen = cfg.format === "opencode-zen-stt";
+  if (isZen) {
+    if (!cfg.models.some((m) => m.id === model)) return createErrorResult(400, "Unsupported OpenCode Zen transcription model");
+    if (typeof file.arrayBuffer !== "function" || !file.size) return createErrorResult(400, "Expected a non-empty audio file");
+  }
   const fd = new FormData();
   if (cfg.format === "cohere-stt") {
     const language = formData.get("language");
@@ -304,9 +309,17 @@ async function transcribeOpenAICompatible(cfg, file, model, token, formData, onU
     if (formData.get("prompt")) return createErrorResult(400, "Cohere transcription does not support prompt");
   }
   fd.append("model", model);
+  if (isZen && formData.get("stream") === "true" && !model.startsWith("whisper")) fd.append("stream", "true");
+  // The OpenCode SDK uses languages[] instead of language for GPT-Transcribe.
+  const multipleLanguages = isZen && model === "gpt-transcribe";
+  if (multipleLanguages) {
+    const languages = formData.getAll("languages[]");
+    if (languages.length && formData.get("language")) return createErrorResult(400, "Send language or languages[], not both");
+    for (const language of languages) fd.append("languages[]", language);
+  }
   for (const k of ["language", "prompt", "response_format", "temperature"]) {
     const v = formData.get(k);
-    if (v !== null && v !== undefined && v !== "") fd.append(k, v);
+    if (v !== null && v !== undefined && v !== "") fd.append(multipleLanguages && k === "language" ? "languages[]" : k, v);
   }
   // Forward timestamp granularities (fix for decolua/9router#5663).
   // Groq/OpenAI only honour these with response_format=verbose_json, so
@@ -334,16 +347,20 @@ async function transcribeOpenAICompatible(cfg, file, model, token, formData, onU
   }
   fd.append("file", file, file.name || "audio.wav");
   const options = { method: "POST", headers: buildAuthHeaders(cfg, token), body: fd, signal };
-  const res = cfg.format === "cohere-stt" || cfg.format === "pollinations-stt"
+  if (isZen) options.redirect = "error";
+  const res = isZen || cfg.format === "cohere-stt" || cfg.format === "pollinations-stt"
     ? await proxyAwareFetch(cfg.baseUrl, options, proxyOptions)
     : await fetch(cfg.baseUrl, options);
   if (!res.ok) return upstreamError(res);
   const ct = res.headers.get("content-type") || "application/json";
+  if (isZen && ct.startsWith("text/event-stream") && res.body) {
+    return { success: true, response: new Response(res.body, { headers: { "Content-Type": ct, "Access-Control-Allow-Origin": "*" } }) };
+  }
   const txt = await res.text();
   if (onUsage && ct.includes("json")) {
     try {
       const data = JSON.parse(txt);
-      onUsage(extractUsage(data) || data.usage);
+      onUsage(isZen ? data.usage : extractUsage(data) || data.usage);
     } catch {}
   }
   return { success: true, response: new Response(txt, { status: 200, headers: { "Content-Type": ct, "Access-Control-Allow-Origin": "*" } }) };
@@ -400,7 +417,7 @@ export async function handleSttCore({ provider, model, formData, credentials, st
   // sets it, so cloud providers are untouched. Mirrors the custom embedding
   // providers, which already resolve baseUrl the same way.
   const overrideUrl = credentials?.providerSpecificData?.baseUrl;
-  if (overrideUrl && provider !== "openrouter") cfg = { ...cfg, baseUrl: String(overrideUrl).replace(/\/+$/, "") };
+  if (overrideUrl && provider !== "openrouter" && provider !== "opencode-zen") cfg = { ...cfg, baseUrl: String(overrideUrl).replace(/\/+$/, "") };
 
   const token = cfg.authType === "none" ? null : (credentials?.apiKey || credentials?.accessToken);
   if (cfg.authType !== "none" && !token) {
@@ -412,6 +429,9 @@ export async function handleSttCore({ provider, model, formData, credentials, st
   const marker = (typeof transport === "string" && transport.trim()) ? transport.trim() : resolveModelTransport(provider, model);
 
   try {
+    if (provider === "opencode-zen") {
+      return await transcribeOpenAICompatible(cfg, file, model, token, formData, onUsage, signal, proxyOptions);
+    }
     switch (marker || cfg.format) {
       case "openrouter-transcription":
         return await transcribeOpenAICompatible({ ...cfg, baseUrl: cfg.transcriptionUrl }, file, model, token, formData, onUsage, signal, proxyOptions);

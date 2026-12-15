@@ -503,6 +503,22 @@ A request tag wins over an explicitly saved dashboard default. Otherwise, 9Route
 
 In [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v19.4.5/docs/models.md), configure the gateway with `discovery.type: openai-models-list` and refresh the catalog with `omp models refresh`. OMP’s `proxy` discovery mode does not import listing prices.
 
+#### OpenCode Go and Zen model catalogs
+
+`GET /v1/models` and the chat picker exclude [Go decision and embedding models](https://opencode.ai/docs/go/#decision-models). Find `ocg/jev-1.14`, `ocg/gemini-decision-1` and `ocg/gpt-6-luna-decision` under **System One** or `GET /v1/models/systemone`; send decisions to `POST /v1/systemone`. Find `ocg/text-embedding-3-small`, `ocg/qwen3-embedding-8b` and `ocg/gemini-embedding-2` under **Embeddings** or `GET /v1/models/embedding`; send input to `POST /v1/embeddings`.
+
+The [Go catalog](https://opencode.ai/inference/go/v1/models) does not list speech synthesis, transcription or video generation. Use a separate **OpenCode Zen** (`ocz/`) connection for the [pay-as-you-go catalog](https://opencode.ai/inference/v1/models). Go requests never fall back to Zen billing. Zen also serves decision and embedding models under its own prefix.
+
+**Quota Tracker** shows the Zen member's monthly all-spend cap and spend in USD when a personal Console owner or admin key has **Budgets → Read**. This is not the workspace balance. Shared, daily and model-specific [budget policies](https://opencode.ai/docs/console/budgets/) can still reject requests. Inference-only and service account keys do not expose a personal budget.
+
+| Zen feature | Discover | Example model | Request |
+|---|---|---|---|
+| Speech synthesis | `/v1/models/tts` | `ocz/sonic-3` | `POST /v1/audio/speech` |
+| Transcription | `/v1/models/stt` | `ocz/whisper-large-v3` | `POST /v1/audio/transcriptions` |
+| Video generation | `/v1/models/video` | `ocz/grok-imagine-video-1.5` | `POST /v1/videos/generations` |
+
+Zen video jobs require an active 9Router API key, even on a local gateway. Each submission is billable. In the dashboard, use **Check status** instead of submitting again. In an API client, save the returned `request_id` and `x-9router-connection-id`. Poll `GET /v1/videos/{request_id}` with the same API key and send the connection ID as `x-connection-id`. A relative `video.url` uses the same gateway credentials. Never send your key to an external video URL.
+
 #### Alibaba model catalogs
 
 The China and International Coding Plan, Model Studio, and Token Plan providers load chat models from their own `/models` endpoints. In **Providers → Available Models**, use **Refresh models** to bypass the five-minute cache. If Alibaba is unavailable, 9Router keeps the last successful catalog for that connection. A bundled catalog is available for Singapore Studio, Coding Plan, and Token Plan; it is not used in other Studio regions.
@@ -563,7 +579,7 @@ a third party under a provider named "Self-hosted".
 
 ### Cohere and Pollinations free tiers
 
-Add an API-key connection under **Providers → Free Tier**. Models populate automatically from the upstream catalog; `/v1/models?kind=embedding` lists embedding models without manual registration.
+Add an API-key connection under **Providers → Free Tier**. Models populate automatically from the upstream catalog; `/v1/models/embedding` lists embedding models without manual registration.
 
 - **Cohere**: obtain an [evaluation key](https://dashboard.cohere.com/api-keys). Evaluation access is rate-limited, capped at 1,000 calls/month and not intended for production; production keys can incur charges. Supports chat (streaming, tools, vision and structured output where the model supports them), embeddings and transcription. Use `cohere/<model>`, such as `cohere/embed-v4.0`. Embeddings accept `input_type`, `dimensions`, `truncate` and multimodal content arrays; image inputs must be base64 data URIs. Transcription requires `language`, JSON output and a supported audio file up to 25MB. See [Cohere's API documentation](https://docs.cohere.com/).
 - **Pollinations**: obtain a [secret `sk_` key](https://enter.pollinations.ai/keys); `pk_` app keys cannot authenticate generation. Only models explicitly marked `paid_only: false` with a supported endpoint are auto-listed. Requests consume Pollen, including Quest Pollen where eligible: free-tier placement does not mean unlimited or zero-cost generation. Account balance, key budget and model permissions apply. Supports chat, embeddings, images/edits, speech/voices, transcription, decisions and OpenAI-protocol realtime. Video generation and polling use the native job API when an eligible video model is available; upstream has no edit/extension endpoints. Use `pollinations/<publisher>/<model>`; realtime uses the same model prefix at `/v1/realtime`. 3D output is not exposed because 9Router has no 3D endpoint. See [Pollinations' API documentation](https://gen.pollinations.ai/docs).

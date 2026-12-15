@@ -23,7 +23,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const providerAlias = getProviderAlias(providerId);
   const providerModels = catalogModels ?? getModelsByProviderId(providerId);
   const config = TTS_PROVIDER_CONFIG[providerId] || TTS_PROVIDER_CONFIG["edge-tts"];
-  const formatOptions = config.formatOptions || [
+  const providerFormats = config.formatOptions || [
     { value: "mp3", label: "MP3 (Binary)" },
     { value: "wav", label: "WAV (Binary)" },
     { value: "json", label: "JSON (Base64)" },
@@ -55,6 +55,10 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const builtInModels = liveModels || (typedModels.length ? typedModels : (configuredModels?.length ? configuredModels : getModelsByProviderId(config.modelKey)));
   const models = [...builtInModels, ...customModels.filter((m) => !builtInModels.some((builtIn) => builtIn.id === m.id))];
   const selectedModel = providerId === "selfhosted-tts" || models.some((m) => m.id === modelChoice) ? modelChoice : models[0]?.id || modelChoice;
+  const modelFormats = configuredModels?.find((m) => m.id === selectedModel)?.responseFormats;
+  const formatOptions = modelFormats
+    ? providerFormats.filter(({ value }) => value === "json" || modelFormats.includes(value))
+    : providerFormats;
 
   // Form state
   const [input, setInput]               = useState("Hello, this is a text to speech test.");
@@ -63,7 +67,8 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const [useTunnel, setUseTunnel]       = useState(false);
   const [localEndpoint, setLocalEndpoint]   = useState("");
   const [tunnelEndpoint, setTunnelEndpoint] = useState("");
-  const [responseFormat, setResponseFormat] = useState(() => config.defaultFormat || config.formatOptions?.[0]?.value || "mp3");
+  const [formatChoice, setResponseFormat] = useState(() => config.defaultFormat || config.formatOptions?.[0]?.value || "mp3");
+  const responseFormat = formatOptions.some(({ value }) => value === formatChoice) ? formatChoice : formatOptions[0].value;
   const [audioUrl, setAudioUrl]         = useState("");
   const [audioFormat, setAudioFormat] = useState("");
   const [jsonResponse, setJsonResponse] = useState(null); // Store JSON response
@@ -216,7 +221,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
       const voice = activeVoiceId.trim();
       return `${providerAlias}/${model}${voice && voice !== "default" ? `/${voice}` : ""}`;
     }
-    if (["openrouter", "codex", "pollinations"].includes(providerId) && selectedModel) return `${providerAlias}/${selectedModel}`;
+    if (["openrouter", "codex", "pollinations", "opencode-zen"].includes(providerId) && selectedModel) return `${providerAlias}/${selectedModel}`;
     if (config.hasModelSelector && selectedModel && activeVoiceId) return `${providerAlias}/${selectedModel}/${activeVoiceId}`;
     if (config.hasModelSelector && selectedModel) return `${providerAlias}/${selectedModel}`;
     if (activeVoiceId) return `${providerAlias}/${activeVoiceId}`;
@@ -226,10 +231,9 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const ttsBody = (() => {
     const b = { model: modelFull, input };
     if (providerId === "openrouter") b.voice = activeVoiceId || "alloy";
-    if (providerId === "codex" && activeVoiceId) b.voice = activeVoiceId;
-    if (providerId === "pollinations" && activeVoiceId) b.voice = activeVoiceId;
+    if (["codex", "pollinations", "opencode-zen"].includes(providerId) && activeVoiceId) b.voice = activeVoiceId;
     if (config.hasLanguageHint && languageHint) b.language = languageHint;
-    if (config.hasStyleInput && style.trim()) b.style = style.trim();
+    if (config.hasStyleInput && style.trim()) b[providerId === "opencode-zen" ? "instructions" : "style"] = style.trim();
     if (responseFormat && responseFormat !== "json" && responseFormat !== "mp3") {
       b.response_format = responseFormat;
     }
@@ -351,7 +355,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
                 {(config.languageOptions || GOOGLE_TTS_LANGUAGES).map((l) =>
                   typeof l === "string"
                     ? <option key={l} value={l}>{l}</option>
-                    : <option key={l.id} value={l.name}>{l.name}</option>
+                    : <option key={l.id} value={providerId === "opencode-zen" ? l.id : l.name}>{l.name}</option>
                 )}
               </select>
             </Row>

@@ -143,6 +143,7 @@ function combineSignals(signal, timeoutMs) {
  * @param {string} options.provider - Provider id (must have registry videoConfig)
  * @param {"generations"|"edits"|"extensions"|null} options.action - Creation action (POST)
  * @param {string|null} [options.requestId] - Poll target (GET /videos/{id})
+ * @param {object} [options.job] - Owned job context for adapters that register and settle async jobs
  * @param {Buffer|string|null} [options.rawBody] - Exact body to forward
  * @param {string|null} [options.contentType] - Original Content-Type header
  * @param {string|null} [options.idempotencyKey] - Forwarded Idempotency-Key
@@ -158,6 +159,7 @@ export async function handleVideoProxyCore({
   provider,
   action = null,
   requestId = null,
+  job,
   rawBody = null,
   contentType = null,
   idempotencyKey = null,
@@ -211,19 +213,13 @@ export async function handleVideoProxyCore({
   const doFetch = async () => {
     const plan = adapter
       ? await adapter.buildRequest({
-          config, action, requestId, rawBody, contentType, idempotencyKey, credentials, log,
+          config, action, requestId, job, rawBody, contentType, idempotencyKey, credentials, log,
           token: credentials?.accessToken || credentials?.apiKey,
         })
       : defaultPlan();
     if (plan.error) return { planError: plan.error };
-    return {
-      response: await fetch(plan.url, {
-        method: plan.method,
-        headers: plan.headers,
-        body: plan.body,
-        signal: fetchSignal,
-      }),
-    };
+    const init = { method: plan.method, headers: plan.headers, body: plan.body, signal: fetchSignal };
+    return { response: plan.fetch ? await plan.fetch(plan.url, init) : await fetch(plan.url, init) };
   };
 
   const method = requestId ? "GET" : "POST";
@@ -272,9 +268,13 @@ export async function handleVideoProxyCore({
 
   let bodyText;
   try {
-    bodyText = upstream.ok && adapter?.parseResponse
-      ? JSON.stringify(await adapter.parseResponse(upstream, { credentials, signal: fetchSignal }))
-      : await upstream.text();
+    if (upstream.ok && adapter?.parseResponse) {
+      const result = await adapter.parseResponse(upstream, { credentials, signal: fetchSignal, job, requestId });
+      if (result instanceof Response) return { success: true, response: result };
+      bodyText = JSON.stringify(result);
+    } else {
+      bodyText = await upstream.text();
+    }
   } catch (error) {
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, sanitizeSecrets(`[${provider}] invalid video response: ${error.message}`, credentials));
   }

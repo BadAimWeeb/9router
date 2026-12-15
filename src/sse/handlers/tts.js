@@ -32,10 +32,10 @@ export async function handleTts(request) {
 
   const url = new URL(request.url);
   const modelStr = body.model;
-  const responseFormat = url.searchParams.get("response_format") || body.response_format || "mp3"; // mp3 (default) | json
+  const responseFormat = url.searchParams.get("response_format") || body.response_format;
   const language = body.language || ""; // Optional language hint (currently used by Gemini)
   const style = body.style || ""; // Optional style/voice instructions (e.g. Xiaomi MiMo)
-  log.request("POST", `${url.pathname} | ${modelStr} | format=${responseFormat}${language ? ` | lang=${language}` : ""}`);
+  log.request("POST", `${url.pathname} | ${modelStr} | format=${responseFormat || "default"}${language ? ` | lang=${language}` : ""}`);
 
   const settings = await getSettings();
   const apiKey = extractApiKey(request);
@@ -46,17 +46,16 @@ export async function handleTts(request) {
     if (!valid) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
   }
 
-  if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
+  if (typeof modelStr !== "string" || !modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   if (!body.input) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
 
-  // Per-key access control: requested target, before combo expansion.
   const access = await getKeyAccessContext(request);
-  const keyAccessDenied = await enforceKeyAccess(access, modelStr);
-  if (keyAccessDenied) return keyAccessDenied;
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {
+    const keyAccessDenied = await enforceKeyAccess(access, modelStr);
+    if (keyAccessDenied) return keyAccessDenied;
     usageContext.budget = access?.budget;
     const comboStrategies = settings.comboStrategies || {};
     const comboStrategy = comboStrategies[modelStr]?.fallbackStrategy || settings.comboStrategy || "fallback";
@@ -73,15 +72,24 @@ export async function handleTts(request) {
     });
   }
 
-  return handleSingleModelTts(body, modelStr, responseFormat, language, style, request.signal, usageContext);
+  return handleSingleModelTts(body, modelStr, responseFormat, language, style, request.signal, usageContext, access);
 }
 
-async function handleSingleModelTts(body, modelStr, responseFormat, language, style, signal, usageContext) {
+async function handleSingleModelTts(body, modelStr, responseFormat, language, style, signal, usageContext, access) {
   const modelInfo = await getModelInfo(modelStr);
   if (!modelInfo.provider) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
 
-  const { provider, model } = modelInfo;
-  if (usageContext.budget) {
+  const { provider } = modelInfo;
+  const isZen = provider === "opencode-zen";
+  // A voice suffix selects a preset, not a different model. Check and meter
+  // the same canonical model for both suffixes and OpenAI-style body voices.
+  const slash = isZen ? modelInfo.model.indexOf("/") : -1;
+  const model = slash < 0 ? modelInfo.model : modelInfo.model.slice(0, slash);
+  const voice = slash < 0 ? body.voice : modelInfo.model.slice(slash + 1) || body.voice;
+  if (access) {
+    const denied = await enforceKeyAccess(access, slash < 0 ? modelStr : `${provider}/${model}`);
+    if (denied) return denied;
+  } else if (usageContext.budget) {
     const denied = await enforceModelBudget(usageContext.budget, provider, model);
     if (denied) return denied;
   }
@@ -129,11 +137,12 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 
     let result;
     try {
-      if (provider === "codex") credentials = await checkAndRefreshToken(provider, credentials);
-      const proxyOptions = ["codex", "pollinations", "xai"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
-      const args = { provider, model, input: body.input, credentials, responseFormat, upstreamFormat, language, style, options: body, voice: body.voice, signal, proxyOptions };
+      const canRefresh = provider === "codex" || (isZen && credentials.refreshToken);
+      if (canRefresh) credentials = await checkAndRefreshToken(provider, credentials);
+      const proxyOptions = isZen || ["codex", "pollinations", "xai"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
+      const args = { provider, model, input: body.input, credentials, responseFormat, upstreamFormat, language, style, options: body, voice, signal, proxyOptions };
       result = await runSpeechInference(handleTtsCore, args, usageContext);
-      if (provider === "codex" && result.status === 401 && credentials.refreshToken && !signal.aborted) {
+      if (canRefresh && result.status === 401 && credentials.refreshToken && !signal.aborted) {
         const previous = credentials.accessToken;
         credentials = await checkAndRefreshToken(provider, credentials, { force: true });
         if (credentials.accessToken !== previous) result = await runSpeechInference(handleTtsCore, { ...args, credentials }, usageContext);
@@ -147,6 +156,8 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
       return result.response;
     }
 
+    if (isZen && signal.aborted) return errorResponse(504, "Speech synthesis cancelled");
+    if (isZen && [404, 413, 415, 422].includes(result.status)) return result.response;
     if (result.status === 400) return result.response || errorResponse(result.status, result.error);
 
     if (provider === "codex" && ([503, 504].includes(result.status) || signal.aborted)) return result.response || errorResponse(result.status, result.error);

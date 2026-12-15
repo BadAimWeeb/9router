@@ -13,8 +13,8 @@ export {
   getModelQuotaFamily
 } from "open-sse/config/providerModels.js";
 
-import { AI_PROVIDERS, isOpenAICompatibleProvider } from "./providers.js";
-import { PROVIDER_MODELS as MODELS } from "open-sse/config/providerModels.js";
+import { AI_PROVIDERS, ALIAS_TO_ID, isOpenAICompatibleProvider } from "./providers.js";
+import { PROVIDER_MODELS as MODELS, PROVIDER_ID_TO_ALIAS, getModelType } from "open-sse/config/providerModels.js";
 
 // Providers that accept any model (passthrough)
 const PASSTHROUGH_PROVIDERS = new Set(
@@ -32,12 +32,19 @@ export function isValidModel(aliasOrId, modelId) {
   return models.some(m => m.id === modelId);
 }
 
-// Legacy AI_MODELS for backward compatibility
-export const AI_MODELS = Object.entries(MODELS).flatMap(([alias, models]) =>
-  models.map(m => ({ provider: alias, model: m.id, name: m.name }))
-);
-
 export const getModelKind = (m, fallback = null) => m?.kind || m?.type || fallback;
+
+// A legacy alias or custom chat registration must not change a registry model's endpoint.
+export function isNonChatModel(provider, id) {
+  const providerId = ALIAS_TO_ID[provider] || provider;
+  const kind = getModelType(PROVIDER_ID_TO_ALIAS[providerId] || providerId, id);
+  return !!kind && kind !== "llm";
+}
+
+// Legacy AI_MODELS also supports renaming built-ins on dedicated model pages.
+export const AI_MODELS = Object.entries(MODELS).flatMap(([alias, models]) =>
+  models.map(m => ({ provider: alias, model: m.id, name: m.name, kind: getModelKind(m, "llm") }))
+);
 
 // Capacity metadata for UI badges — icon + label + color per capability.
 export const CAPACITY_META = {

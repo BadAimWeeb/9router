@@ -827,6 +827,12 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
         const res = await fetchWithConnectionProxy(PROVIDERS.cohere.validateUrl, { headers: { Authorization: `Bearer ${connection.apiKey}` } }, effectiveProxy);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
       }
+      case "nanogpt":
+      case "nanogpt-payg": {
+        const { validateNanoGptKey } = await import("open-sse/services/usage/nanogpt.js");
+        await validateNanoGptKey(connection.provider, connection.apiKey, effectiveProxy);
+        return { valid: true, error: null };
+      }
       case "pollinations": {
         const { validatePollinationsKey } = await import("open-sse/services/pollinationsModels.js");
         await validatePollinationsKey(connection, { proxyOptions: effectiveProxy });
