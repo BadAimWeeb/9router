@@ -4,7 +4,7 @@ import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
 import { keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { getApiKeys, limitToColumns } from "./repos/apiKeysRepo.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
-import { normalizeQuotaAccess } from "@/shared/utils/quotaAccess.js";
+import { normalizeQuotaAccess, validateQuotaProviders } from "@/shared/utils/quotaAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { validQuotaSetIds, validateQuotaSet } from "./repos/quotaSetsRepo.js";
 import { upgradeQuotaSet } from "./migrations/003-quota-weights.js";
@@ -186,8 +186,8 @@ export async function importDb(payload) {
         if (allSetIds.has(id)) throw new Error(`apiKeys ${k.id}: duplicate personalQuotaSet id`);
         allSetIds.add(id);
       }
-      for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
-        if (Object.hasOwn(k, field) && typeof k[field] !== "boolean") throw new Error(`apiKeys ${k.id}: ${field} must be a boolean`);
+      if (Object.hasOwn(k, "allowAsyncWithQuota") && typeof k.allowAsyncWithQuota !== "boolean") {
+        throw new Error(`apiKeys ${k.id}: allowAsyncWithQuota must be a boolean`);
       }
       if (Object.hasOwn(k, "promptRetentionEnabled") && typeof k.promptRetentionEnabled !== "boolean") {
         throw new Error(`apiKeys ${k.id}: promptRetentionEnabled must be a boolean`);
@@ -213,12 +213,14 @@ export async function importDb(payload) {
         access = checked.value;
       }
       const cols = keyAccessToColumns(access);
+      const providers = validateQuotaProviders(k.quotaProviders ?? null);
+      if (!providers.ok) throw new Error(`apiKeys ${k.id}: ${providers.error}`);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, limitMode, expiresAt, quotaSetIds, personalQuotaSet, allowAsyncWithQuota, localQuotaAccess) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, quotaAccess, promptRetentionEnabled, announce1mVariants, tokenSaverOverride, customPromptOverride, limitType, limitValue, limitReset, limitMode, expiresAt, quotaSetIds, personalQuotaSet, allowAsyncWithQuota, quotaProviders) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, normalizeQuotaAccess(k.quotaAccess), k.promptRetentionEnabled === true ? 1 : 0, k.announce1mVariants === true ? 1 : 0, k.tokenSaverOverride === "off" ? "off" : "inherit", k.customPromptOverride ? stringifyJson(k.customPromptOverride) : null,
           ...limitToColumns(limit), expiresAt ?? null,
           stringifyJson(quotaSetIds), personalQuotaSet ? stringifyJson(personalQuotaSet) : null, k.allowAsyncWithQuota ? 1 : 0,
-          (k.localQuotaAccess ?? (k.quotaAccess === "local")) ? 1 : 0]
+          providers.value && stringifyJson(providers.value)]
       );
     }
     for (const c of payload.combos || []) {

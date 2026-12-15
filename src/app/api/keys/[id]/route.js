@@ -3,7 +3,7 @@ import { deleteApiKey, getApiKeyById, updateApiKey, validateCustomPromptOverride
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
-import { QUOTA_ACCESS_MODES } from "@/shared/utils/quotaAccess.js";
+import { QUOTA_ACCESS_MODES, validateQuotaProviders } from "@/shared/utils/quotaAccess.js";
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 // GET /api/keys/[id] - Get single key
@@ -50,12 +50,16 @@ export async function PUT(request, { params }) {
     }
 
     const updateData = {};
-    for (const field of ["allowAsyncWithQuota", "localQuotaAccess"]) {
-      if (!Object.hasOwn(body, field)) continue;
-      if (typeof body[field] !== "boolean") {
-        return NextResponse.json({ error: `${field} must be a boolean` }, { status: 400 });
+    if (Object.hasOwn(body, "quotaProviders")) {
+      const checked = validateQuotaProviders(body.quotaProviders);
+      if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
+      updateData.quotaProviders = checked.value;
+    }
+    if (Object.hasOwn(body, "allowAsyncWithQuota")) {
+      if (typeof body.allowAsyncWithQuota !== "boolean") {
+        return NextResponse.json({ error: "allowAsyncWithQuota must be a boolean" }, { status: 400 });
       }
-      updateData[field] = body[field];
+      updateData.allowAsyncWithQuota = body.allowAsyncWithQuota;
     }
     if (isActive !== undefined) updateData.isActive = isActive;
     if (name !== undefined) {
