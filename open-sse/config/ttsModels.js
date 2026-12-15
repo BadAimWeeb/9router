@@ -108,6 +108,17 @@ const OPENROUTER_ELEVENLABS_VOICES = [
 ].map(id => ({ id, name: id[0].toUpperCase() + id.slice(1), type: "tts" }));
 
 export const TTS_MODELS_CONFIG = {
+  // Zen uses each model's native voice identifiers, not OpenAI's presets.
+  "opencode-zen": {
+    voices: {
+      "grok-voice-tts-1.0": [{ id: "eve", name: "Eve" }, { id: "ara", name: "Ara" }],
+      "sonic-3": [{ id: "f786b574-daa5-4673-aa0c-cbe3e8534c02", name: "Katie" }],
+      "kokoro-82m": [{ id: "af_heart", name: "Heart" }],
+      "gemini-3.8-flash-tts": GEMINI_VOICES,
+      "gemini-3.8-flash-lite-tts": GEMINI_VOICES,
+      "voxtral-tts-3": [{ id: "gb_jane_neutral", name: "Jane" }],
+    },
+  },
   codex: {
     voices: { speech: ["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), type: "tts" })) },
   },

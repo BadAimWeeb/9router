@@ -11,7 +11,7 @@ import pollinations from "./pollinations.js";
 const OPENAI_COMPAT_PROVIDERS = [
   "openai", "openrouter", "mistral", "voyage-ai", "fireworks",
   "together", "nebius", "nvidia", "jina-ai",
-  "vercel-ai-gateway",
+  "vercel-ai-gateway", "opencode-go", "opencode-zen",
 ];
 
 const ADAPTERS = {

@@ -87,6 +87,9 @@ export async function PATCH(request) {
         (body.customPrompt !== undefined && typeof body.customPrompt !== "string")) {
       return NextResponse.json({ error: "Invalid custom prompt settings" }, { status: 400 });
     }
+    if ("nanoGptAutoSyncModels" in body && typeof body.nanoGptAutoSyncModels !== "boolean") {
+      return NextResponse.json({ error: "NanoGPT model sync must be a boolean." }, { status: 400 });
+    }
 
     // Strip protected secrets before any internal handling sets them
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];

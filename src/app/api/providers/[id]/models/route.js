@@ -23,6 +23,8 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
+import { resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
 import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
@@ -869,6 +871,14 @@ export async function GET(request, { params }) {
     }
 
     const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
+      const catalog = await resolveNanoGptModels(connection.provider, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+        proxyOptions: await resolveConnectionProxyConfig(connection.providerSpecificData || {}),
+      });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        ...catalog, models: withModelCapabilities(connection.provider, catalog.models) });
+    }
     if (ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)) {
       const { models, warning } = await resolveAlibabaModels(connection, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

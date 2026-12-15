@@ -32,6 +32,7 @@ import { resolveQoderCredentials } from "./qoderModels.js";
 import { getGlmUsage } from "./usage/glm.js";
 import { getCommandCodeUsage } from "./usage/commandcode.js";
 import { getSyntheticUsage } from "./usage/synthetic.js";
+import { getNanoGptUsage, getNanoGptPaygUsage } from "./usage/nanogpt.js";
 import { getGoogleAiPlanUsage } from "./usage/google-ai-plan.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
@@ -89,6 +90,8 @@ const USAGE_HANDLERS = {
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),
   synthetic: (c) => getSyntheticUsage(c.apiKey, c.proxyOptions),
+  nanogpt: (c) => getNanoGptUsage(c.apiKey, c.proxyOptions),
+  "nanogpt-payg": (c) => getNanoGptPaygUsage(c.apiKey, c.proxyOptions, c.force),
   deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
   // OpenDesign Go reads quota with the control-plane key from
   // `providerSpecificData`, never the runtime apiKey (sk-amr cannot see quota).

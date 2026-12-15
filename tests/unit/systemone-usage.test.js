@@ -19,7 +19,26 @@ it.each([undefined, { input_tokens: 3, output_tokens: 2 }, { prompt_tokens: 4, c
   vi.stubGlobal("fetch", async () => Response.json({ usage, answers: {} }));
   const response = await handleSystemone(new Request("http://localhost/v1/systemone", { method: "POST", body: JSON.stringify({ model: "ollama-local/clef", state: "s", questions: {} }) }));
   expect(response.status).toBe(200);
+  expect(saved).toHaveBeenCalledTimes(1);
   expect(saved.mock.calls[0][0]).toMatchObject({ endpoint: "/v1/systemone", apiKey: "client", connectionId: "account", status: "success", tokens: usage ? { prompt_tokens: usage.input_tokens ?? usage.prompt_tokens, completion_tokens: usage.output_tokens ?? usage.completion_tokens } : {} });
+});
+it("honors explicit zero counts for billing without rewriting the decision reply", async () => {
+  const usage = { input_tokens: 9, output_tokens: 4, prompt_tokens: 0, completion_tokens: 0, cost: 0 };
+  vi.stubGlobal("fetch", async () => Response.json({ usage, answers: {} }));
+  const response = await handleSystemone(new Request("http://localhost/v1/systemone", {
+    method: "POST", body: JSON.stringify({ model: "ollama-local/clef", state: "s", questions: {} }),
+  }));
+  expect((await response.json()).usage).toEqual(usage);
+  expect(saved).toHaveBeenCalledTimes(1);
+  expect(saved.mock.calls[0][0].tokens).toEqual({ ...usage, input_tokens: 0, output_tokens: 0 });
+});
+it("records router usage once with native billing metadata and normalized counts", async () => {
+  const usage = { input_tokens: 23, output_tokens: 4, opencode: { billing_source: "allowance" }, cost: 0 };
+  vi.stubGlobal("fetch", async () => Response.json({ usage, answers: { route: { choice: "b", confidence: 1 } } }));
+  const route = await resolveSmartChoice({ body: { messages: [{ role: "user", content: "route me" }] }, models: ["a", "b"], apiKey: "client" });
+  expect(route?.choice).toBe("b");
+  expect(saved).toHaveBeenCalledTimes(1);
+  expect(saved.mock.calls[0][0].tokens).toEqual({ ...usage, prompt_tokens: 23, completion_tokens: 4 });
 });
 it("records internal router failure with caller attribution", async () => {
   vi.stubGlobal("fetch", async () => new Response("unavailable", { status: 503 }));

@@ -4,7 +4,6 @@ import {
   getProviderCredentials,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
@@ -14,7 +13,7 @@ import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
-import { getApiKeyByKey } from "@/lib/localDb";
+import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { hasQuotaRules } from "@/shared/utils/keyLimits.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
@@ -32,12 +31,30 @@ import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
-import { stripModelContextMarker, hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, enforceModelBudget, filterAdapterModels } from "../services/keyAccess.js";
+import { normalizeChatModel } from "open-sse/utils/modelMarkers.js";
+import { extractClientApiKey, buildKeyAccessContext, enforceKeyAccess, enforceModelBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { requiresVisionWithTools, mixedModalityErrorMessage } from "open-sse/services/mixedModality.js";
 import { resolveRouteCapabilities, resolveComboRouteCapabilities } from "../services/routeCapabilities.js";
+import { detectClientTool } from "open-sse/utils/clientDetector.js";
+import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
+
+const dedicatedEndpoints = {
+  realtime: "realtime", systemone: "systemone", embedding: "embeddings",
+  tts: "audio/speech", stt: "audio/transcriptions", video: "videos/generations",
+};
+
+function getClaudeCompactModel({ headers, endpoint }, body) {
+  const model = headers?.[CLAUDE_COMPACT_HEADER];
+  if (!model || !isValidClaudeCompactModel(model)) return null;
+  if (!/^\/(?:api\/)?v1\/(?:v1\/)?messages\/?$/.test(endpoint)) return null;
+  if (detectClientTool(headers, body) !== "claude") return null;
+  if (!CLAUDE_COMPACT_TRIGGERS.includes(headers["x-claude-code-compaction"])) return null;
+  const requestClass = headers["x-claude-code-request-class"];
+  if (requestClass && requestClass !== "compaction") return null;
+  return model.trim();
+}
 
 /**
  * Handle chat completion request
@@ -61,17 +78,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
       headers: Object.fromEntries(request.headers.entries())
     };
   }
-  // Claude Code marks a 1M-context request as `<model>[1m]`; the marker matches
-  // no combo, alias or provider/model pair, so it must not reach resolution.
-  // The capability travels in the anthropic-beta header, forwarded as-is.
-  // Codex extended-context catalog ids use the `-1m` suffix, so a `[1m]` marker
-  // on a model that has a `-1m` variant is normalized onto that id; other
-  // markers (e.g. Claude `claude-opus-5[1m]`) are just stripped — the beta
-  // header carries the capability.
-  let { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
-  if (contextMarker) body.model = modelStr;
-  let announceMarker = contextMarker || null;
-
+  const originalModel = normalizeChatModel(body.model);
+  if (originalModel !== body.model) body.model = originalModel;
   const compactModel = getClaudeCompactModel(clientRawRequest, body);
   // This per-client preference is private to the gateway, including on normal turns.
   if (clientRawRequest.headers?.[CLAUDE_COMPACT_HEADER] !== undefined) {
@@ -86,15 +94,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
 
   // Log API key (masked)
   const authHeader = request.headers.get("Authorization");
-  const apiKey = extractApiKey(request);
-  // One fetch per request: drives the 1m announcement, token-saver override and
-  // custom prompt override below.
-  const keyRecord = await resolveApiKeyRecord(apiKey);
-  if (contextMarker && contextMarker.toLowerCase() === "1m" && hasOneMCatalogVariant(modelStr)) {
-    modelStr = `${modelStr}-1m`;
-    body.model = modelStr;
-    announceMarker = null;
-  }
+  const apiKey = extractClientApiKey(request);
   if (authHeader && apiKey) {
     const masked = log.maskKey(apiKey);
     log.debug("AUTH", `API Key: ${masked}`);
@@ -122,13 +122,12 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   }
 
   // Both targets must be authorized before bypass, combo expansion or credential lookup.
-  const keyAccess = await getKeyAccessContext(request);
+  const keyRecord = apiKey ? await getApiKeyByKey(apiKey) : null;
+  const keyAccess = keyRecord ? await buildKeyAccessContext(keyRecord) : null;
   const keyAccessDenied = await enforceKeyAccess(keyAccess, originalModel);
   if (keyAccessDenied) return keyAccessDenied;
 
-  const { model: modelStr, contextMarker } = compactModel
-    ? stripModelContextMarker(compactModel)
-    : { model: originalModel, contextMarker: originalMarker };
+  const modelStr = compactModel ? normalizeChatModel(compactModel) : originalModel;
   if (modelStr !== originalModel) {
     const compactDenied = await enforceKeyAccess(keyAccess, modelStr);
     if (compactDenied) return compactDenied;
@@ -166,7 +165,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, keyRecord);
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess, keyRecord);
         },
         log,
         comboName: modelStr,
@@ -186,7 +185,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
       models: augmentedModels,
       routeCapabilities,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, keyAccess, keyRecord),
         adapterAdded
       ),
       log,
@@ -229,7 +228,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
       models: soloAugmented,
       routeCapabilities,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, keyAccess, keyRecord),
         adapterAdded
       ),
       log,
@@ -238,33 +237,21 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
     });
   }
 
-  const wantsMarkerAnnounce = announceMarker ? keyRecord?.announce1mVariants === true : false;
-  const announceTarget = wantsMarkerAnnounce && hasOneMCatalogVariant(modelStr)
-    ? `${modelStr}[1m]`
-    : null;
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, announceTarget, keyRecord, true);
-}
-
-// Fetch the presented key's record once per request; null for local/unknown keys.
-async function resolveApiKeyRecord(apiKey) {
-  if (!apiKey) return null;
-  try {
-    return await getApiKeyByKey(apiKey);
-  } catch {
-    return null;
-  }
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, keyAccess, keyRecord, true);
 }
 
 /**
  * Resolve the chat feature flags for a request's key: the key record's
  * tokenSaverOverride forces the savers off, and customPromptOverride replaces
- * the global custom prompt pair. Pure so it is testable without the handler.
+ * the active global preset, including its examples.
  * @param {object|null} keyRecord row from getApiKeyByKey()
  * @param {object} chatSettings global settings
  */
 export function resolveKeyFeatureFlags(keyRecord, chatSettings) {
   const tokenSaverForcedOff = keyRecord?.tokenSaverOverride === "off";
   const keyPromptOverride = keyRecord?.customPromptOverride || null;
+  const { active, presets } = chatSettings.customPromptConfig || {};
+  const promptPreset = !keyPromptOverride && chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
   return {
     tokenSaverForcedOff,
     rtkEnabled: !tokenSaverForcedOff && !!chatSettings.rtkEnabled,
@@ -272,11 +259,12 @@ export function resolveKeyFeatureFlags(keyRecord, chatSettings) {
     cavemanEnabled: !tokenSaverForcedOff && !!chatSettings.cavemanEnabled,
     ponytailEnabled: !tokenSaverForcedOff && !!chatSettings.ponytailEnabled,
     customPromptEnabled: keyPromptOverride ? keyPromptOverride.enabled === true : !!chatSettings.customPromptEnabled,
-    customPrompt: keyPromptOverride ? keyPromptOverride.prompt || "" : chatSettings.customPrompt || "",
+    customPrompt: keyPromptOverride ? keyPromptOverride.prompt || "" : promptPreset?.system ?? chatSettings.customPrompt ?? "",
+    customPromptPairs: promptPreset?.pairs,
   };
 }
 
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, keyRecord = null, budgetChecked = false) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, keyAccess, keyRecord, budgetChecked = false) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -291,7 +279,6 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const requiredCapabilities = detectRequiredCapabilities(body);
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
-      const keyAccess = await getKeyAccessContext(request);
       const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 
@@ -306,7 +293,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, keyRecord);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, keyAccess, keyRecord);
           },
           log,
           comboName: modelStr,
@@ -328,7 +315,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         models: augmentedModels,
         routeCapabilities,
         handleSingleModel: withCapacityAdapterStripping(
-          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, keyRecord),
+          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, keyAccess, keyRecord),
           adapterAdded
         ),
         log,
@@ -374,8 +361,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     );
   }
 
-  if (getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model) === "realtime") {
-    return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/realtime endpoint`);
+  const kind = getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
+  const endpoint = dedicatedEndpoints[kind];
+  if (endpoint) {
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/${endpoint} endpoint`);
   }
 
   // Routing shown in the unified "▶" line (client model → provider/model)
@@ -390,7 +379,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, region: modelInfo.region });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: model, region: modelInfo.region });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
@@ -429,8 +418,6 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const invalidCompaction = compactionError(body, provider, model, credentials, chatSettings);
     if (invalidCompaction) return errorResponse(400, invalidCompaction);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
-    // Per-key overrides: tokenSaverOverride "off" forces every saver off for
-    // this key; customPromptOverride replaces the global custom prompt pair.
     const keyFlags = resolveKeyFeatureFlags(keyRecord, chatSettings);
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
@@ -454,6 +441,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       ponytailLevel: chatSettings.ponytailLevel || "full",
       customPromptEnabled: keyFlags.customPromptEnabled,
       customPrompt: keyFlags.customPrompt,
+      customPromptPairs: keyFlags.customPromptPairs,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

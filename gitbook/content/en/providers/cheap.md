@@ -16,6 +16,16 @@ Cheap tier providers are your **backup** when subscription quota exhausted:
 
 ---
 
+## NanoGPT Pay-As-You-Go
+
+Use **Providers → NanoGPT Pay-As-You-Go** to pay from your NanoGPT balance. In [NanoGPT API settings](https://nano-gpt.com/api/keys), enable **Enable paid models on API** and add a **Pay-as-you-go only** or **Subscription first** key. A **Subscription only** key is for [NanoGPT Pro](subscription.md#nanogpt-pro) instead.
+
+Copy an ID from **Available Models**, such as `nanogpt-payg/openai/gpt-6.1-sol`. This catalog includes models normally covered by a subscription, too. **All chat requests and model tests with `nanogpt-payg/` explicitly [bill your balance](https://docs.nano-gpt.com/api-reference/miscellaneous/billing-override)**, even for `nanogpt-payg/z-ai/glm-5.3`. Use `nanogpt/z-ai/glm-5.3` with your separate Pro connection to draw from the subscription instead.
+
+**Check** verifies key settings without sending a chat. NanoGPT checks paid API access, model availability and available funds when you send a request. The **Quota Tracker** shows the reported spendable USD (or account USD balance when spendable is unknown), Nano balance and available spending limits. No subscription allowance is added to these amounts.
+
+---
+
 ## GLM-4.7 (Daily Reset)
 
 ### Pricing

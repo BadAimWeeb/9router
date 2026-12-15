@@ -5,7 +5,8 @@ import { readFile } from "node:fs/promises";
 // Replace only the DB import so this check cannot write to the operator's DB.
 const entries = [];
 globalThis.__speechUsageCheckSave = async (entry) => entries.push(entry);
-const source = await readFile(new URL("../src/sse/handlers/speechUsage.js", import.meta.url), "utf8");
+const source = (await readFile(new URL("../src/sse/handlers/speechUsage.js", import.meta.url), "utf8"))
+  .replace(/"(open-sse\/utils\/[^"\n]+)"/g, (_, path) => JSON.stringify(new URL(`../${path}`, import.meta.url).href));
 const { runSpeechInference } = await import(`data:text/javascript;base64,${Buffer.from(source.replace(
   'import { saveRequestUsage } from "@/lib/usageDb.js";',
   'const saveRequestUsage = globalThis.__speechUsageCheckSave;'

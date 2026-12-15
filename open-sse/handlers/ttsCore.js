@@ -15,9 +15,7 @@ export {
 
 // ── Response Formatter (DRY) ───────────────────────────────────
 function createTtsResponse(base64Audio, format, responseFormat) {
-  const audioBuffer = Buffer.from(base64Audio, "base64");
-
-  // JSON format: return base64 encoded audio
+  // JSON already has the desired encoding; only decode for binary responses.
   if (responseFormat === "json") {
     return {
       success: true,
@@ -31,6 +29,7 @@ function createTtsResponse(base64Audio, format, responseFormat) {
   }
 
   // Binary format (default): return raw audio
+  const audioBuffer = Buffer.from(base64Audio, "base64");
   return {
     success: true,
     response: new Response(audioBuffer, {
@@ -50,11 +49,13 @@ function createTtsResponse(base64Audio, format, responseFormat) {
  *
  * @returns {Promise<{success, response, status?, error?}>}
  */
-export async function handleTtsCore({ provider, model, input, credentials, responseFormat = "mp3", upstreamFormat, language, style, options, voice, signal, proxyOptions, onUsage }) {
+export async function handleTtsCore({ provider, model, input, credentials, responseFormat, upstreamFormat, language, style, options, voice, signal, proxyOptions, onUsage }) {
   if (typeof input !== "string" || !input.trim()) {
     return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
   }
   const adapter = provider === "codex" ? null : getTtsAdapter(provider);
+  // Zen's native default depends on the model (Gemini speech has no MP3).
+  if (provider !== "opencode-zen") responseFormat ??= "mp3";
   if (responseFormat === "pcm" && !adapter?.supportsRawPcm) return createErrorResult(400, "PCM output is not supported; request WAV or MP3");
   if (upstreamFormat !== undefined && !TTS_UPSTREAM_FORMATS.includes(upstreamFormat)) return createErrorResult(400, "Invalid upstream_response_format");
   const layout = pcmLayout(upstreamFormat);

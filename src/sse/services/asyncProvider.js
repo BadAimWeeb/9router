@@ -42,6 +42,10 @@ export async function authenticateAsync(request) {
 
 export async function authorizeAsyncSubmission(auth, provider, model = null) {
   if (!ROOTS.has(provider) && !isOpenAICompatibleProvider(provider)) return asyncError(400, "This asynchronous operation requires a supported API-key provider.");
+  return authorizeAsyncModel(auth, provider, model);
+}
+
+export async function authorizeAsyncModel(auth, provider, model) {
   if (!auth.key.allowAsyncWithQuota) {
     // Batch model discovery checks many targets with the same auth context.
     if (hasQuotaRules(auth.key)) auth.setCapped ??= await hasQuotaBalances(auth.key);
@@ -86,14 +90,20 @@ export function compatibleResponsesRoot(connection) {
 
 function credentialDigest(connection) {
   const scope = [connection.apiKey, projectHeaders(connection)];
+  // Console access tokens rotate. Pin the workspace and user, not an expiring token.
+  if (connection.provider === "opencode-zen" && connection.authType === "oauth") {
+    const { accountId, orgId } = connection.providerSpecificData || {};
+    scope.push("oauth", accountId, orgId);
+  }
   if (isOpenAICompatibleProvider(connection.provider)) scope.push(compatibleResponsesRoot(connection));
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
 export async function asyncResourceConnection(resource) {
   const connection = await getProviderConnectionById(resource.connectionId);
-  if (!connection?.isActive || connection.provider !== resource.provider || connection.authType !== "apikey" ||
-      !connection.apiKey || credentialDigest(connection) !== resource.credentialDigest) {
+  const consoleOAuth = resource.kind === "video" && resource.provider === "opencode-zen" && connection?.authType === "oauth";
+  const usable = consoleOAuth ? connection.accessToken || connection.refreshToken : connection?.authType === "apikey" && connection.apiKey;
+  if (!connection?.isActive || connection.provider !== resource.provider || !usable || credentialDigest(connection) !== resource.credentialDigest) {
     return asyncError(409, "The upstream connection for this resource is no longer available with its original credentials.");
   }
   return connection;
