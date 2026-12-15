@@ -1,3 +1,9 @@
+# v0.6.3-beta.6 (2026-12-15)
+
+- Use `parallel/search` and `parallel/fetch` through the existing web REST endpoints without a Parallel account. Anonymous rate limits apply; requests never fall back to paid APIs.
+- Update the 9Router omp extension to refresh quotas with `r` in `/usage` while keeping automatic background polling enabled. `/9router-sync` now refreshes usage and compaction together.
+- Keep exhausted upstream accounts and alternative budgets from marking unrelated quota windows as blocked in omp.
+
 # v0.6.3-beta.5 (2026-12-15)
 
 - Every active, unexpired key can now read its own usage and local quotas, including keys that previously had local reporting turned off.
