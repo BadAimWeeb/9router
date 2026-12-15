@@ -1,5 +1,6 @@
 import {
   getProviderCredentials,
+  resolveNoAuthProxy,
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
@@ -73,11 +74,12 @@ export async function handleSearch(request) {
   // Combo expansion: providerInput may be a combo name → run fallback/round-robin across providers
   const combos = await getCombos();
   const comboModels = getComboModelsFromData(providerInput, combos);
+  const requested = providerInput.endsWith("/search") ? providerInput.slice(0, -"/search".length) : providerInput;
 
   // Per-key access control: the provider IS the model here, so a
   // restricted key needs the provider id (or the combo) on its list.
   const access = await getKeyAccessContext(request);
-  const keyAccessDenied = await enforceKeyAccessProvider(access, providerInput, comboModels);
+  const keyAccessDenied = await enforceKeyAccessProvider(access, requested, comboModels);
   if (keyAccessDenied) return keyAccessDenied;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
@@ -87,7 +89,7 @@ export async function handleSearch(request) {
     return handleComboChat({
       body,
       models: comboModels,
-      handleSingleModel: (b, m) => handleSingleProviderSearch(b, m, request, apiKey, access?.budget),
+      handleSingleModel: (b, m) => handleSingleProviderSearch(b, m, request, apiKey, access?.budget, settings),
       log,
       comboName: providerInput,
       comboStrategy,
@@ -95,10 +97,10 @@ export async function handleSearch(request) {
     });
   }
 
-  return handleSingleProviderSearch(body, providerInput, request, apiKey, access?.budget);
+  return handleSingleProviderSearch(body, requested, request, apiKey, access?.budget, settings);
 }
 
-async function handleSingleProviderSearch(body, providerInput, request, apiKey, budget) {
+async function handleSingleProviderSearch(body, providerInput, request, apiKey, budget, settings) {
   const query = body.query;
   const providerId = resolveProviderId(providerInput);
   if (budget) {
@@ -151,9 +153,11 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       provider: resolvedProvider,
       providerConfig,
       credentials: null,
+      signal: request.signal,
+      proxyOptions: providerConfig?.mode === "MCP" ? await resolveNoAuthProxy(providerId, settings) : undefined,
       log
     });
-    if (result.success && budget) await record();
+    if (result.success) await record();
     return result.response;
   }
 

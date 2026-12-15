@@ -39,7 +39,8 @@ export async function POST(request, { params }) {
   const response = await handleSearch(new Request(request.url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ ...body, model: provider, max_results: body.max_results ?? body.count }),
+    signal: request.signal,
+    body: JSON.stringify({ ...body, provider, model: provider, max_results: body.max_results ?? body.count }),
   }));
   if (!response.ok) return cors(response);
 

@@ -1,7 +1,8 @@
-// Web Fetch handler — dispatches to firecrawl, jina-reader, tavily, exa, ollama, tinyfish
-// Returns normalized shape across all providers
+// Web Fetch handler — returns a normalized shape across all providers.
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import firecrawl from "../../providers/registry/firecrawl.js";
+import { assertPublicUrl } from "../../../src/shared/utils/ssrfGuard.js";
+import { callParallelTool, parallelToolRequest } from "../parallelMcp.js";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_FORMAT = "markdown";
@@ -90,9 +91,11 @@ async function readJsonOrText(res) {
  * @param {Object} [params.providerConfig]
  * @param {Object} [params.credentials]
  * @param {Function} [params.log]
+ * @param {AbortSignal} [params.signal]
+ * @param {Object} [params.proxyOptions]
  * @returns {Promise<FetchResult>}
  */
-export async function handleFetchCore({ url, format, maxCharacters, provider, providerConfig, credentials, log }) {
+export async function handleFetchCore({ url, format, maxCharacters, provider, providerConfig, credentials, log, signal, proxyOptions }) {
   if (!url || typeof url !== "string") {
     return { success: false, status: 400, error: "url is required" };
   }
@@ -116,6 +119,9 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
   const startedAt = Date.now();
 
   try {
+    if (provider === "parallel") {
+      return await runParallel({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions });
+    }
     if (provider === "firecrawl") {
       return await runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
     }
@@ -148,6 +154,43 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
     log?.("fetch handler error:", err?.message || err);
     return { success: false, status: 502, error: err?.message || "Internal fetch error" };
   }
+}
+
+async function runParallel({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions }) {
+  if (maxCharacters != null && (!Number.isSafeInteger(maxCharacters) || maxCharacters < 0)) {
+    return { success: false, status: 400, error: "max_characters must be a non-negative integer" };
+  }
+  let target;
+  try {
+    target = new URL(url);
+    assertPublicUrl(url); // The REST handler also checks DNS before dispatch.
+  } catch {
+    return { success: false, status: 400, error: "Parallel requires a public URL" };
+  }
+  if (!["https:", "http:"].includes(target.protocol) || target.username || target.password) {
+    return { success: false, status: 400, error: "Parallel requires an HTTP(S) URL without credentials" };
+  }
+  target.hash = "";
+  const request = parallelToolRequest("web_fetch", { urls: [target.href], full_content: true });
+  const result = await callParallelTool(request, { timeoutMs, signal, proxyOptions });
+  if (!result.success) return result;
+  const failure = result.data.errors?.[0];
+  if (failure) {
+    const status = failure.http_status_code;
+    return { success: false, status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502,
+      error: "Parallel could not fetch the requested page" };
+  }
+  const page = result.data.results[0];
+  const excerpts = page?.excerpts;
+  const content = page?.full_content || (Array.isArray(excerpts) && excerpts.every(text => typeof text === "string") && excerpts.join("\n\n"));
+  if (typeof content !== "string" || !content.trim()) {
+    return { success: false, status: 502, error: "Parallel returned no extractable content" };
+  }
+  const duration = Date.now() - startedAt;
+  const data = buildData({ provider: "parallel", url, title: page.title, format: fmt,
+    text: truncate(content, maxCharacters), costUsd: 0, responseMs: duration, upstreamMs: duration });
+  data.metadata.published_at = page.publish_date || null;
+  return { success: true, data };
 }
 
 async function runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt, baseUrl }) {

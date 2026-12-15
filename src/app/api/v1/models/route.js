@@ -626,6 +626,22 @@ export async function buildModelsList(kindFilter, options = {}) {
     models.push(entry);
   }
 
+  // Web providers have virtual models, not a static chat catalog. Publish
+  // keyless tools even on a new installation with no saved connections.
+  if (kindFilter.includes("webSearch") || kindFilter.includes("webFetch")) {
+    for (const provider of Object.values(AI_PROVIDERS)) {
+      if (provider.hidden || (!provider.noAuth && !activeConnectionByProvider.has(provider.id))) continue;
+      const connection = activeConnectionByProvider.get(provider.id);
+      const alias = connection?.providerSpecificData?.prefix?.trim() || provider.alias || provider.id;
+      if (kindFilter.includes("webSearch") && provider.searchConfig && !provider.hiddenKinds?.includes("webSearch")) {
+        models.push({ id: `${alias}/search`, object: "model", kind: "webSearch", owned_by: alias });
+      }
+      if (kindFilter.includes("webFetch") && provider.fetchConfig && !provider.hiddenKinds?.includes("webFetch")) {
+        models.push({ id: `${alias}/fetch`, object: "model", kind: "webFetch", owned_by: alias });
+      }
+    }
+  }
+
   if (connections.length === 0) {
     // DB unavailable -> return static models, filtered by per-model kind
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
@@ -940,25 +956,6 @@ export async function buildModelsList(kindFilter, options = {}) {
           if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) model.thinking_levels = thinkingLevels;
         }
         models.push(model);
-      }
-
-      // Web search/fetch — provider IS the model, expose as {alias}/search and/or {alias}/fetch with explicit kind
-      const providerInfo = AI_PROVIDERS[providerId];
-      if (kindFilter.includes("webSearch") && providerInfo?.searchConfig) {
-        models.push({
-          id: `${outputAlias}/search`,
-          object: "model",
-          kind: "webSearch",
-          owned_by: outputAlias,
-        });
-      }
-      if (kindFilter.includes("webFetch") && providerInfo?.fetchConfig) {
-        models.push({
-          id: `${outputAlias}/fetch`,
-          object: "model",
-          kind: "webFetch",
-          owned_by: outputAlias,
-        });
       }
     }
   }

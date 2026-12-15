@@ -44,7 +44,8 @@ export async function POST(request, { params }) {
     const response = await handleFetch(new Request(request.url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...body, model: provider, url }),
+      signal: request.signal,
+      body: JSON.stringify({ ...body, provider, model: provider, url }),
     }));
     if (!response.ok) return cors(response);
     const data = await response.json();
