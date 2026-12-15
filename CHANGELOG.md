@@ -1,3 +1,10 @@
+# v0.6.3-beta.5 (2026-12-15)
+
+- Every active, unexpired key can now read its own usage and local quotas, including keys that previously had local reporting turned off.
+- View upstream quotas alongside local balances on `/api/v1/key` and in omp and pi. Upstream visibility remains off by default and respects the key’s anonymization settings.
+- Select which providers’ quotas a key can see independently of which models it can use, or keep following model access.
+- Install the omp extension in the active profile so it loads automatically in interactive sessions.
+
 # v0.6.3-beta.4 (2026-12-14)
 
 - Discover and override native compaction per model. Generate compatible omp and Pi configurations and refresh omp support with `/9router-sync`.
