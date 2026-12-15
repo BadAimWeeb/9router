@@ -1,7 +1,7 @@
 /**
  * Search Provider Request Builders
  *
- * Builds HTTP request `{ url, init }` for 10 search providers.
+ * Builds HTTP requests `{ url, init }` for dedicated search providers.
  *
  * @typedef {Object} SearchProviderConfig
  * @property {string} id
@@ -30,6 +30,7 @@
  */
 
 import { assertPublicUrl } from "../../../src/shared/utils/ssrfGuard.js";
+import { parallelToolRequest } from "../parallelMcp.js";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -456,6 +457,17 @@ function buildOllamaSearchRequest(config, params) {
   };
 }
 
+function buildParallelRequest(config, params) {
+  if (params.searchType && params.searchType !== "web") throw new Error("Parallel supports web search only");
+  if (params.offset != null && (!Number.isInteger(params.offset) || params.offset < 0 || params.offset >= config.maxMaxResults)) {
+    throw new Error(`Parallel offset must be between 0 and ${config.maxMaxResults - 1}`);
+  }
+  if (params.country || params.language || params.timeRange || params.domainFilter?.length) {
+    throw new Error("Anonymous Parallel search does not support country, language, time_range or domain_filter");
+  }
+  return parallelToolRequest("web_search", { objective: params.query, search_queries: [params.query] });
+}
+
 // ── GLM Coding plan MCP web_search_prime ──────────────────────────────────
 // POST https://api.z.ai/api/mcp/web_search_prime/mcp
 // JSON-RPC envelope: { jsonrpc, id, method: "tools/call",
@@ -491,6 +503,7 @@ const BUILDERS = {
   "brave-search": buildBraveRequest,
   "jina-reader": buildJinaRequest,
   "desearch": buildDesearchRequest,
+  "parallel": buildParallelRequest,
   "perplexity": buildPerplexityRequest,
   "exa": buildExaRequest,
   "tavily": buildTavilyRequest,

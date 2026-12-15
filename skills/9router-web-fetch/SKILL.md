@@ -1,6 +1,6 @@
 ---
 name: 9router-web-fetch
-description: Fetch URL → markdown / text / HTML via 9Router /v1/web/fetch using Ollama Cloud / Firecrawl / Jina Reader / Tavily Extract / Exa Contents. Use when the user wants to scrape a webpage, extract URL content, read article, or convert a URL to markdown.
+description: Fetch URL → markdown / text / HTML via 9Router /v1/web/fetch using Parallel / Ollama Cloud / Firecrawl / Jina Reader / Tavily Extract / Exa Contents. Use when the user wants to scrape a webpage, extract URL content, read article, or convert a URL to markdown.
 ---
 
 # 9Router — Web Fetch
@@ -29,6 +29,16 @@ IDs end in `/fetch` (e.g. `firecrawl/fetch`, `jina/fetch`). `fetch-combo` chains
 | `max_characters` | no | truncate output |
 
 ## Examples
+
+### Parallel (free, anonymous)
+
+```bash
+curl -X POST $NINEROUTER_URL/v1/web/fetch \
+  -H "Authorization: Bearer $NINEROUTER_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"parallel","url":"https://example.com","format":"markdown","max_characters":5000}'
+```
+
+9Router sends one public HTTP(S) URL without embedded credentials to [Parallel MCP](https://parallel.ai/mcp). The adapter requests full Markdown, uses excerpts when full content is unavailable, and applies `max_characters` locally. Read `content.text`. No Parallel key is needed; wait on HTTP 429 rather than switching to a billed API.
 
 ### Jina Reader
 ```bash
@@ -107,6 +117,7 @@ console.log(data.title, data.content.length);
 
 | Provider | Auth | Best for |
 |---|---|---|
+| `parallel` | None | Public pages as Markdown; anonymous rate limits apply |
 | `firecrawl` | Bearer | JS-rendered pages, `format=markdown/html` |
 | `jina-reader` | Bearer (optional) | Free tier (~1M chars/mo); fastest plain markdown |
 | `tavily` | Bearer | Bulk extract; returns `raw_content` |

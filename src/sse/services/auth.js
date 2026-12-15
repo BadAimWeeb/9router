@@ -60,6 +60,19 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   return selectProviderCredentials(provider, excludeConnectionIds, model, options);
 }
 
+// Resolve the dashboard's no-auth proxy settings once per request, without
+// looking up (or forwarding) provider credentials.
+export async function resolveNoAuthProxy(providerId, settings) {
+  const override = settings.providerStrategies?.[providerId];
+  const strategy = override?.rotateStrategy || "none";
+  let proxyPoolId = override?.proxyPoolId;
+  if (strategy !== "none") {
+    const pools = await getProxyPools({ isActive: true });
+    proxyPoolId = pickProxyPoolId(pools.filter(p => p.proxyUrl).map(p => p.id), strategy, providerId);
+  }
+  return resolveConnectionProxyConfig({ proxyPoolId: proxyPoolId || "" });
+}
+
 async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   // Normalize to Set for consistent handling
   const excludeSet = excludeConnectionIds instanceof Set
@@ -91,16 +104,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
     if (FREE_PROVIDERS[providerId]?.noAuth) {
-      const settings = await getSettings();
-      const override = (settings.providerStrategies || {})[providerId] || {};
-      const strategy = override.rotateStrategy || "none";
-      let pickedId = override.proxyPoolId || null;
-      if (strategy !== "none") {
-        const allPools = await getProxyPools({ isActive: true });
-        const poolIds = allPools.filter(p => p.proxyUrl).map(p => p.id);
-        pickedId = pickProxyPoolId(poolIds, strategy, providerId);
-      }
-      const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" });
+      const resolvedProxy = await resolveNoAuthProxy(providerId, await getSettings());
       return {
         id: "noauth",
         connectionName: "Public",
