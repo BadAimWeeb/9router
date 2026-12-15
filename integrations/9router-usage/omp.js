@@ -51,7 +51,31 @@ async function withCompaction(model, override) {
   return next;
 }
 
-function registerCompaction(pi) {
+// omp projects an exhausted window onto every shorter window in the same
+// model/tier scope, even across account IDs. Upstream meters and alternative
+// budgets are observations, not limits on every model served by the router.
+function usageScope(row, provider, accountId, windowId, multipleBudgets) {
+  const scope = { provider, accountId, windowId };
+  if (row.id.startsWith("upstream:") || row.conditional || (multipleBudgets && row.mode !== "hard")) {
+    scope.modelId = `9router:quota:${row.id}`;
+  } else {
+    scope.shared = true;
+  }
+  return scope;
+}
+
+async function refreshUsage(registry) {
+  const usage = registry?.authStorage?.usage;
+  if (!usage?.invalidate || !usage.reports || !registry.getProviderBaseUrl?.("9router")) return null;
+  await usage.invalidate("9router");
+  const reports = await usage.reports({
+    provider: "9router",
+    baseUrlResolver: provider => registry.getProviderBaseUrl(provider),
+  });
+  return reports?.find(report => report.provider === "9router") ?? null;
+}
+
+function registerCompaction(pi, usageSession) {
   if (typeof pi.on !== "function" || typeof pi.setModel !== "function") return;
 
   // registerProvider({models}) would replace the user's entire roster and key.
@@ -95,28 +119,50 @@ function registerCompaction(pi) {
   const auto = async (event, ctx) => {
     await sync(ctx, event.type !== "before_agent_start").catch(() => false);
   };
-  pi.on("session_start", auto);
+  pi.on("session_start", async (event, ctx) => {
+    const usage = ctx.modelRegistry?.authStorage?.usage;
+    if (ctx.hasUI && usage?.invalidate && ctx.setTimeout) {
+      // With polling enabled, omp's dashboard reuses the last report even on
+      // Refresh. Drop only the gateway snapshot after omp has stored it. The
+      // timer never fetches: the next dashboard read or scheduled poll does.
+      const expire = () => usage.invalidate("9router");
+      usageSession.afterRead = () => ctx.setTimeout(expire, 0);
+      await expire();
+    }
+    await auto(event, ctx);
+  });
+  pi.on("session_shutdown", () => { usageSession.afterRead = undefined; });
   pi.on("session_switch", auto);
   pi.on("before_agent_start", auto);
+  // Expire only this gateway's cached snapshot after a completed interactive
+  // turn. Let omp fetch on the next usage read instead of polling per request.
+  pi.on("agent_end", async (_event, ctx) => {
+    if (!ctx.hasUI || ctx.model?.provider !== "9router") return;
+    const usage = ctx.modelRegistry?.authStorage?.usage;
+    if (usage?.invalidate) await usage.invalidate("9router").catch(() => {});
+  });
   pi.registerCommand?.("9router-sync", {
-    description: "Refresh native compaction for the active 9Router model",
+    description: "Refresh 9Router quotas and native compaction for the active model",
     async handler(_args, ctx) {
-      const ok = await sync(ctx, true).catch(() => false);
-      if (!ok) {
-        ctx.ui.notify("Could not sync 9Router compaction. Check the selected model, provider URL, key and overrides.", "warning");
-        return;
-      }
-      const mode = applied.remoteCompaction.enabled ? applied.api : "local";
-      ctx.ui.notify(`9Router compaction: ${mode}`, "info");
+      const [ok, report] = await Promise.all([
+        sync(ctx, true).catch(() => false),
+        refreshUsage(ctx.modelRegistry).catch(() => null),
+      ]);
+      const mode = ok ? (applied.remoteCompaction.enabled ? applied.api : "local") : "not updated";
+      const status = report ? `${report.limits.length} ${report.limits.length === 1 ? "balance" : "balances"}` : "not updated";
+      const warning = report?.notes?.join(" ");
+      ctx.ui.notify(`9Router usage: ${status}. Compaction: ${mode}.${warning ? ` ${warning}` : ""}`,
+        report && !warning && (ok || ctx.model?.provider !== "9router") ? "info" : "warning");
     },
   });
 }
 
 export default function nineRouterExtension(pi) {
+  const usageSession = {};
   pi.registerProvider("9router", {
     usage: {
       id: "9router",
-      cacheVersion: 2,
+      cacheVersion: 3,
       usesRequestKey: true,
       validatesCredentials: false,
       retainLastGoodOnFailure: false,
@@ -124,6 +170,12 @@ export default function nineRouterExtension(pi) {
         if (!baseUrl || credential.type !== "api_key" || !credential.apiKey) return null;
         const balances = await readBalances(baseUrl, credential.apiKey, ctx.fetch, signal);
         const warning = balances.at(-1)?.unavailable ? balances.pop() : null;
+        let weighted = 0;
+        for (const row of balances) {
+          if (row.id.startsWith("upstream:")) break;
+          if (row.mode === "weighted" && ++weighted === 2) break;
+        }
+        usageSession.afterRead?.();
         return {
           provider,
           fetchedAt: Date.now(),
@@ -134,7 +186,7 @@ export default function nineRouterExtension(pi) {
             return {
               id: `${provider}:${row.id}`,
               label: label(row),
-              scope: { provider, accountId: credential.accountId, windowId },
+              scope: usageScope(row, provider, credential.accountId, windowId, weighted > 1),
               window: windowId ? { id: windowId, label: windowId, resetsAt: row.resets_at ? Date.parse(row.resets_at) : undefined } : undefined,
               amount: {
                 unit: row.type, used: row.used, limit: row.total, usedFraction,
@@ -147,5 +199,5 @@ export default function nineRouterExtension(pi) {
       },
     },
   });
-  registerCompaction(pi);
+  registerCompaction(pi, usageSession);
 }

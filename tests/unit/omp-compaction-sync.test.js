@@ -129,3 +129,40 @@ it("continues to report usage on hosts without a session model registry", async 
     { fetch: async () => Response.json({ data: { local_quotas: [{ id: "monthly", name: "Monthly", type: "usd", used: 1, total: 4 }] } }) });
   expect(result.limits[0].amount).toMatchObject({ usedFraction: 0.25, remaining: 3 });
 });
+
+it("refreshes only 9router usage even when the model opts out of compaction", async () => {
+  const { ctx, request, refresh, emit } = session({ ...chat, remoteCompaction: { enabled: false } });
+  let cached = true;
+  const usage = {
+    invalidate: vi.fn(async provider => { if (provider === "9router") cached = false; }),
+    reports: vi.fn(async ({ provider, baseUrlResolver }) => {
+      expect(cached).toBe(false);
+      expect(baseUrlResolver(provider)).toBe(`${base}/`);
+      cached = true;
+      return [{ provider, limits: [{}, {}] }];
+    }),
+  };
+  ctx.modelRegistry.authStorage = { usage };
+  await refresh();
+  expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("2 balances"), expect.any(String));
+  expect(request).not.toHaveBeenCalled();
+  ctx.hasUI = true;
+  await emit("agent_end");
+  expect(cached).toBe(false);
+  expect(usage.reports).toHaveBeenCalledTimes(1);
+  ctx.model = { ...chat, provider: "other" };
+  await emit("agent_end");
+  expect(usage.invalidate.mock.calls).toEqual([["9router"], ["9router"]]);
+});
+
+it("retains a successful compaction refresh when the usage endpoint fails without exposing credentials", async () => {
+  const { ctx, request, refresh } = session();
+  ctx.modelRegistry.authStorage = { usage: {
+    invalidate: async () => {}, reports: async () => { throw new Error("private-key"); },
+  } };
+  request.mockResolvedValueOnce(listing(row(chat.id, responses)));
+  await refresh();
+  expect(ctx.model.remoteCompaction.enabled).toBe(true);
+  expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("usage: not updated"), "warning");
+  expect(JSON.stringify(ctx.ui.notify.mock.calls)).not.toContain("private-key");
+});
