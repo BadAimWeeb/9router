@@ -74,3 +74,38 @@ it("keeps local limits on upstream failure without a second request", async () =
   ]);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it("keeps an exhausted weekly account out of another account's session and the active model's limits", async () => {
+  const registerProvider = vi.fn();
+  omp({ registerProvider });
+  const { usage } = registerProvider.mock.calls[0][1];
+  const fetch = async () => Response.json({ data: {
+    local_quotas: [{ id: "base", name: "Key cap", mode: "hard", type: "usd", used: 3, total: 10 }],
+    upstream_quotas: { connections: [
+      { provider: "codex", id: "a", name: "Same name", quotas: { weekly: { used: 100, total: 100, resetAt: reset } } },
+      { provider: "codex", id: "b", name: "Same name", quotas: { session: { used: 0, total: 100, resetAt: "2030-01-01T00:00:00Z" } } },
+    ] },
+  } });
+  const { limits } = await usage.fetchUsage({ baseUrl, provider: "9router", credential }, { fetch });
+  const [cap, weekly, session] = limits;
+  expect(weekly.amount.remainingFraction).toBe(0);
+  expect(session.amount.remainingFraction).toBe(1);
+  expect(weekly.scope.modelId).toBeTruthy();
+  expect(session.scope.modelId).not.toBe(weekly.scope.modelId);
+  expect(limits.filter(l => !l.scope.modelId || l.scope.modelId === "cx/gpt-5.4")).toEqual([cap]);
+  expect(cap.scope.shared).toBe(true);
+});
+
+it("does not let spent fallback or conditional budgets veto a different local balance", async () => {
+  const registerProvider = vi.fn();
+  omp({ registerProvider });
+  const { usage } = registerProvider.mock.calls[0][1];
+  const fetch = async () => Response.json({ data: { local_quotas: [
+    { id: "first", name: "First", mode: "weighted", type: "usd", used: 5, total: 5 },
+    { id: "second", name: "Second", mode: "weighted", type: "usd", used: 0, total: 5 },
+    { id: "limited", name: "Conditional", mode: "hard", conditional: true, type: "usd", used: 5, total: 5 },
+  ] } });
+  const { limits } = await usage.fetchUsage({ baseUrl, provider: "9router", credential }, { fetch });
+  expect(limits.every(l => l.scope.modelId && !l.scope.shared)).toBe(true);
+  expect(new Set(limits.map(l => l.scope.modelId)).size).toBe(3);
+});
