@@ -1,6 +1,9 @@
 import dns from "node:dns";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as search } from "@/app/api/v1/search/route.js";
+import { POST as decide } from "@/app/api/v1/systemone/route.js";
+import { resolveSmartChoice } from "@/sse/services/systemoneRouter.js";
+import { validateSystemonePayload } from "open-sse/handlers/systemoneCore.js";
 import { POST as fetchPage } from "@/app/api/v1/web/fetch/route.js";
 import { POST as loader } from "@/app/api/v1/web/fetch/[...model]/route.js";
 import { GET as models } from "@/app/api/v1/models/[...model]/route.js";
@@ -20,7 +23,7 @@ vi.mock("undici", () => ({
 vi.mock("@/models", () => ({ getProxyPoolById: fx.pool }));
 vi.mock("@/lib/localDb", () => ({
   getSettings: async () => ({ requireApiKey: true, providerStrategies: { parallel: { proxyPoolId: "office" } } }),
-  validateApiKey: async key => ["allowed", "denied"].includes(key),
+  validateApiKey: async key => ["allowed", "denied", "decisions"].includes(key),
   getCombos: async () => [], getComboByName: async () => null,
   getModelAliases: async () => ({}), getCustomModels: async () => [],
   getProviderConnections: fx.connections,
@@ -30,7 +33,8 @@ vi.mock("@/lib/db/repos/aliasRepo.js", () => ({ getModelDisplayNames: async () =
 vi.mock("@/lib/db/repos/pricingRepo.js", () => ({ getUserPricing: async () => ({}) }));
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({
-  getApiKeyByKey: async key => ({ key, quotaSetIds: ["web"], access: { restricted: true, allow: key === "allowed" ? ["parallel"] : [] } }),
+  getApiKeyByKey: async key => ({ key, quotaSetIds: ["web"], access: { restricted: true,
+    allow: key === "allowed" ? ["parallel"] : key === "decisions" ? ["parallel/web-decisions"] : [] } }),
 }));
 vi.mock("@/lib/db/repos/quotaUsageRepo.js", () => ({ checkModelBudget: fx.budget }));
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: fx.usage }));
@@ -236,5 +240,89 @@ describe("Parallel anonymous web tools", () => {
       proxyOptions: { connectionProxyEnabled: true, connectionProxyUrl: "http://office.example:8080" } });
     await vi.advanceTimersByTimeAsync(parallel.searchConfig.timeoutMs);
     expect(await result).toMatchObject({ success: false, status: 504 });
+  });
+});
+
+describe("Parallel Decisions", () => {
+  const model = "parallel/web-decisions";
+  const predicate = { type: "noul", instructions: "Is this reserved?" };
+  const body = { model, state: { domain: "example.com" }, questions: { reserved: predicate } };
+  const run = (extra = {}, key = "decisions", signal) => decide(post("systemone", { ...body, ...extra }, key, signal));
+
+  it("lists the built-in model only for permitted System One callers with or without connections", async () => {
+    const list = async key => (await (await models(new Request("http://localhost/v1/models/systemone", { headers: headers(key) }),
+      { params: Promise.resolve({ model: ["systemone"] }) })).json()).data;
+    const expected = [{ id: model, capabilities: { search: true, citations: true, tools: false } }];
+    expect(await list("decisions")).toMatchObject(expected);
+    fx.connections.mockResolvedValue([{ id: "local", provider: "ollama-local", isActive: true }]);
+    expect(await list("decisions")).toMatchObject(expected);
+    expect(await list("denied")).toEqual([]);
+    expect(buildModelGroups({ connections: [], kindFilter: "systemone" }).parallel.models[0].value).toBe(model);
+    expect((await run({}, "invalid")).status).toBe(401);
+    expect((await run({}, "denied")).status).toBe(403);
+    fx.budget.mockResolvedValueOnce({ blocked: { limit: { type: "tokens", value: 1 } } });
+    expect((await run()).status).toBe(429);
+    expect(fx.fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves probabilities, fractional scores, refusals and shared citations without forwarding credentials", async () => {
+    const questions = { ...body.questions, owner: { type: "choice", instructions: "Who?", criteria: { a: "IANA", b: "Other" } },
+      fit: { type: "score", instructions: "How suitable?", criteria: ["Poor", "Good"] }, declined: predicate };
+    const advanced_settings = { location: "us", after_date: "2025-01-01", include_excerpts: true };
+    const data = { mode: "fast", decision_id: "decisions_1", usage: { input_tokens: 35, output_tokens: 0 },
+      citations: [{ url, excerpts: ["IANA"] }], answers: {
+        reserved: { type: "noul", noul: 0 }, owner: { type: "choice", choice: "a", probabilities: { a: 0.91, b: 0.09 } },
+        fit: { type: "score", score: 0.7, probabilities: { 0: 0.3, 1: 0.7 }, legend: { 0: "Poor", 1: "Good" } },
+        declined: { type: "refusal" },
+      } };
+    fx.fetch.mockResolvedValueOnce(structured(data));
+    const response = await run({ questions, advanced_settings, apiKey: "private", mode: "fast" });
+    expect(await response.json()).toEqual({ ...data, model: "web-decisions" });
+    const [endpoint, init] = fx.fetch.mock.calls[0];
+    expect(endpoint).toBe("https://mcp.parallel.ai/mcp");
+    expect(init.dispatcher.uri).toBe("http://office.example:8080");
+    expect(new Headers(init.headers).has("authorization")).toBe(false);
+    expect(JSON.parse(init.body).params.arguments).toEqual({ state: body.state, questions, advanced_settings });
+    expect(JSON.parse(init.body).params.name).toBe("web_decisions");
+    expect(fx.usage.mock.calls[0][0]).toMatchObject({ provider: "parallel", model: "web-decisions", status: "success",
+      tokens: { prompt_tokens: 35, completion_tokens: 0, cost: 0 } });
+  });
+
+  it("supports smart routing with slash IDs and missing hints via MCP text blocks", async () => {
+    const route = { type: "choice", choice: "a/one", probabilities: { "a/one": 1, "b/two": 0 }, confidence: 0.9 };
+    fx.fetch.mockResolvedValueOnce(Response.json(message({ content: [{ type: "text", text: JSON.stringify({ answers: { route } }) }] })));
+    const result = await resolveSmartChoice({ body: { messages: [{ role: "user", content: "write code" }] },
+      routerModel: model, models: ["a/one", "b/two"], modelHints: { "b/two": "fast" } });
+    expect(result).toMatchObject({ choice: "a/one", confidence: 0.9 });
+    expect(JSON.parse(fx.fetch.mock.calls[0][1].body).params.arguments.questions.route.criteria).toEqual({ "a/one": "a/one", "b/two": "fast" });
+  });
+
+  it("accepts boundary counts and rejects invalid maps and settings before dispatch", async () => {
+    const map = (count, value) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`q${n}`, value]));
+    const choice = n => ({ type: "choice", instructions: "Pick", criteria: map(n, "candidate") });
+    const score = n => ({ type: "score", instructions: "Rate", criteria: Array(n).fill("level") });
+    const validate = questions => validateSystemonePayload({ ...body, questions }, "parallel", "web-decisions");
+    expect(validate(map(100, predicate))).toBeNull();
+    expect(validate({ a: choice(255), b: score(10), c: { ...predicate, criteria: { true: "yes", false: "no" } } })).toBeNull();
+    for (const questions of [{}, map(101, predicate), { "bad name": predicate }, { a: choice(1) }, { a: choice(256) },
+      { a: score(1) }, { a: score(11) }, { a: { ...predicate, criteria: { true: "yes" } } }, { a: { type: "text" } }]) {
+      expect((await run({ questions })).status).toBe(400);
+    }
+    for (const extra of [{ model: "parallel/search" }, { mode: "pro" }, { fields: {} }, { advanced_settings: { after_date: "2026-02-30" } }]) {
+      expect((await run(extra)).status).toBe(400);
+    }
+    expect(fx.fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid answers and does not retry a throttled anonymous tool", async () => {
+    fx.fetch.mockResolvedValueOnce(structured({ answers: {} }))
+      .mockResolvedValueOnce(structured({ answers: { reserved: { type: "noul", noul: 2 } } }))
+      .mockResolvedValueOnce(new Response("private", { status: 429, headers: { "Retry-After": "90" } }));
+    expect((await run()).status).toBe(502);
+    expect((await run()).status).toBe(502);
+    const response = await run();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("90");
+    expect(fx.fetch).toHaveBeenCalledTimes(3);
   });
 });

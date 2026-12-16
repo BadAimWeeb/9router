@@ -1,3 +1,4 @@
+import { getPricingForModel, PROVIDER_PRICING } from "../providers/pricing.js";
 import { PROVIDERS } from "../providers/index.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { makeKv } from "../../src/lib/db/helpers/kvStore.js";
@@ -34,9 +35,52 @@ function tokenRates(price) {
   return rates;
 }
 
-export function nanoGptPricing(provider, model) {
-  if (provider === "nanogpt") return { input: 0, output: 0 };
-  return caches[provider]?.snapshot?.models.find((entry) => entry.id === model)?.pricing ?? null;
+// Keep price matching independent of model authorization. A catalog refresh
+// replaces its snapshot, so an old index cannot outlive its rates.
+const priceIndexes = new WeakMap();
+const priceName = name => name.toLowerCase().replace(/[\s_-]+/g, "");
+
+function priceIndex(snapshot) {
+  if (!snapshot) return null;
+  if (priceIndexes.has(snapshot)) return priceIndexes.get(snapshot);
+  const ids = new Map();
+  const names = new Map();
+  for (const row of snapshot.models) {
+    ids.set(row.id.toLowerCase(), row);
+    if (!row.pricing) continue;
+    for (const value of [row.id.split("/").pop(), row.name]) {
+      const key = priceName(value);
+      if (!names.has(key)) names.set(key, row);
+      else if (names.get(key) !== row) names.set(key, null);
+    }
+  }
+  const index = { ids, names, missingPrices: snapshot.models.some(row => !row.pricing) };
+  priceIndexes.set(snapshot, index);
+  return index;
+}
+
+export function nanoGptPricing(provider, model, overrides) {
+  const id = model.toLowerCase();
+  const snapshot = caches["nanogpt-payg"].snapshot;
+  const paid = provider === "nanogpt-payg" || snapshot?.syncedAt + ttlMs > Date.now() ? priceIndex(snapshot) : null;
+  const own = provider === "nanogpt" ? priceIndex(caches.nanogpt.snapshot) : paid;
+  const row = own?.ids.get(id);
+  // The detailed subscription catalog also publishes USD list prices, so a
+  // Pro-only installation doesn't need a second request or a PAYG credential.
+  const exact = overrides?.[model] ?? paid?.ids.get(id)?.pricing ?? row?.pricing;
+  if (exact) return exact;
+  const base = id.split("/").pop();
+  for (const value of [row?.name, base]) {
+    if (!value) continue;
+    const key = priceName(value);
+    const match = paid?.names.get(key) ?? own?.names.get(key);
+    if (match) return overrides?.[match.id] ?? match.pricing;
+  }
+  const canonical = base.replace(/:thinking$/, "");
+  const vendor = id.split("/", 1)[0];
+  const prices = PROVIDER_PRICING[vendor];
+  const named = prices && Object.keys(prices).find(key => key.toLowerCase() === canonical);
+  return named ? prices[named] : getPricingForModel(provider, canonical);
 }
 
 function normalizeModels(payload, paid) {
@@ -64,7 +108,7 @@ function normalizeModels(payload, paid) {
       id, name: row.name || id, capabilities,
       contextLength: capabilities.contextWindow, maxTokens: capabilities.maxOutput,
       isVL: capabilities.vision, isReasoning: capabilities.reasoning,
-      ...(paid ? { pricing: tokenRates(row.pricing) } : {}),
+      pricing: tokenRates(row.pricing),
     });
   }
   return [...models.values()];
@@ -92,10 +136,27 @@ export async function resolveNanoGptModels(provider, { forceRefresh = false, pro
     const { nanoGptAutoSyncModels } = await getSettings();
     cache.snapshot ??= await catalog.get("subscription");
     if (nanoGptAutoSyncModels === false) {
-      return cache.snapshot || { models: [], warning: "Select Refresh models to load the NanoGPT subscription catalog." };
+      if (!cache.snapshot) return { models: [], warning: "Select Refresh models to load the NanoGPT subscription catalog." };
+      return withSubscriptionPrices(cache.snapshot, proxyOptions);
     }
   }
-  if (!forceRefresh && cache.snapshot?.syncedAt + ttlMs > Date.now()) return cache.snapshot;
+  if (!forceRefresh && cache.snapshot?.syncedAt + ttlMs > Date.now()) {
+    return provider === "nanogpt" ? withSubscriptionPrices(cache.snapshot, proxyOptions) : cache.snapshot;
+  }
   cache.pending ??= refreshCatalog(provider, proxyOptions).finally(() => { cache.pending = null; });
-  return cache.pending;
+  return provider === "nanogpt" ? withSubscriptionPrices(await cache.pending, proxyOptions) : cache.pending;
+}
+
+// Older pinned subscription lists have no price fields. Look up prices only;
+// a missing or failed price feed must never grant or revoke model access.
+async function withSubscriptionPrices(snapshot, proxyOptions) {
+  const index = priceIndex(snapshot);
+  if (index.missingPrices && !(index.retryAfter > Date.now())) {
+    try {
+      await resolveNanoGptModels("nanogpt-payg", { proxyOptions });
+    } catch {
+      index.retryAfter = Date.now() + ttlMs;
+    }
+  }
+  return snapshot;
 }
