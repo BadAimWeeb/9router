@@ -33,7 +33,7 @@ import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
-import { resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { nanoGptPricing, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
@@ -710,7 +710,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           object: "model",
           owned_by: alias,
           ...listingName(displayNames[`${providerId}/${model.id}`] || displayNames[`${alias}/${model.id}`] || model.name),
-          capabilities: { ...getCapabilitiesForModel(alias, model.id),
+          capabilities: { ...(modelKind(model) === "systemone" && model.capabilities || getCapabilitiesForModel(alias, model.id)),
             ...(modelKind(model) === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides) }) },
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
           ...(pricing ? { pricing } : {}),
@@ -936,7 +936,9 @@ export async function buildModelsList(kindFilter, options = {}) {
         const listedModelId = studio ? formatAlibabaStudioModel(studio.region, modelId) : modelId;
         if (listedModelId !== modelId && isDisabled(outputAlias, listedModelId)) continue;
         const pricing = staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
-          || (nanoGptCatalog ? staticPricingForListing(livePricingById.get(modelId)) : openRouterPricingForListing(livePricingById.get(modelId)))
+          || (nanoGptCatalog
+            ? staticPricingForListing(nanoGptPricing(providerId, modelId, configuredPricing["nanogpt-payg"]))
+            : openRouterPricingForListing(livePricingById.get(modelId)))
           || (!nanoGptCatalog && !regionalStudio && (staticPricingForListing(PROVIDER_PRICING[providerId]?.[modelId])
             || staticPricingForListing(getCatalogPricing(catalogProvider, modelId))
             || staticPricingForListing(getStaticPricingForModel(providerId, modelId))

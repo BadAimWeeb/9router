@@ -46,7 +46,13 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const resolvedId = resolveProviderId(providerAlias);
   const safeProviderAlias = resolvedId === providerId ? providerAlias : providerId;
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
-  const exConfig = KIND_EXAMPLE_CONFIG[kind];
+  const parallelDecision = providerId === "parallel" && kind === "systemone";
+  const exConfig = parallelDecision ? {
+    ...KIND_EXAMPLE_CONFIG.systemone,
+    defaultInput: "IANA example domains: example.com",
+    inputPlaceholder: "Public entity or topic to research",
+    defaultResponse: JSON.stringify({ mode: "fast", answers: { reserved: { type: "noul", noul: 0.98 } } }, null, 2),
+  } : KIND_EXAMPLE_CONFIG[kind];
   const zenVideo = providerId === "opencode-zen" && kind === "video";
   const safeExConfig = exConfig || {};
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
@@ -135,6 +141,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const isFieldsShape = selectedModelObj?.payloadShape === "fields";
   const systemonePayload = kind === "systemone" ? (isFieldsShape ? {
     fields: { summary: { type: "text", instructions: question.trim() || "Extract the key request summary." } },
+  } : parallelDecision ? {
+    questions: { reserved: { type: "noul", instructions: question.trim() || "Is this domain reserved for documentation?" } },
   } : {
     questions: { is_urgent: { type: "noul", instructions: question.trim() || "Does this request require urgent attention?" } },
   }) : {};
