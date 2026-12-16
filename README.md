@@ -792,7 +792,29 @@ providers:
    )
    ```
 
-2. Merge the `9router` provider above into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Set `authHeader: true` and `discovery.type: openai-models-list` instead of `litellm`. Keep existing providers and overrides. Export `NINEROUTER_API_KEY` in the shell that starts omp.
+2. Register the installed entry once in your profile’s `config.yml` so it loads even when automatic discovery is disabled. Append to any existing `extensions` list and adjust the path for a named profile.
+
+   ```yaml
+   extensions:
+     - ~/.omp/agent/extensions/9router-usage/index.js
+   ```
+
+   If `9router` already uses `openai-models-list`, no new provider configuration is necessary. Otherwise, merge this provider into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Export `NINEROUTER_API_KEY` in the shell that starts omp. If migrating from a static setup, remove only generated 9Router compaction entries under `models` and `modelOverrides`. Keep hand-written settings and explicit opt-outs.
+
+   ```yaml
+   providers:
+     9router:
+       baseUrl: http://localhost:20127/v1
+       apiKey: NINEROUTER_API_KEY
+       api: openai-completions
+       authHeader: true
+       disableStrictTools: true
+       discovery:
+         type: openai-models-list
+   ```
+
+   omp discovers the models visible to the key. The extension refreshes the active model’s compaction settings at startup, on session switches and before the next prompt after a model change or five minutes. No YAML regeneration is needed.
+
 3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Open `/usage` and press `r` for fresh 9Router balances without turning off background polling. Select a 9router model and use `/9router-sync` to refresh usage and native compaction together. Upstream quota windows are shown independently, so an exhausted account does not mark another account as blocked. To update the extension itself, repeat step 1 and restart omp.
 4. Enter `/usage` in omp. The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
 
@@ -1171,7 +1193,7 @@ Models:
 
 **Providers → Available Models** shows these capabilities. Select **Auto** for the gateway's provider/model defaults, **Off** to block native compaction for that model, or **On** to opt in a compatible deployment. Only opt in after confirming upstream support. Discovery is not a live probe and does not guarantee your account has access.
 
-**CLI Tools → Oh My Pi / Pi → Manual Config** generates key-specific examples. Apply or `9router connect` writes the corresponding settings. omp uses Responses for eligible models, enables streaming V2 only with a trigger, and uses Anthropic Messages for Claude. Models with no standalone support keep local summarization. Pi uses its Responses adapter where supported, not omp's `remoteCompaction` options. Regenerate static profiles after changing keys or overrides.
+**CLI Tools → Oh My Pi → Manual Config** offers two setups. Choose **omp · 9Router extension** for automatic discovery and compaction updates. **Standard model setup**, Apply Settings and `9router connect` generate static settings for use without the extension. Regenerate static profiles after changing keys or overrides. omp uses Responses for eligible models, streaming V2 only with a trigger, and Anthropic Messages for Claude. Other models keep local summarization. Pi uses its Responses adapter where supported, not omp's `remoteCompaction` options.
 
 Send `POST /v1/responses/compact` (also `/v1/compact`) before the history exceeds the model's context window. Use a single provider/model, not a combo. The gateway requests a checkpoint from the provider; it does not generate a text summary or switch to a chat model. Model permissions, key budgets and usage accounting apply.
 

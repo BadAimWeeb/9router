@@ -38,6 +38,26 @@ function session(model = chat) {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it("picks up gateway changes on the next due prompt without YAML overrides or a sync command", async () => {
+  const { ctx, request, emit } = session();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+  try {
+    request.mockResolvedValueOnce(listing(row(chat.id, disabled)))
+      .mockResolvedValueOnce(listing(row(chat.id, responses)))
+      .mockResolvedValueOnce(listing(row(chat.id, disabled)));
+    await emit("session_start");
+    expect(ctx.model.remoteCompaction.enabled).toBe(false);
+    clock.mockReturnValue(300000);
+    await emit("before_agent_start");
+    expect(ctx.model).toMatchObject({ api: "openai-responses", remoteCompaction: { enabled: true, v2StreamingEnabled: true } });
+    clock.mockReturnValue(600000);
+    await emit("before_agent_start");
+    expect(ctx.model).toMatchObject({ api: chat.api, remoteCompaction: { enabled: false } });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("uses the selected model's exact route and refreshes V2, V1 and local mode without replacing the user's roster", async () => {
   const { ctx, request, setModel, registerProvider, emit, refresh } = session();
   request.mockResolvedValueOnce(listing(row("other/model", disabled), row(chat.id, responses)))
