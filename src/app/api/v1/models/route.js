@@ -30,6 +30,7 @@ import { modelCompaction } from "open-sse/providers/compaction.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
+import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { nanoGptPricing, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
@@ -91,6 +92,7 @@ function comboSeatCapabilities(seat, customCapabilities = null) {
 // returns { models: [{ id, name? }, ...] } | null on failure.
 // Adding a provider here makes /v1/models prefer the live catalog for it.
 const LIVE_MODEL_RESOLVERS = {
+  "inference-net": resolveInferenceNetModels,
   minimax: (conn) => resolveMiniMaxModels(conn),
   ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn) => resolveNanoGptModels(id, {
     proxyOptions: await resolveConnectionProxyConfig(conn.providerSpecificData || {}),
@@ -779,7 +781,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       // whatever rawModelIds already holds.
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
       if (studio?.models || (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
-        && !(skipDynamicFetch && ALIBABA_CATALOG_PROVIDERS.includes(providerId)))))) {
+        && !(skipDynamicFetch && (providerId === "inference-net" || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
         try {
           const live = studio || await liveResolver(conn);
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
@@ -806,7 +808,8 @@ export async function buildModelsList(kindFilter, options = {}) {
         }
       }
 
-      const modelIds = nanoGptCatalog ? rawModelIds : rawModelIds
+      // Inference.net uses its own provider ID as a real upstream namespace (Schematron).
+      const modelIds = nanoGptCatalog || providerId === "inference-net" ? rawModelIds : rawModelIds
         .map((modelId) => {
           if (modelId.startsWith(`${outputAlias}/`)) {
             return modelId.slice(outputAlias.length + 1);
@@ -833,6 +836,9 @@ export async function buildModelsList(kindFilter, options = {}) {
         .filter((m) => {
           if (!m?.id) return false;
           const kind = getModelKind(m) || LLM_KIND;
+          if (providerId === "inference-net" && m.providerAlias === providerId) {
+            customModelKindById.set(m.id, kind);
+          }
           // imageToText custom models are vision-capable chat models: expose them
           // both in the default LLM list and in /v1/models/image-to-text.
           if (!kindFilter.includes(kind) && !(kind === "imageToText" && kindFilter.includes(LLM_KIND))) return false;
@@ -918,6 +924,10 @@ export async function buildModelsList(kindFilter, options = {}) {
           ...listingName(displayName),
           ...(pricing ? { pricing } : {}),
         };
+        if (providerId === "inference-net" && (kind === "embedding" || kind === "systemone")) {
+          model.kind = kind;
+          model.endpoint = kind === "embedding" ? "/v1/embeddings" : "/v1/systemone";
+        }
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
         // pattern-matched capabilities the dashboard uses (useModelCaps.js) so

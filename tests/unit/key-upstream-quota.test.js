@@ -123,6 +123,15 @@ it("sums compatible accounts, keeps anonymous singletons and respects provider w
   expect(JSON.stringify(result)).not.toMatch(/private-|Account |example\.org|upstream-secret|github/);
 });
 
+it("keeps Inference Pass usage separate when several keys may share the same allowance", async () => {
+  io.connections.mockResolvedValue(["a", "b"].map(id => ({ ...account("inference-net", id), authType: "apikey" })));
+  io.usage.mockResolvedValue({ quotas: { weekly: { used: 75, total: 100, unit: "%" } } });
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: ["inference-net"] });
+  const { upstream_quotas: result } = await read();
+  expect(result.aggregated).toEqual([]);
+  expect(result.connections.map(row => row.quotas.weekly.remaining)).toEqual([25, 25]);
+});
+
 it("separates explicit quota providers from inference permission, including empty lists, reset and malformed data", async () => {
   const restricted = { restricted: true, allow: ["claude/sonnet"] };
   await update({ quotaAccess: "full", quotaProviders: ["cx"], access: restricted });

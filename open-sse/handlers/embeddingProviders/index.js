@@ -7,6 +7,7 @@ import selfhostedEmbedding from "./selfhostedEmbedding.js";
 import ollamaLocal from "./ollamaLocal.js";
 import cohere from "./cohere.js";
 import pollinations from "./pollinations.js";
+import inferenceNet from "./inferenceNet.js";
 
 const OPENAI_COMPAT_PROVIDERS = [
   "openai", "openrouter", "mistral", "voyage-ai", "fireworks",
@@ -16,6 +17,7 @@ const OPENAI_COMPAT_PROVIDERS = [
 
 const ADAPTERS = {
   cohere,
+  "inference-net": inferenceNet,
   pollinations,
   ...Object.fromEntries(OPENAI_COMPAT_PROVIDERS.map((id) => [id, createOpenAIEmbeddingAdapter(id)])),
   gemini,

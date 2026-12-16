@@ -15,6 +15,7 @@ export default {
   aliases: ["inference.net"],
   category: "apikey",
   authType: "apikey",
+  features: { usage: true, usageApikey: true },
   display: {
     name: "Inference.net",
     icon: "hub",
@@ -26,6 +27,7 @@ export default {
   transport: {
     baseUrl: "https://api.inference.net/v1/chat/completions",
     validateUrl: "https://api.inference.net/v1/models",
+    usage: { url: "https://api.inference.net/v1/usage" },
     modelsFetcher: { url: "https://api.inference.net/v1/models", type: "openai" },
     format: "openai",
     thinkingFormat: "openai",
@@ -110,8 +112,14 @@ export default {
     chat("inference-net/schematron-v2-small", "Schematron V2 Small", 128000, 4096, { tools: false, vision: false }),
     chat("inference-net/schematron-v2-turbo", "Schematron V2 Turbo", 128000, 8192, { tools: false, vision: false }),
   ],
-  serviceKinds: ["llm", "systemone"],
-  // Decision models are account-specific and cannot be used for chat.
+  serviceKinds: ["llm", "embedding", "systemone", "batch"],
+  batchConfig: {},
+  // Embedding and decision models are team-specific, not public chat models.
+  embeddingConfig: {
+    baseUrl: "https://api.inference.net/v1/embeddings",
+    authType: "apikey",
+    authHeader: "bearer",
+  },
   systemoneConfig: {
     baseUrl: "https://api.inference.net/v1/systemone",
     authType: "apikey",

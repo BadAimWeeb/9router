@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fx = vi.hoisted(() => ({ fetch: vi.fn(), catalog: vi.fn(), connection: vi.fn(), connections: vi.fn(), select: vi.fn(), key: vi.fn(), save: vi.fn(), load: vi.fn(), list: vi.fn(), remove: vi.fn() }));
 vi.mock("../../src/lib/db/index.js", () => ({ getApiKeyByKey: fx.key, getProviderConnectionById: fx.connection, getProviderConnections: fx.connections }));
@@ -49,7 +49,7 @@ beforeEach(() => {
   saved = [];
   fx.key.mockImplementation(async (token) => token === "alice" ? owner : token === "bob" ? key("bob") : null);
   fx.connection.mockImplementation(async (id) => Object.values(accounts).find((account) => account.id === id));
-  fx.connections.mockImplementation(async ({ provider }) => [accounts[provider]]);
+  fx.connections.mockImplementation(async ({ provider }) => accounts[provider] ? [accounts[provider]] : []);
   fx.select.mockImplementation(async (provider) => ({ ...accounts[provider], connectionId: accounts[provider].id }));
   fx.catalog.mockResolvedValue([variant(HAIKU), variant("google/gemini-embedding-2", "embeddings"), variant("vendor/disabled", "text", false)]);
   fx.save.mockImplementation(async (resource) => {
@@ -70,11 +70,61 @@ async function create(model = OA_MODEL) {
   return response.json();
 }
 
+describe("hosted Batch adapters", () => {
+  beforeEach(() => {
+    for (const provider of ["sail", "inference-net"]) {
+      accounts[provider] = { ...accounts.openai, id: provider, provider };
+    }
+  });
+  afterEach(() => {
+    delete accounts.sail;
+    delete accounts["inference-net"];
+  });
+
+  it("submits Sail Responses params and pages private inline and oversized results", async () => {
+    const model = "sail/Qwen/Qwen3.6-35B-A3B";
+    const root = "https://api.sailresearch.com/v1/batches";
+    expect((await post(job(model, [row("a", { input: "x", service_tier: "balanced" })]))).status).toBe(400);
+    expect((await post(job(model, [row("a", { messages: [] })]))).status).toBe(400);
+    expect(fx.fetch).not.toHaveBeenCalled();
+    fx.fetch.mockResolvedValueOnce(native("sail-job", { status: "in_progress" }));
+    const { id } = await (await post(job(model, [row("a"), row("b")]))).json();
+    expect(fx.fetch.mock.calls[0][0]).toBe(root);
+    expect(JSON.parse(fx.fetch.mock.calls[0][1].body)).toEqual({ endpoint: "/v1/responses", requests: ["a", "b"].map(custom_id => ({
+      custom_id, params: { input: "synthetic", model: "Qwen/Qwen3.6-35B-A3B" },
+    })) });
+    expect((await cancel(request(`/batches/${id}/cancel`, { method: "POST" }), ctx(id))).status).toBe(405);
+    expect((await results(request(`/batches/${id}/results`, { token: "bob" }), ctx(id))).status).toBe(404);
+    fx.fetch.mockResolvedValueOnce(native("sail-job", { status: "completed", results: [result("a"), result("b")] }));
+    expect(await (await results(request(`/batches/${id}/results?limit=1`), ctx(id))).json()).toMatchObject({ data: [{ custom_id: "a" }], next_cursor: "1" });
+    fx.fetch.mockResolvedValueOnce(native("sail-job", { status: "completed", results: null, request_status: { b: { status: "COMPLETED" }, a: { status: "FAILED" } } }))
+      .mockResolvedValueOnce(Response.json({ output: "second" }));
+    expect(await (await results(request(`/batches/${id}/results?cursor=1`), ctx(id))).json()).toMatchObject({ data: [{ custom_id: "b", response: { body: { output: "second" } } }], has_more: false });
+    expect(fx.fetch.mock.calls.at(-1)[0]).toBe(`${root}/sail-job/b`);
+  });
+
+  it.each([["chat/completions", { messages: [{ role: "user", content: "Hello" }] }], ["completions", { prompt: "Hello" }]])("uploads Inference.net %s JSONL and reads its output file", async (format, body) => {
+    const root = "https://batch.inference.net/v1";
+    const model = "inference-net/ergo-1.0";
+    expect((await post(job(model))).status).toBe(400);
+    fx.fetch.mockResolvedValueOnce(native("file1")).mockResolvedValueOnce(native("batch1"));
+    const { id } = await (await post(job(model, [row("one", body)]))).json();
+    expect(fx.fetch.mock.calls.map(([url]) => url)).toEqual([`${root}/files`, `${root}/batches`]);
+    const file = fx.fetch.mock.calls[0][1].body;
+    expect([...file.keys()]).toEqual(["purpose", "file"]);
+    expect(JSON.parse(await file.get("file").text())).toEqual({ url: `/v1/${format}`, method: "POST", custom_id: "one", body: { ...body, model: "ergo-1.0" } });
+    expect(JSON.parse(fx.fetch.mock.calls[1][1].body)).toEqual({ input_file_id: "file1", endpoint: `/v1/${format}`, completion_window: "24h" });
+    fx.fetch.mockResolvedValueOnce(native("batch1", { status: "completed", output_file_id: "output" })).mockResolvedValueOnce(new Response(JSON.stringify(result("one"))));
+    expect(await (await results(request(`/batches/${id}/results`), ctx(id))).json()).toMatchObject({ data: [{ custom_id: "one" }] });
+    expect(fx.fetch.mock.calls.at(-1)[0]).toBe(`${root}/files/output/content`);
+  });
+});
+
 it("offers only eligible, authorized provider-qualified IDs without upstream endpoint choices", async () => {
   owner = key("alice", { access: { restricted: true, allow: [OA_MODEL, OR_MODEL] } });
   fx.fetch.mockResolvedValueOnce(Response.json({ data: [{ id: ASTRA }, { id: "gpt-realtime" }, { id: "gpt-5.4" }] }));
   const response = await models(request("/batches/models"));
-  expect(await response.json()).toEqual({ object: "list", unavailable: [], data: [
+  expect(await response.json()).toEqual({ object: "list", unavailable: ["sail", "inference-net"], data: [
     { id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" },
     { id: OR_MODEL, name: HAIKU, provider: "openrouter" },
   ] });
@@ -84,7 +134,7 @@ it("offers only eligible, authorized provider-qualified IDs without upstream end
 it("keeps the available model pool when the other catalog fails", async () => {
   fx.fetch.mockResolvedValueOnce(Response.json({ data: [{ id: ASTRA }, { id: "gpt-realtime" }] }));
   fx.catalog.mockRejectedValueOnce(new Error("synthetic failure"));
-  expect(await (await models(request("/batches/models"))).json()).toEqual({ object: "list", unavailable: ["openrouter"], data: [{ id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" }] });
+  expect(await (await models(request("/batches/models"))).json()).toEqual({ object: "list", unavailable: ["openrouter", "sail", "inference-net"], data: [{ id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" }] });
 });
 
 it.each([[OA_MODEL, OPENAI], [OR_MODEL, ROUTER]])("maps each input row to one provider row and creates exactly one upstream job for %s", async (model, root) => {

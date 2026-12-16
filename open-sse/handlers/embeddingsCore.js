@@ -5,6 +5,8 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
 import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
 import { resolveInputType } from "../config/embeddingParams.js";
+import { inferenceNetError, inferenceNetHeaders } from "./inferenceNet.js";
+import { proxyAwareFetch } from "../utils/proxyFetch.js";
 
 /**
  * Resolve `input_type` for models that declare it (registry `models[].params`).
@@ -28,10 +30,20 @@ export async function handleEmbeddingsCore({
   modelInfo,
   credentials,
   log,
+  signal,
   onCredentialsRefreshed,
   onRequestSuccess,
 }) {
   const { provider, model } = modelInfo;
+  const adapter = getEmbeddingAdapter(provider);
+  const fields = adapter?.validate?.(model, body);
+  if (fields) {
+    const error = Object.values(fields).join("; ");
+    const response = Response.json({ error: { type: "invalid_request_error", message: error, fields } }, {
+      status: HTTP_STATUS.BAD_REQUEST, headers: { "Access-Control-Allow-Origin": "*" },
+    });
+    return { success: false, status: response.status, error, response };
+  }
 
   // Validate input
   const input = body.input;
@@ -42,7 +54,6 @@ export async function handleEmbeddingsCore({
     return createErrorResult(HTTP_STATUS.BAD_REQUEST, "input must be a string or array (or a Pollinations multimodal object)");
   }
 
-  const adapter = getEmbeddingAdapter(provider);
   if (!adapter) {
     return createErrorResult(
       HTTP_STATUS.BAD_REQUEST,
@@ -65,7 +76,7 @@ export async function handleEmbeddingsCore({
     url = adapter.buildUrl(model, credentials, ctx);
     headers = adapter.buildHeaders(credentials, ctx);
     requestBody = adapter.buildBody(model, {
-      ...body,
+      ...(provider === "inference-net" && body),
       input,
       encoding_format: body.encoding_format || "float",
       dimensions: body.dimensions,
@@ -80,19 +91,23 @@ export async function handleEmbeddingsCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(url, {
+    const timeout = AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS);
+    const options = {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
-      ...(typeof AbortSignal?.timeout === "function"
-        ? { signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }
-        : {}),
-    });
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    };
+    const proxy = credentials?.providerSpecificData;
+    providerResponse = provider === "inference-net" && (proxy?.connectionProxyEnabled || proxy?.vercelRelayUrl)
+      ? await proxyAwareFetch(url, options, proxy) : await fetch(url, options);
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("EMBEDDINGS", `Fetch error: ${errMsg}`);
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
   }
+
+  if (provider === "inference-net" && !providerResponse.ok) return inferenceNetError(providerResponse);
 
   // Handle 401/403 — try token refresh (skip for noAuth providers)
   const executor = getExecutor(provider);
@@ -158,6 +173,7 @@ export async function handleEmbeddingsCore({
       headers: {
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": "*",
+        ...(provider === "inference-net" && inferenceNetHeaders(providerResponse)),
       },
     }),
   };

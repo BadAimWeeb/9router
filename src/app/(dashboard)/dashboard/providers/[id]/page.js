@@ -39,7 +39,8 @@ const ONE_BY_ONE_DELAY_MS = 1000;
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
-const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS]);
+const HOSTED_CATALOG_PROVIDERS = ["sail", "inference-net"];
+const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...HOSTED_CATALOG_PROVIDERS, ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS]);
 
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
@@ -578,7 +579,7 @@ export default function ProviderDetailPage() {
     const controller = new AbortController();
     const forceRefresh = forceCatalogRefresh.current;
     forceCatalogRefresh.current = false;
-    const showCatalogError = isNanoGpt || ["zed", "cohere", "pollinations"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
+    const showCatalogError = isNanoGpt || ["zed", "cohere", "pollinations"].includes(providerId) || HOSTED_CATALOG_PROVIDERS.includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId);
     if (!forceRefresh) setLiveModels(null);
     setLiveModelsError(null);
     fetch(`/api/providers/${activeConnectionId || providerId}/models${forceRefresh ? "?refresh=1" : ""}`, { cache: "no-store", signal: controller.signal })
@@ -1989,7 +1990,7 @@ export default function ProviderDetailPage() {
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id) && !(regionalStudioCatalog && disabledModelIds.includes(splitAlibabaStudioModel(id).model)));
             return (
               <div className="flex flex-wrap gap-2">
-                {(isNanoGpt || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && connections.some((item) => item.isActive !== false) && (
+                {(isNanoGpt || HOSTED_CATALOG_PROVIDERS.includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && connections.some((item) => item.isActive !== false) && (
                   <Button size="sm" variant="secondary" icon="refresh" loading={refreshingCatalog} onClick={() => {
                     forceCatalogRefresh.current = true;
                     setRefreshingCatalog(true);

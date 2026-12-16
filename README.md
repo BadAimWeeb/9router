@@ -1776,6 +1776,28 @@ curl "$NINEROUTER_URL/v1/web/fetch" -H "Authorization: Bearer $NINEROUTER_API_KE
 
 ### Sail Research and Inference.net
 
+On either provider page, **Refresh models** reloads the connected account's catalog. **Add Model** registers a custom ID alongside discovered models. The built-in catalog remains available if discovery fails.
+
+#### Batch processing
+
+Choose **Media Providers → Batch** or call `GET /v1/batches/models` with a 9Router key. Submit one model per job to `POST /v1/batches`. Poll `GET /v1/batches/{id}` with the same key and read `GET /v1/batches/{id}/results` using `next_cursor` as the next `cursor`.
+
+```json
+{"model":"sail/zai-org/GLM-5.3","requests":[{"custom_id":"first","body":{"input":"Summarize this article..."}}]}
+```
+
+[Sail batches](https://docs.sailresearch.com/batch) accept Responses inputs and always run on Flex. Sail does not support cancellation. [Inference.net batches](https://inference.net/docs/api/async/batch) require a project key without Zero Data Retention. Use `messages` for Chat Completions or `prompt` for Completions. Do not mix formats in one job. The gateway uploads JSONL to `batch.inference.net` (10 MB per upload); split larger inputs across jobs. Inference.net determines final batch eligibility and supports `POST /v1/batches/{id}/cancel`.
+
+```json
+{"model":"inference-net/kimi-k3-fast","requests":[{"custom_id":"first","body":{"messages":[{"role":"user","content":"Summarize this article..."}]}}]}
+```
+
+Batch usage uses Sail Flex pricing or the minimum documented Inference.net discount (25%) when the upstream response omits the charge. Reported costs take precedence.
+
+#### Connections and quotas
+
+Sail reports organization-wide credit and spend for the available reporting period. Inference Pass reports allowance windows, resets and overage. For Inference.net prepaid keys, check the provider billing dashboard; the Pass API does not return a prepaid balance.
+
 Add **Sail Research** or **Inference.net** under Providers using a project API key. Both support Chat Completions, Messages and Responses. Use the full model ID, including the model owner's namespace for Sail: `sail/zai-org/GLM-5.3` or `inference-net/deepseek-v4.1-flash-1017`. Model availability depends on your account. Connection tests use `GET /v1/models` rather than generating text.
 
 **[Sail service tiers](https://docs.sailresearch.com/service-tiers)** are per request. Read `service_tiers` and `pricing_by_tier` on each model from `GET /v1/models` (foreground) or `GET /v1/models/async` (background). Prices are USD per token. For an individual model, use `GET /v1/models/info?id=sail/zai-org/GLM-5.3&kind=async`. The foreground list also reports `background_service_tiers` and omits Flex-only models.

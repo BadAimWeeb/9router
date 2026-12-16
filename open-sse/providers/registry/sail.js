@@ -32,6 +32,7 @@ export default {
     timeoutMs: 360000,
     stallTimeoutMs: 360000,
     modelsFetcher: { url: "https://api.sailresearch.com/v1/models", type: "openai" },
+    usage: { url: "https://api.sailresearch.com/v2/usage/summary?range=30d" },
     format: "openai",
     thinkingFormat: "openai",
   },
@@ -54,5 +55,6 @@ export default {
     chat("Amazon-FMR/Ergo", "Amazon Ergo", 1000000, { vision: false, thinkingCanDisable: false }),
     chat("Qwen/Qwen3.6-35B-A3B", "Qwen3.6 35B A3B", 262000, { flexOnly: true }),
   ],
-  serviceKinds: ["llm"],
+  serviceKinds: ["llm", "batch"],
+  features: { usage: true, usageApikey: true },
 };

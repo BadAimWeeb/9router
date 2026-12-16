@@ -6,7 +6,7 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
-import { getSettings } from "@/lib/localDb";
+import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
 import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
@@ -43,7 +43,7 @@ export async function handleEmbeddings(request) {
   }
 
   const url = new URL(request.url);
-  const modelStr = body.model;
+  const modelStr = body?.model;
 
   log.request("POST", `${url.pathname} | ${modelStr}`);
 
@@ -69,7 +69,7 @@ export async function handleEmbeddings(request) {
     }
   }
 
-  if (!modelStr) {
+  if (typeof modelStr !== "string" || !modelStr.trim()) {
     log.warn("EMBEDDINGS", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   }
@@ -91,11 +91,20 @@ export async function handleEmbeddings(request) {
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
 
+  let upstreamModel = model;
+  if (provider === "inference-net") {
+    const custom = (await getCustomModels()).find(m => m.providerAlias === provider && m.id === model);
+    if (custom && (custom.kind || custom.type) !== "embedding") {
+      return errorResponse(HTTP_STATUS.BAD_REQUEST, "Use an Inference.net embedding model");
+    }
+    upstreamModel = custom?.upstreamModelId || model;
+  }
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);
   } else {
     log.info("ROUTING", `Provider: ${provider}, Model: ${model}`);
   }
+  let lastNativeResponse;
 
   // Credential + fallback loop (mirrors handleChat)
   const excludeConnectionIds = new Set();
@@ -107,6 +116,7 @@ export async function handleEmbeddings(request) {
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      if (lastNativeResponse) return lastNativeResponse;
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -130,7 +140,8 @@ export async function handleEmbeddings(request) {
     try {
       result = await handleEmbeddingsCore({
         body: { ...body, model: `${provider}/${model}` },
-        modelInfo: { provider, model },
+        modelInfo: { provider, model: upstreamModel },
+        signal: request.signal,
         credentials: refreshedCredentials,
         log,
         onCredentialsRefreshed: async (newCreds) => {
@@ -154,6 +165,10 @@ export async function handleEmbeddings(request) {
       });
     }
     if (result.success) return result.response;
+    if (provider === "inference-net") {
+      if (result.status === HTTP_STATUS.BAD_REQUEST) return result.response;
+      lastNativeResponse = result.response;
+    }
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

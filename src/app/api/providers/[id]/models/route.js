@@ -33,6 +33,7 @@ import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabili
 import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
+import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
 import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 /**
@@ -367,7 +368,13 @@ const PROVIDER_MODELS_CONFIG = {
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
   sail: createOpenAIModelsConfig("https://api.sailresearch.com/v1/models"),
-  "inference-net": createOpenAIModelsConfig("https://api.inference.net/v1/models"),
+  "inference-net": {
+    customResolver: async (connection, kind) => {
+      const result = await resolveInferenceNetModels(connection);
+      if (result.error) return result;
+      return { models: result.models.filter(model => model.kind === (kind || "llm")) };
+    },
+  },
   openrouter: {
     customResolver: async (_connection, kind) => {
       if (kind === "stt") return { models: await resolveOpenRouterTranscriptionModels() };
@@ -837,7 +844,7 @@ async function fetchProviderModels(connection, kind = null) {
       fetchOptions.body = JSON.stringify(config.body);
     }
 
-    const response = connection.provider === "sail" || connection.provider === "inference-net"
+    const response = connection.provider === "sail"
       ? await proxyAwareFetch(url, fetchOptions, await resolveConnectionProxyConfig(connection.providerSpecificData || {}))
       : await fetch(url, fetchOptions);
 
@@ -857,11 +864,6 @@ async function fetchProviderModels(connection, kind = null) {
         const meta = getModelMeta("sail", model.id);
         if (meta?.kind === "async" && kind !== "async") return [];
         return meta ? [{ ...model, ...sailTierInfo(meta, kind === "async") }] : [model];
-      });
-    } else if (connection.provider === "inference-net") {
-      models = models.filter(model => {
-        const decision = model.kind === "systemone" || model.supported_endpoints?.includes("systemone");
-        return kind === "systemone" ? decision : !decision;
       });
     }
 
@@ -889,7 +891,7 @@ export async function GET(request, { params }) {
     }
 
     const requested = new URL(request.url).searchParams.get("kind");
-    const kind = requested === "stt" || (requested === "systemone" && connection.provider === "inference-net") ||
+    const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const catalog = await resolveNanoGptModels(connection.provider, {

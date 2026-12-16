@@ -31,10 +31,11 @@ export function BatchModelPool({ providerId, endpoint }) {
   const models = catalog?.models;
   const selected = models?.find((model) => model.id === modelId) ?? models?.find((model) => model.supportsTextInput) ?? models?.[0];
   let curl = "";
-  if (selected?.supportsTextInput) {
+  if (selected && (selected.supportsTextInput || providerId === "inference-net")) {
+    const prompt = "Summarize what a batch job does.";
     const body = {
       model: selected.id,
-      requests: [{ custom_id: "request-1", body: { input: "Summarize what a batch job does." } }],
+      requests: [{ custom_id: "request-1", body: selected.supportsTextInput ? { input: prompt } : { messages: [{ role: "user", content: prompt }] } }],
     };
     curl = [
       `curl -X ${endpoint.method} "${catalog.origin}${endpoint.path}"`,

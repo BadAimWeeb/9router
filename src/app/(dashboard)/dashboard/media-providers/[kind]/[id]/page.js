@@ -229,7 +229,7 @@ export default function MediaProviderDetailPage() {
 
       {/* Example — per kind */}
       {kind === "embedding" && (
-        <EmbeddingExampleCard key={`${id}-${kind}`} providerId={id} customAlias={customNode?.prefix} catalogModels={catalogModels} />
+        <EmbeddingExampleCard key={`${id}-${kind}`} providerId={id} customAlias={customNode?.prefix} catalogModels={catalogModels} customModels={customModels} />
       )}
       {kind === "tts" && <TtsExampleCard key={`${id}-${kind}`} providerId={id} catalogModels={catalogModels} />}
       {kind === "stt" && !isCustom && <SttExampleCard key={`${id}-${kind}`} providerId={id} catalogModels={catalogModels} />}

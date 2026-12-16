@@ -23,6 +23,8 @@ import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getOpenCodeZenUsage } from "./usage/opencode-zen.js";
 import { getOpenRouterUsage } from "./usage/openrouter.js";
 import { getGroqUsage } from "./usage/groq.js";
+import { getSailUsage } from "./usage/sail.js";
+import { getInferenceNetUsage } from "./usage/inference-net.js";
 import { getZedUsage } from "./usage/zed.js";
 import { getXiaomiMimoUsage } from "./usage/xiaomi-mimo.js";
 import { getCursorUsage } from "./usage/cursor.js";
@@ -86,6 +88,8 @@ const USAGE_HANDLERS = {
   openrouter: (c) => getOpenRouterUsage(c.apiKey, c.proxyOptions),
   deepseek: (c) => getDeepseekUsage(c.apiKey, c.proxyOptions),
   groq: (c) => getGroqUsage(c.apiKey, c.proxyOptions),
+  sail: (c) => getSailUsage(c.apiKey, c.proxyOptions),
+  "inference-net": (c) => getInferenceNetUsage(c.apiKey, c.proxyOptions),
   zed: (c) => getZedUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),

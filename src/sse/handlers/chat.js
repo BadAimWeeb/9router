@@ -368,9 +368,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest, request, 
   }
 
   let kind = getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
-  if (isCustomSystemoneProvider(provider) || (provider === "inference-net" && !kind &&
-      (await getCustomModels()).some(c => c.type === "systemone" && c.providerAlias === provider && c.id === model))) {
-    kind = "systemone";
+  if (isCustomSystemoneProvider(provider)) kind = "systemone";
+  if (provider === "inference-net" && !kind) {
+    const custom = (await getCustomModels()).find(c => c.providerAlias === provider && c.id === model);
+    kind = custom?.kind || custom?.type;
   }
   const endpoint = dedicatedEndpoints[kind];
   if (endpoint) {

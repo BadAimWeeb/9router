@@ -40,7 +40,7 @@ function aggregateQuotas(rows) {
   const fallbacks = [];
   for (const [provider, members] of byProvider) {
     // Multiple API keys may share one console quota, member budget, or subscription.
-    if (members.length < 2 || provider === "opencode-zen" || NANO_GPT_PROVIDERS.includes(provider) || ALIBABA_CATALOG_PROVIDERS.includes(provider)) { fallbacks.push(...members); continue; }
+    if (members.length < 2 || provider === "opencode-zen" || provider === "inference-net" || NANO_GPT_PROVIDERS.includes(provider) || ALIBABA_CATALOG_PROVIDERS.includes(provider)) { fallbacks.push(...members); continue; }
     // Every row in a group must carry numeric totals for "used"/"total" keys.
     const quotaKeys = new Set();
     for (const m of members) {

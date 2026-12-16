@@ -9,11 +9,14 @@ import { buildModelsList } from "@/app/api/v1/models/route.js";
 import { GET as info } from "@/app/api/v1/models/info/route.js";
 import { getModelInfo } from "@/sse/services/model.js";
 import { handleSystemone } from "@/sse/handlers/systemone.js";
+import { handleEmbeddings } from "@/sse/handlers/embeddings.js";
+import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 import { validateSystemoneNode } from "@/app/api/provider-nodes/systemone.js";
 
 const fixture = vi.hoisted(() => ({
   node: { type: "custom-systemone", id: "custom-systemone-sample", prefix: "scorer", baseUrl: "https://example.org/api/v2" },
   save: vi.fn(),
+  inference: { provider: "inference-net" },
 }));
 vi.mock("@/models", () => ({ getProviderNodes: async () => [fixture.node] }));
 vi.mock("@/lib/localDb", () => ({
@@ -22,13 +25,17 @@ vi.mock("@/lib/localDb", () => ({
   getCustomModels: async () => [
     { providerAlias: fixture.node.id, type: "systemone", id: "rank", upstreamModelId: "team/rank-v2" },
     { providerAlias: "inference-net", type: "systemone", id: "team/classifier" },
+    { providerAlias: "inference-net", type: "embedding", id: "catalog", upstreamModelId: "team/vectors" },
   ],
   getProviderConnections: async () => [
-    { provider: "sail" }, { provider: "inference-net" }, { provider: fixture.node.id, providerSpecificData: fixture.node },
+    { provider: "sail" }, fixture.inference, { provider: fixture.node.id, providerSpecificData: fixture.node },
   ],
 }));
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
-vi.mock("@/lib/db/repos/pricingRepo.js", () => ({ getUserPricing: async () => ({}) }));
+vi.mock("@/lib/db/repos/pricingRepo.js", () => ({
+  getUserPricing: async () => ({}),
+  getPricingForModel: async (provider, model) => getPricingForModel(provider, model),
+}));
 vi.mock("@/lib/db/repos/aliasRepo.js", () => ({ getModelDisplayNames: async () => ({}) }));
 vi.mock("@/lib/db/repos/settingsRepo.js", () => ({ getSettings: async () => ({}) }));
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: fixture.save }));
@@ -39,8 +46,12 @@ vi.mock("@/sse/services/auth.js", () => ({
 }));
 vi.mock("@/sse/services/tokenRefresh.js", () => ({ checkAndRefreshToken: async (_, value) => value }));
 vi.mock("open-sse/services/pollinationsModels.js", () => ({ resolvePollinationsModels: async () => null }));
+vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
+vi.mock("open-sse/utils/proxyFetch.js", async importOriginal => ({
+  ...await importOriginal(), proxyAwareFetch: (url, options) => fetch(url, options),
+}));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { delete fixture.inference.apiKey; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 const model = "zai-org/GLM-5.3";
 const flex = "Qwen/Qwen3.6-35B-A3B";
 
@@ -75,6 +86,16 @@ describe("native hosted inference", () => {
     expect(decisions.map(m => m.id)).toEqual(expect.arrayContaining(["scorer/rank", "inference-net/team/classifier"]));
     const response = await info(new Request(`http://local/v1/models/info?id=sail/${model}&kind=async`));
     expect(await response.json()).toMatchObject({ endpoint: "/v1/responses", background: true, service_tiers: ["balanced", "flex"] });
+  });
+
+  it("uses the documented Inference.net batch discount only when the provider omits cost", async () => {
+    const { resolveRequestCost } = await import("@/lib/db/repos/usageRepo.js");
+    const tokens = { prompt_tokens: 1000000, service_tier: "batch" };
+    const estimate = await resolveRequestCost("inference-net", "ergo-1.0", tokens);
+    expect(estimate.cost).toBeCloseTo(0.675);
+    expect(estimate.costSource).toBe("estimate");
+    expect(await resolveRequestCost("inference-net", "ergo-1.0", { ...tokens, cost: 0.5 }))
+      .toEqual({ cost: 0.5, costSource: "upstream" });
   });
 
   it("rejects Flex on foreground requests and computes different prices for each tier", () => {
@@ -120,5 +141,95 @@ describe("System One", () => {
     expect(result.success).toBe(true);
     expect(fetch.mock.calls[0][0]).toBe("https://api.inference.net/v1/systemone");
     expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe("team/classifier");
+  });
+});
+
+describe("Inference.net media", () => {
+  const request = (path, body) => new Request(`http://local/v1/${path}`, { method: "POST", body: JSON.stringify(body) });
+  const image = url => ({ role: "user", content: [{ type: "image_url", image_url: { url } }] });
+  const modelInfo = { provider: "inference-net", model: "team/vectors" };
+  const credentials = { apiKey: "project" };
+
+  it("separates account catalogs and manual registrations from chat, retaining nested namespaces", async () => {
+    const fetch = vi.fn(async () => Response.json({ data: [
+      { id: "inference-net/schematron-v2-small", supported_endpoints: ["chat"] },
+      { id: "team/classify", supported_endpoints: ["systemone"] },
+      { id: "team/vector", supported_endpoints: ["embeddings"] },
+    ] }));
+    vi.stubGlobal("fetch", fetch);
+    fixture.inference.apiKey = "team-key";
+    const ids = async kind => (await buildModelsList([kind])).filter(m => m.owned_by === "inference-net").map(m => m.id);
+    expect(await ids("llm")).toEqual(["inference-net/inference-net/schematron-v2-small"]);
+    expect(await ids("embedding")).toEqual(expect.arrayContaining(["inference-net/team/vector", "inference-net/catalog"]));
+    expect(await ids("systemone")).toEqual(expect.arrayContaining(["inference-net/team/classify", "inference-net/team/classifier"]));
+    const response = await info(new Request("http://local/v1/models/info?id=inference-net/team/vector"));
+    expect(await response.json()).toMatchObject({ kind: "embedding", endpoint: "/v1/embeddings" });
+    expect(fetch).toHaveBeenCalledWith("https://api.inference.net/v1/models", expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer team-key" }) }));
+  });
+
+  it("forwards images and vector options, preserves the generation ID and bills input only", async () => {
+    const data = { object: "list", data: [{ index: 0, object: "embedding", embedding: "AACAPw==" }], usage: { prompt_tokens: 14, total_tokens: 14 } };
+    const fetch = vi.fn(async () => Response.json(data, { headers: { "x-inference-id": "gen" } }));
+    vi.stubGlobal("fetch", fetch);
+    const body = { model: "inference.net/catalog", input: [image("https://example.org/img.png")], encoding_format: "base64", dimensions: 1, user: "reader" };
+    const response = await handleEmbeddings(request("embeddings", body));
+    expect(await response.json()).toEqual(data);
+    expect(response.headers.get("x-inference-id")).toBe("gen");
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.inference.net/v1/embeddings");
+    expect(options.headers.Authorization).toBe("Bearer upstream");
+    expect(JSON.parse(options.body)).toEqual({ ...body, model: "team/vectors" });
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({ model: "catalog", tokens: { prompt_tokens: 14, total_tokens: 14, completion_tokens: 0 } }));
+  });
+
+  it("accepts text, token and data URI inputs without coercion", async () => {
+    const fetch = vi.fn(async () => Response.json({ data: [{ embedding: [1] }] }));
+    vi.stubGlobal("fetch", fetch);
+    for (const input of ["word", ["a", "b"], [1, 0], [[1], [2]], [image("data:image/jpeg;base64,YQ==")]]) {
+      const result = await handleEmbeddingsCore({ body: { input }, credentials, modelInfo });
+      expect(result.success).toBe(true);
+      expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toEqual({ model: modelInfo.model, input, encoding_format: "float" });
+    }
+  });
+
+  it("rejects malformed inputs, chat models and crossed media selectors before sending anything", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    for (const input of [[], [1, "x"], [[-1]], [image("http://example.org/img")], Array(51).fill(image("https://example.org/img"))]) {
+      const result = await handleEmbeddingsCore({ body: { input, dimensions: 1.5, encoding_format: "int" }, credentials, modelInfo });
+      expect(result.status).toBe(400);
+      expect((await result.response.json()).error.fields).toMatchObject({ input: expect.any(String), dimensions: expect.any(String), encoding_format: expect.any(String) });
+    }
+    for (const model of ["ergo-1.0", "team/classifier"]) {
+      expect((await handleEmbeddings(request("embeddings", { model: `inference-net/${model}`, input: "text" }))).status).toBe(400);
+    }
+    const body = { model: "inference-net/catalog", state: "state", questions: { test: { type: "score" } } };
+    expect((await handleSystemone(request("systemone", body))).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves decision extensions, answer shapes, generation ID and zero output usage", async () => {
+    const body = { model: "inference-net/team/classifier", state: { message: "Return requested" }, extra: true, questions: {
+      refund: { type: "noul" }, team: { type: "choice", criteria: ["sales", "billing"] },
+      priority: { type: "score", instructions: "Rate urgency", criteria: { high: 5 }, custom: 1 },
+    } };
+    const data = { model: "team/classifier", answers: { refund: true, team: "sales", priority: { value: 2 } }, usage: { input_tokens: 7, output_tokens: 0 } };
+    const fetch = vi.fn(async () => Response.json(data, { headers: { "x-inference-id": "decision" } }));
+    vi.stubGlobal("fetch", fetch);
+    const response = await handleSystemone(request("systemone", body));
+    expect(await response.json()).toEqual(data);
+    expect(response.headers.get("x-inference-id")).toBe("decision");
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ ...body, model: data.model });
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({ tokens: expect.objectContaining({ prompt_tokens: 7, completion_tokens: 0 }) }));
+  });
+
+  it("relays actionable upstream image errors with request IDs and retry timing", async () => {
+    const error = { message: "Image unavailable", type: "image_fetch_unavailable", request_id: "req" };
+    vi.stubGlobal("fetch", async () => Response.json({ error }, { status: 503, headers: { "x-request-id": "req", "retry-after": "5" } }));
+    const result = await handleEmbeddingsCore({ body: { input: [image("https://example.org/img")] }, credentials, modelInfo });
+    expect(result.status).toBe(503);
+    expect(await result.response.json()).toEqual({ error });
+    expect(result.response.headers.get("x-request-id")).toBe("req");
+    expect(result.response.headers.get("retry-after")).toBe("5");
   });
 });

@@ -20,10 +20,16 @@ const DEFAULT_RESPONSE_EXAMPLE = `{
   "usage": { "prompt_tokens": 9, "total_tokens": 9 }
 }`;
 
-export function EmbeddingExampleCard({ providerId, customAlias, catalogModels }) {
+export function EmbeddingExampleCard({ providerId, customAlias, catalogModels, customModels = [] }) {
+  const inferenceNet = providerId === "inference-net";
   const isCustom = isCustomEmbeddingProvider(providerId);
   const providerAlias = isCustom ? (customAlias || providerId) : getProviderAlias(providerId);
   const embeddingModels = isCustom ? [] : (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes("embedding") || getModelKind(m) === "embedding");
+  if (inferenceNet) {
+    for (const model of customModels) {
+      if (!embeddingModels.some(m => m.id === model.id)) embeddingModels.push(model);
+    }
+  }
   const [modelChoice, setSelectedModel] = useState("");
   const selectedModelObj = embeddingModels.find((m) => m.id === modelChoice) || embeddingModels[0];
   const selectedModel = selectedModelObj?.id ?? modelChoice;
@@ -31,6 +37,9 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
   // require `input_type`) — the row only shows for those.
   const allowedParams = Array.isArray(selectedModelObj?.params) ? selectedModelObj.params : [];
   const [input, setInput] = useState("The quick brown fox jumps over the lazy dog");
+  const [inputMode, setInputMode] = useState("text");
+  const [imageUrl, setImageUrl] = useState("");
+  const [encoding, setEncoding] = useState("float");
   const [dimensions, setDimensions] = useState("");
   const [inputType, setInputType] = useState(DEFAULT_INPUT_TYPE);
   const { apiKey, curlKey, picker, preview } = useCurlExample({ allowOverride: true });
@@ -52,13 +61,19 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
   }, []);
 
   const endpoint = useTunnel ? tunnelEndpoint : localEndpoint;
-  const modelFull = selectedModel ? `${providerAlias}/${selectedModel}` : "";
+  const modelFull = selectedModel.trim() ? `${providerAlias}/${selectedModel.trim()}` : "";
+  const image = inputMode === "image";
+  const value = image ? imageUrl.trim() : input.trim();
+  const invalidDimensions = dimensions && (!Number.isSafeInteger(Number(dimensions)) || Number(dimensions) < 1);
+  const canRun = value && modelFull && !invalidDimensions;
 
   // Build request body — include dimensions only if user provided a positive number
   const buildBody = () => {
-    const body = { model: modelFull, input: input.trim() };
-    const dim = Number(dimensions);
-    if (dimensions && Number.isFinite(dim) && dim > 0) body.dimensions = dim;
+    const body = { model: modelFull, input: image ? [
+      { role: "user", content: [{ type: "image_url", image_url: { url: value } }] },
+    ] : value };
+    if (inferenceNet) body.encoding_format = encoding;
+    if (dimensions && !invalidDimensions) body.dimensions = Number(dimensions);
     if (allowedParams.includes("input_type")) body.input_type = inputType;
     return body;
   };
@@ -66,10 +81,10 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
   const curlSnippet = `curl -X POST ${endpoint}/v1/embeddings \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${curlKey}" \\
-  -d '${JSON.stringify(buildBody())}'`;
+  -d '${JSON.stringify(buildBody()).replaceAll("'", "'\\''")}'`;
 
   const handleRun = async () => {
-    if (!input.trim() || !modelFull) return;
+    if (!canRun) return;
     setRunning(true);
     setError("");
     setResult(null);
@@ -118,7 +133,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             <input
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              placeholder="e.g. voyage-3, embed-english-v3.0, text-embedding-3-small"
+              placeholder={inferenceNet ? "Enter your team's embedding model ID without the prefix" : "e.g. voyage-3, embed-english-v3.0, text-embedding-3-small"}
               className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           ) : (
@@ -128,7 +143,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
               className={MEDIA_FIELD_CLASS}
             >
               {embeddingModels.map((m) => (
-                <option key={m.id} value={m.id}>{m.name || m.id}</option>
+                <option key={m.id} value={m.id}>{m.displayName || m.name || m.id}</option>
               ))}
             </select>
           )}
@@ -161,18 +176,36 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
 
         {picker}
 
+        {inferenceNet && (
+          <>
+            <Row label="Input format">
+              <select className={MEDIA_FIELD_CLASS} value={inputMode} onChange={e => setInputMode(e.target.value)}>
+                <option value="text">Text</option>
+                <option value="image">Image URL (image models only)</option>
+              </select>
+            </Row>
+            <Row label="Encoding">
+              <select className={MEDIA_FIELD_CLASS} value={encoding} onChange={e => setEncoding(e.target.value)}>
+                <option value="float">Float array</option>
+                <option value="base64">Base64</option>
+              </select>
+            </Row>
+          </>
+        )}
+
         {/* Input */}
         <Row label="Input">
           <div className="relative">
             <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
+              value={image ? imageUrl : input}
+              placeholder={image ? "Public HTTPS image URL or base64 data URI" : "Text to embed"}
+              onChange={(e) => (image ? setImageUrl : setInput)(e.target.value)}
               className={`${MEDIA_FIELD_CLASS} pr-7`}
             />
-            {input && (
+            {value && (
               <button
                 type="button"
-                onClick={() => setInput("")}
+                onClick={() => (image ? setImageUrl : setInput)("")}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-primary transition-colors"
               >
                 <span className="material-symbols-outlined text-[14px]">close</span>
@@ -207,6 +240,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
             className={MEDIA_FIELD_CLASS}
           />
         </Row>
+        {invalidDimensions && <p className="text-xs text-red-500">Dimensions must be a positive integer.</p>}
 
         {/* Curl + Run */}
         <div className="mt-1">
@@ -220,7 +254,7 @@ export function EmbeddingExampleCard({ providerId, customAlias, catalogModels })
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull} className="w-full sm:w-auto">
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!canRun} className="w-full sm:w-auto">
                 {running ? "Running..." : "Run"}
               </Button>
             </div>
