@@ -68,6 +68,10 @@ export async function resolveSmartChoice({
     }
 
     const { provider, model } = modelInfo;
+    if (provider === "parallel") {
+      // Parallel requires a description for every choice, including seats without hints.
+      for (const id of Object.keys(criteria)) criteria[id] ??= id;
+    }
     if (budget && await enforceModelBudget(budget, provider, model)) return null;
     const credentials = await getProviderCredentials(provider, new Set(), model);
     if (!credentials || credentials.allRateLimited) {
@@ -75,7 +79,7 @@ export async function resolveSmartChoice({
       return null;
     }
 
-    const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+    const refreshedCredentials = credentials.id === "noauth" ? credentials : await checkAndRefreshToken(provider, credentials);
     const systemoneBody = {
       model,
       state,
@@ -96,6 +100,7 @@ export async function resolveSmartChoice({
     const startedAt = Date.now();
     const corePromise = handleSystemoneCore({
       body: systemoneBody,
+      signal: provider === "parallel" ? AbortSignal.timeout(timeoutMs) : undefined,
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
       log,

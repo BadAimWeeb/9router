@@ -36,13 +36,14 @@ export function parallelToolRequest(name, args) {
   };
 }
 
-function toolData(result) {
-  if (result.structuredContent != null) return result.structuredContent;
+function toolData(result, accepts) {
+  if (result.structuredContent != null) return accepts(result.structuredContent) ? result.structuredContent : null;
+  if (!Array.isArray(result.content)) return null;
   for (const block of result.content || []) {
-    if (block.type !== "text" || typeof block.text !== "string") continue;
+    if (block?.type !== "text" || typeof block.text !== "string") continue;
     try {
       const data = JSON.parse(block.text);
-      if (Array.isArray(data?.results)) return data;
+      if (accepts(data)) return data;
     } catch { /* A human-readable status block can precede the JSON block. */ }
   }
 }
@@ -53,18 +54,19 @@ function failure(status, error) {
   return { success: false, status, error };
 }
 
-export async function callParallelTool({ url, init }, options) {
+export async function callParallelTool({ url, init }, options, accepts = data => Array.isArray(data?.results)) {
   const result = await requestWeb(url, init, options, "mcp");
   if (!result.success) return result.status === 429 ? { ...result, error: RATE_LIMIT } : result;
   const rpc = result.data;
   if (rpc.error || rpc.result?.isError) {
     const code = rpc.error?.code;
-    const message = rpc.error?.message || rpc.result?.content?.find(block => block.type === "text")?.text;
+    const blocks = rpc.result?.content;
+    const message = rpc.error?.message || (Array.isArray(blocks) && blocks.find(block => block?.type === "text")?.text);
     if (code === 429 || /\b429\b|rate[ _-]?limit|too many requests|quota exceeded/i.test(message)) return failure(429, RATE_LIMIT);
     if (code === -32602) return failure(400, "Parallel rejected the tool arguments");
     return failure(502, "Parallel MCP tool failed");
   }
-  const data = rpc.result && toolData(rpc.result);
-  if (!Array.isArray(data?.results)) return failure(502, "Invalid Parallel tool response");
+  const data = rpc.result && toolData(rpc.result, accepts);
+  if (!data) return failure(502, "Invalid Parallel tool response");
   return { success: true, data };
 }

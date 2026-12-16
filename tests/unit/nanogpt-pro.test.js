@@ -9,7 +9,7 @@ const local = vi.hoisted(() => ({
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: local.network }));
 vi.mock("@/lib/db/helpers/kvStore.js", () => ({ makeKv: () => ({
   get: async () => local.snapshot,
-  getAll: async () => ({}),
+  getAll: async () => local.prices,
   set: async (_, value) => { local.snapshot = value; },
 }) }));
 vi.mock("@/lib/db/repos/settingsRepo.js", () => ({ getSettings: async () => ({ nanoGptAutoSyncModels: local.auto }) }));
@@ -37,6 +37,7 @@ import { GET as dashboard } from "@/app/api/providers/[id]/models/route.js";
 import { buildModelsList } from "@/app/api/v1/models/route.js";
 import { buildModelGroups } from "@/shared/utils/selectableModels.js";
 import { getPricingForModel } from "@/lib/db/repos/pricingRepo.js";
+import { resolveRequestCost } from "@/lib/db/repos/usageRepo.js";
 
 const base = "https://api.nano-gpt.com/api/subscription/v1";
 const modelUrl = `${base}/models?detailed=true`;
@@ -63,6 +64,7 @@ let current, usage, rows, paidKey, wallet;
 beforeEach(() => {
   vi.clearAllMocks();
   local.auto = true;
+  local.prices = {};
   vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
   local.snapshot = null;
   local.includePaid = false;
@@ -75,6 +77,7 @@ beforeEach(() => {
     routing: { recommendedMode: "subscription", subscriptionQuotaAvailable: true } };
   rows = [{ id, name: "GLM", context_length: 1_000_000, max_output_tokens: 131072,
     capabilities: { vision: true, reasoning: true, tool_calling: true } }];
+  rows[0].pricing = { currency: "USD", unit: "per_million_tokens", prompt: 1, completion: 4 };
   local.network.mockImplementation(async (url, options) => {
     if (url === modelUrl) return rows === null ? new Response(null, { status: 503 }) : Response.json({ data: rows });
     if (url === `${general}/models?detailed=true`) return Response.json({ data: [
@@ -232,7 +235,38 @@ describe("NanoGPT Pay-As-You-Go", () => {
     expect(Number(listed.at(-1).pricing.input_cache_read)).toBeCloseTo(1e-7, 12);
     expect(await getPricingForModel("nanogpt-payg", paidId)).toMatchObject({ input: 2, output: 10, cached: 0.1, cache_creation: 2.5,
       long_context: { threshold: 272000, input: 4, output: 15 } });
+    expect(await getPricingForModel("nanogpt", paidId)).toMatchObject({ input: 2, output: 10 });
+    local.prices["nanogpt-payg"] = { [id]: { input: 3, output: 6 } };
+    expect(await getPricingForModel("nanogpt", id)).toEqual({ input: 3, output: 6 });
+    local.prices.nanogpt = { [id]: { input: 0, output: 0 } };
     expect(await getPricingForModel("nanogpt", id)).toEqual({ input: 0, output: 0 });
+  });
+
+  it("estimates M4 with cached tokens on a Pro-only account and preserves upstream cost", async () => {
+    const model = "minimax/minimax-m4";
+    rows = [{ id: model, name: "MiniMax M4", pricing: { currency: "USD", unit: "per_million_tokens",
+      prompt: 0.8, completion: 3.1, cacheReadInputPer1kTokens: 0.00005 } }];
+    const listed = (await buildModelsList(["llm"])).find(m => m.id === `nanogpt/${model}`);
+    expect(Number(listed.pricing.prompt)).toBeCloseTo(0.0000008, 12);
+    const tokens = { prompt_tokens: 1000, cached_tokens: 400, completion_tokens: 200 };
+    const result = await resolveRequestCost("nanogpt", model, tokens);
+    expect(result.costSource).toBe("estimate");
+    expect(result.cost).toBeCloseTo(0.00112, 10);
+    expect(await resolveRequestCost("nanogpt", model, { ...tokens, cost: 0 })).toEqual({ cost: 0, costSource: "upstream" });
+    expect(local.network.mock.calls.every(([url]) => url === modelUrl)).toBe(true);
+  });
+
+  it("matches a renamed model by its unique PAYG name without admitting a paid ID", async () => {
+    local.auto = false;
+    local.snapshot = { models: [{ id: "vendor/pro-route", name: "Example Text" }] };
+    rows = [{ id: "vendor/standard", name: "Example-Text", pricing: { currency: "USD", unit: "per_million_tokens", prompt: 1, completion: 4 } }];
+    await resolveNanoGptModels("nanogpt");
+    expect(await getPricingForModel("nanogpt", "vendor/pro-route")).toEqual({ input: 1, output: 4 });
+    expect((await dispatch("vendor/standard")).response.status).toBe(400);
+    rows.push({ ...rows[0], id: "other/conflicting" });
+    await resolveNanoGptModels("nanogpt-payg", { forceRefresh: true });
+    expect(await getPricingForModel("nanogpt", "vendor/pro-route")).toBeNull();
+    expect(await getPricingForModel("nanogpt", "minimax/minimax-m4:thinking")).toMatchObject({ input: 0.8, output: 3.1, cached: 0.05 });
   });
 
   it.each(["payg_only", null])("forces billing_mode: paygo on paid-only and included chats (key mode %s)", async (mode) => {

@@ -87,7 +87,7 @@ export async function handleSystemone(request) {
 
   const entry = REGISTRY.find((r) => r.id === provider || r.alias === provider);
   const acceptedAliases = new Set([provider, entry?.id, entry?.alias, entry?.uiAlias, ...(entry?.aliases || [])].filter(Boolean));
-  const customModel = (await getCustomModels()).find((c) =>
+  const customModel = provider !== "parallel" && (await getCustomModels()).find((c) =>
     c?.type === "systemone" && acceptedAliases.has(c.providerAlias) && c.id === model
   );
 
@@ -123,18 +123,19 @@ export async function handleSystemone(request) {
 
     log.info("AUTH", `\x1b[32mUsing ${provider} account: ${credentials.connectionName}\x1b[0m`);
 
-    const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+    const refreshedCredentials = credentials.id === "noauth" ? credentials : await checkAndRefreshToken(provider, credentials);
 
     const startedAt = Date.now();
     let result;
     try {
       result = await handleSystemoneCore({
         body,
+        signal: request.signal,
         modelInfo: { provider, model, upstreamModelId: customModel?.upstreamModelId },
         credentials: refreshedCredentials,
         log,
         onRequestSuccess: async () => {
-          await clearAccountError(credentials.connectionId, credentials, model);
+          if (credentials.connectionId) await clearAccountError(credentials.connectionId, credentials, model);
         }
       });
     } finally {
@@ -146,7 +147,7 @@ export async function handleSystemone(request) {
         status: result?.success ? "success" : String(result?.status || 502),
       });
     }
-    if (result.success) return result.response;
+    if (result.success || credentials.id === "noauth") return result.response;
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

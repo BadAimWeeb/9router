@@ -3,6 +3,7 @@ import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.j
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
 import { generateSessionId } from "../executors/opencode-zen.js";
+import { parallelDecisions, validateParallelQuestions } from "./parallelDecisions.js";
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"]);
 
@@ -17,6 +18,10 @@ export function validateSystemonePayload(body, provider, model, customPayloadSha
   if (!isPlainObject(body)) return "Invalid JSON body";
   if (body.state === undefined || body.state === null) return "Missing required field: state";
   const meta = provider && model ? getModelMeta(provider, model) : null;
+  if (provider === "parallel") {
+    if (meta?.kind !== "systemone" || meta.id !== model) return "Use parallel/web-decisions for Parallel Decisions";
+    return validateParallelQuestions(body);
+  }
   const shape = customPayloadShape || meta?.payloadShape || (meta ? "questions" : null);
   if (shape === "fields") return isPlainObject(body.fields) ? null : "Missing required field: fields";
   if (shape === "questions") return isPlainObject(body.questions) ? null : "Missing required field: questions";
@@ -67,10 +72,23 @@ export async function handleSystemoneCore({
   modelInfo,
   credentials,
   log,
+  signal,
   onRequestSuccess,
 }) {
   const { provider, model, upstreamModelId: customUpstreamModelId, payloadShape: customPayloadShape } = modelInfo;
   const cfg = PROVIDER_MEDIA[provider]?.systemoneConfig;
+  if (provider === "parallel") {
+    const error = validateSystemonePayload(body, provider, model);
+    if (error) return createErrorResult(HTTP_STATUS.BAD_REQUEST, error);
+    const result = await parallelDecisions(body, { timeoutMs: cfg.timeoutMs, signal, proxyOptions: credentials?.providerSpecificData });
+    if (!result.success) return result;
+    if (onRequestSuccess) await onRequestSuccess();
+    return {
+      success: true,
+      usage: { ...getSystemoneUsage(result.data.usage), cost: 0 },
+      response: Response.json({ ...result.data, model }, { headers: { "Access-Control-Allow-Origin": "*" } }),
+    };
+  }
   let targetUrl = buildSystemoneUrl(credentials?.providerSpecificData?.baseUrl, cfg);
   if (!targetUrl) {
     return createErrorResult(
