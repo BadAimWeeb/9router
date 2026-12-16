@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Badge, Input, Modal, Select } from "@/shared/components";
-import { AI_PROVIDERS } from "@/shared/constants/providers";
+import { AI_PROVIDERS, isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { nextConnectionName, planBulkAdd } from "@/shared/utils/bulkAdd";
 import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFields";
 import { parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
@@ -17,6 +17,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const NONE_PROXY_POOL_VALUE = "__none__";
   const isOllamaLocal = provider === "ollama-local";
   const isNanoGpt = NANO_GPT_PROVIDERS.includes(provider);
+  const isSystemone = isCustomSystemoneProvider(provider);
   const isCookie = authType === "cookie";
   const isXaiApiKey = provider === "xai" && !isCookie;
   const credentialLabel = isCookie ? "Cookie Value" : provider === "qoder" || provider === "qoder-cn" ? "Personal Access Token (PAT)" : "API Key";
@@ -430,6 +431,9 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             </div>
           </div>
         )}
+        {isSystemone && (
+          <p className="text-xs text-text-muted">Check uses GET /models. If the provider only supports /systemone, you can still save the key and test a decision model.</p>
+        )}
         {isXaiApiKey && (
           <p className="text-xs text-text-muted">
             Use a direct xAI API key from console.x.ai. This is separate from Grok Build OAuth.
@@ -455,10 +459,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         )}
         {validationResult && (
           <Badge variant={validationResult === "success" ? "success" : "error"}>
-            {validationResult === "success" ? "Valid" : "Invalid"}
+            {validationResult === "success" ? "Valid" : isSystemone ? "Check failed" : "Invalid"}
           </Badge>
         )}
-        {isNanoGpt && validationResult === "failed" && validationError && (
+        {(isNanoGpt || isSystemone) && validationResult === "failed" && validationError && (
           <p className="text-xs text-red-500 break-words">{validationError}</p>
         )}
         {error && (

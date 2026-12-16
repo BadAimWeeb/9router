@@ -1774,6 +1774,37 @@ curl "$NINEROUTER_URL/v1/web/fetch" -H "Authorization: Bearer $NINEROUTER_API_KE
   -H 'Content-Type: application/json' -d '{"model":"jina-reader-free","url":"https://example.com","format":"markdown"}'
 ```
 
+### Sail Research and Inference.net
+
+Add **Sail Research** or **Inference.net** under Providers using a project API key. Both support Chat Completions, Messages and Responses. Use the full model ID, including the model owner's namespace for Sail: `sail/zai-org/GLM-5.3` or `inference-net/deepseek-v4.1-flash-1017`. Model availability depends on your account. Connection tests use `GET /v1/models` rather than generating text.
+
+**[Sail service tiers](https://docs.sailresearch.com/service-tiers)** are per request. Read `service_tiers` and `pricing_by_tier` on each model from `GET /v1/models` (foreground) or `GET /v1/models/async` (background). Prices are USD per token. For an individual model, use `GET /v1/models/info?id=sail/zai-org/GLM-5.3&kind=async`. The foreground list also reports `background_service_tiers` and omits Flex-only models.
+
+| Request | Tiers | First-turn queue |
+|---|---|---|
+| Foreground Chat, Messages or Responses | `asap` (usual default), `balanced` | No queue for ASAP; up to 5 minutes for Balanced |
+| Background Responses | `balanced`, `flex` on supported models | Up to 1 hour for Flex |
+
+To use Balanced, set `"service_tier":"balanced"` in the request body. To queue a Flex job, submit an authenticated `POST /v1/responses` with a 9Router key. For keys with quotas, enable **Allow async jobs with quotas** first.
+
+```json
+{"model":"sail/Qwen/Qwen3.6-35B-A3B","input":"Summarize these notes...","background":true,"service_tier":"flex"}
+```
+
+Poll `GET /v1/responses/{id}` with the same 9Router key and the gateway ID returned on submission. Save the completed output when you receive it: [Sail may expire it after 10 minutes](https://docs.sailresearch.com/api-reference/responses-api/retrieve-a-response). Sail background jobs do not support streaming, cancellation, deletion or stored continuations through this endpoint.
+
+### Custom System One endpoints
+
+Under **Media Providers → System One**, add a custom provider, choose a unique prefix and enter its API root (for example `https://host.example/v1`) or full `/systemone` endpoint. Add a Bearer key and your provider's decision model ID. The optional key test checks `/models`; if the provider does not list models, save the key and test the model itself. For [Inference.net System One](https://inference.net/docs/api/system-one), use the built-in provider and add a decision ID available to your account. Regular chat model IDs cannot answer decision requests.
+
+For a provider using prefix `scorer` and a registered model `rank`, send this to `POST /v1/systemone`:
+
+```json
+{"model":"scorer/rank","state":"I was charged twice.","questions":{"billing":{"type":"noul","instructions":"Is this a billing request?"}}}
+```
+
+Decision models are listed under `GET /v1/models/systemone`, not the chat catalog. Smart routing requires a model that accepts `choice` questions; selecting one sends prompt context to that provider.
+
 ### Parallel Decisions via System One
 
 Select **Media Providers → System One → Parallel** or use `parallel/web-decisions` directly. This built-in model uses the anonymous `web_decisions` MCP tool. No Parallel key or model configuration is required. **Only send public information:** Parallel uses the state and questions for web research. This also applies if you explicitly choose this model for smart routing, which shares prompt context.

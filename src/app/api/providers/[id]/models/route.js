@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { getProviderConnectionById } from "@/models";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { GEMINI_CONFIG, ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
 import { refreshGoogleToken, refreshCodexToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveOllamaLocalHost } from "open-sse/config/providers.js";
@@ -19,6 +19,8 @@ import { NOUS_MODELS_URL, normalizeNousModels } from "open-sse/services/nous.js"
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { getModelMeta } from "open-sse/config/providerModels.js";
+import { sailTierInfo } from "open-sse/config/sail.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
@@ -364,6 +366,8 @@ const PROVIDER_MODELS_CONFIG = {
     }
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
+  sail: createOpenAIModelsConfig("https://api.sailresearch.com/v1/models"),
+  "inference-net": createOpenAIModelsConfig("https://api.inference.net/v1/models"),
   openrouter: {
     customResolver: async (_connection, kind) => {
       if (kind === "stt") return { models: await resolveOpenRouterTranscriptionModels() };
@@ -708,7 +712,7 @@ const PROVIDER_MODELS_CONFIG = {
 };
 
 async function fetchProviderModels(connection, kind = null) {
-    if (isOpenAICompatibleProvider(connection.provider)) {
+    if (isOpenAICompatibleProvider(connection.provider) || isCustomSystemoneProvider(connection.provider)) {
       const baseUrl = connection.providerSpecificData?.baseUrl;
       if (!baseUrl) {
         return NextResponse.json({ error: "No base URL configured for OpenAI compatible provider" }, { status: 400 });
@@ -833,7 +837,9 @@ async function fetchProviderModels(connection, kind = null) {
       fetchOptions.body = JSON.stringify(config.body);
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = connection.provider === "sail" || connection.provider === "inference-net"
+      ? await proxyAwareFetch(url, fetchOptions, await resolveConnectionProxyConfig(connection.providerSpecificData || {}))
+      : await fetch(url, fetchOptions);
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -845,7 +851,19 @@ async function fetchProviderModels(connection, kind = null) {
     }
 
     const data = await response.json();
-    const models = config.parseResponse(data);
+    let models = config.parseResponse(data);
+    if (connection.provider === "sail") {
+      models = models.flatMap(model => {
+        const meta = getModelMeta("sail", model.id);
+        if (meta?.kind === "async" && kind !== "async") return [];
+        return meta ? [{ ...model, ...sailTierInfo(meta, kind === "async") }] : [model];
+      });
+    } else if (connection.provider === "inference-net") {
+      models = models.filter(model => {
+        const decision = model.kind === "systemone" || model.supported_endpoints?.includes("systemone");
+        return kind === "systemone" ? decision : !decision;
+      });
+    }
 
     return NextResponse.json({
       provider: connection.provider,
@@ -870,7 +888,9 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    const requested = new URL(request.url).searchParams.get("kind");
+    const kind = requested === "stt" || (requested === "systemone" && connection.provider === "inference-net") ||
+      (requested === "async" && connection.provider === "sail") ? requested : null;
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const catalog = await resolveNanoGptModels(connection.provider, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

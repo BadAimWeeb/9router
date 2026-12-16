@@ -1,3 +1,4 @@
+import { sailForegroundTier } from "../config/sail.js";
 import { translateResponse, initState } from "../translator/index.js";
 import { FORMATS } from "../translator/formats.js";
 import { PROVIDERS } from "../config/providers.js";
@@ -83,6 +84,7 @@ export function createSSEStream(options = {}) {
 
   const resolveCost = async (costBasis) => {
     if (!costBasis || typeof costBasis !== "object") return null;
+    if (provider === "sail") costBasis.service_tier ??= sailForegroundTier(body);
     const reportedCost = getValidUsageCost(costBasis);
     if (reportedCost !== null) {
       return {
@@ -152,6 +154,7 @@ export function createSSEStream(options = {}) {
 
     const isPassthrough = mode === STREAM_MODE.PASSTHROUGH;
     let finalUsage = isPassthrough ? usage : state?.usage;
+    if (provider === "sail" && finalUsage) finalUsage.service_tier ??= sailForegroundTier(body);
 
     if (!hasValidUsage(finalUsage) && totalContentLength > 0) {
       finalUsage = estimateUsage(body, totalContentLength, isPassthrough ? FORMATS.OPENAI : sourceFormat);

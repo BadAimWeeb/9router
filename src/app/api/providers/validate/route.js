@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ACCEPT_ENCODING } from "open-sse/utils/zstdCompat.js";
 import { getProviderNodeById } from "@/models";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider, AI_PROVIDERS } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider, isCustomSystemoneProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, resolveXiaomiTokenplanBaseUrl, PROVIDERS } from "open-sse/config/providers.js";
 import { openaiToCommandCodeRequest } from "open-sse/translator/request/openai-to-commandcode.js";
@@ -125,7 +125,7 @@ export async function POST(request) {
         if (configError) return NextResponse.json({ valid: false, error: configError }, { status: 400 });
         return NextResponse.json(await testAlibabaKey(provider, apiKey, proxyAwareFetch, providerSpecificData));
       }
-      if (isOpenAICompatibleProvider(provider)) {
+      if (isOpenAICompatibleProvider(provider) || isCustomSystemoneProvider(provider)) {
         const node = await getProviderNodeById(provider);
         if (!node) {
           return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
@@ -137,7 +137,8 @@ export async function POST(request) {
         isValid = res.ok;
         return NextResponse.json({
           valid: isValid,
-          error: isValid ? null : "Invalid API key",
+          error: isValid ? null : isCustomSystemoneProvider(provider) && res.status === 404
+            ? "No /models endpoint. Save without validation and test a decision model instead." : "Invalid API key",
         });
       }
 
@@ -454,6 +455,8 @@ export async function POST(request) {
         case "synthetic":
         case "xiaomi-mimo":
         case "xiaomi-tokenplan":
+        case "sail":
+        case "inference-net":
         case "nvidia": {
           const endpoints = {
             ...Object.fromEntries(

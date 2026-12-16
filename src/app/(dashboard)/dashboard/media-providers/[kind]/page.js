@@ -3,9 +3,9 @@
 import { useParams, notFound, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Card, Badge, Button, Toggle, AddCustomEmbeddingModal } from "@/shared/components";
+import { Card, Badge, Button, Toggle, CustomMediaProviderModal } from "@/shared/components";
 import ProviderIcon from "@/shared/components/ProviderIcon";
-import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS, getProvidersByKind, resolveProviderId } from "@/shared/constants/providers";
+import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS, getProvidersByKind } from "@/shared/constants/providers";
 
 // Kinds that support combos (currently disabled for image/tts — temporarily hidden).
 // webSearch/webFetch handled by /web page.
@@ -60,7 +60,7 @@ function MediaProviderCard({ provider, kind, connections, isCustom, onToggle }) 
               style={{ backgroundColor: `${provider.color?.length > 7 ? provider.color : (provider.color ?? "#888") + "15"}` }}
             >
               <ProviderIcon
-                src={`/providers/${provider.id}.png`}
+                src={isCustom ? undefined : `/providers/${provider.id}.png`}
                 alt={provider.name}
                 size={30}
                 className="object-contain rounded-lg max-w-[30px] max-h-[30px]"
@@ -143,7 +143,7 @@ export default function MediaProviderKindPage() {
   const [connections, setConnections] = useState([]);
   const [customNodes, setCustomNodes] = useState([]);
   const [combos, setCombos] = useState([]);
-  const [showAddCustomEmbedding, setShowAddCustomEmbedding] = useState(false);
+  const [showAddCustom, setShowAddCustom] = useState(false);
 
   // webSearch/webFetch listing pages are merged into /web
   useEffect(() => {
@@ -153,7 +153,7 @@ export default function MediaProviderKindPage() {
   }, [kind, router]);
 
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
-  const isEmbedding = kind === "embedding";
+  const supportsCustom = kind === "embedding" || kind === "systemone";
   const supportsCombo = COMBO_KINDS.has(kind);
 
   useEffect(() => {
@@ -162,10 +162,10 @@ export default function MediaProviderKindPage() {
       .then((r) => r.json())
       .then((d) => setConnections(d.connections || []))
       .catch(() => {});
-    if (isEmbedding) {
+    if (supportsCustom) {
       fetch("/api/provider-nodes", { cache: "no-store" })
         .then((r) => r.json())
-        .then((d) => setCustomNodes((d.nodes || []).filter((n) => n.type === "custom-embedding")))
+        .then((d) => setCustomNodes(d.nodes || []))
         .catch(() => {});
     }
     if (supportsCombo) {
@@ -174,7 +174,7 @@ export default function MediaProviderKindPage() {
         .then((d) => setCombos(d.combos || []))
         .catch(() => {});
     }
-  }, [isEmbedding, supportsCombo, kindConfig]);
+  }, [supportsCustom, supportsCombo, kindConfig]);
 
   if (!kindConfig) return notFound();
 
@@ -182,14 +182,12 @@ export default function MediaProviderKindPage() {
   const kindCombos = combos.filter((c) => c.kind === kind);
 
   // Map custom nodes to MediaProviderCard shape
-  const customProviders = customNodes.map((n) => ({
+  const customProviders = customNodes.filter((node) => node.type === `custom-${kind}`).map((n) => ({
     id: n.id,
-    name: n.name || "Custom Embedding",
+    name: n.name || `Custom ${kindConfig.label}`,
     color: "#6366F1",
-    textIcon: "CE",
+    textIcon: kind === "systemone" ? "S1" : "CE",
   }));
-
-  const allProviders = [...providers, ...customProviders];
 
   const handleToggleProvider = async (providerId, newActive) => {
     const providerConns = connections.filter((c) => c.provider === providerId);
@@ -234,14 +232,14 @@ export default function MediaProviderKindPage() {
           Submit asynchronous requests using your existing provider connections. Changes to these connections also affect other services using the same provider.
         </p>
       )}
-      {(isEmbedding || supportsCombo) && (
+      {(supportsCustom || supportsCombo) && (
         <div className="flex items-center justify-end gap-2">
           {supportsCombo && (
             <Button size="sm" icon="add" onClick={handleCreateCombo}>Create Combo</Button>
           )}
-          {isEmbedding && (
-            <Button size="sm" icon="add" onClick={() => setShowAddCustomEmbedding(true)}>
-              Add Custom Embedding
+          {supportsCustom && (
+            <Button size="sm" icon="add" onClick={() => setShowAddCustom(true)}>
+              Add Custom {kindConfig.label}
             </Button>
           )}
         </div>
@@ -251,7 +249,7 @@ export default function MediaProviderKindPage() {
         <ComboList combos={kindCombos} />
       )}
 
-      {allProviders.length === 0 ? (
+      {providers.length === 0 && customProviders.length === 0 ? (
         <div className="text-center py-12 border border-dashed border-border rounded-xl text-text-muted text-sm">
           No providers support <strong>{kindConfig.label}</strong> yet.
         </div>
@@ -279,13 +277,14 @@ export default function MediaProviderKindPage() {
         </div>
       )}
 
-      {isEmbedding && (
-        <AddCustomEmbeddingModal
-          isOpen={showAddCustomEmbedding}
-          onClose={() => setShowAddCustomEmbedding(false)}
+      {supportsCustom && (
+        <CustomMediaProviderModal
+          kind={kind}
+          isOpen={showAddCustom}
+          onClose={() => setShowAddCustom(false)}
           onCreated={(node) => {
             setCustomNodes((prev) => [...prev, node]);
-            setShowAddCustomEmbedding(false);
+            setShowAddCustom(false);
           }}
         />
       )}

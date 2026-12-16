@@ -118,6 +118,7 @@ export function getThinkingLevels(provider, model) {
   if (provider === "grok-cli") return supportsGrokCliReasoningEffort(String(model || "").replace(/\([^()]+\)\s*$/, "")) ? ["low", "medium", "high", "xhigh"] : null;
   const caps = getCapabilitiesForModel(provider, model);
   if (!caps.reasoning) return null;
+  if (Array.isArray(caps.reasoningEfforts)) return caps.reasoningEfforts;
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
   const modelLevels = provider === "codex"
     ? getProviderModels("cx").find((entry) => entry.id === baseId)?.thinkingLevels

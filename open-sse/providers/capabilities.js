@@ -41,6 +41,8 @@
 import { matchPattern } from "./pricing.js";
 import { looksLikeVisionModel } from "./visionPatterns.js";
 import cohere from "./registry/cohere.js";
+import sail from "./registry/sail.js";
+import inferenceNet from "./registry/inference-net.js";
 
 /**
  * Safe floor — every resolved result is merged over this so consumers
@@ -279,6 +281,8 @@ export const PROVIDER_CAPABILITIES = {
     "gpt-6.2-astra": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
     "gpt-6.3-astra": { vision: true, audioInput: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
   },
+  sail: Object.fromEntries(sail.models.map(model => [model.id, model.capabilities])),
+  "inference-net": Object.fromEntries(inferenceNet.models.map(model => [model.id, model.capabilities])),
   cohere: Object.fromEntries(cohere.models.map(model => [model.id, {
     ...model.capabilities,
     thinkingFormat: "openai",

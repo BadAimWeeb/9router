@@ -6,7 +6,7 @@ import { Card, Button, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBad
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
-import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
+import { resolveProviderId, AI_PROVIDERS, isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { translate } from "@/i18n/runtime";
 
 // Capacity adapter: global fallback pools of models per input-modality capability.
@@ -662,7 +662,8 @@ function getRouterModelStatus(routerModel, activeProviders) {
     : "oc/jev-1.13-free";
   const slashIdx = effectiveModel.indexOf("/");
   const prefix = slashIdx !== -1 ? effectiveModel.slice(0, slashIdx) : effectiveModel;
-  const providerId = resolveProviderId(prefix);
+  const customConnection = activeProviders.find((connection) => isCustomSystemoneProvider(connection.provider) && connection.providerSpecificData?.prefix === prefix);
+  const providerId = customConnection?.provider || resolveProviderId(prefix);
   const providerDef = AI_PROVIDERS[providerId];
   const isNoAuth = !!providerDef?.noAuth;
 
@@ -675,7 +676,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
     return { ready: true, label: "Connected", providerId };
   }
 
-  return { ready: false, label: "Not configured", providerId };
+  return { ready: false, label: "Not configured", providerId: providerDef ? providerId : null };
 }
 
 function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, globalStrategy, onSetStrategy, selected = false, onToggleSelect }) {
@@ -784,7 +785,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                     <span className="inline-flex items-center gap-1">
                       <Badge variant="error" size="sm" dot>{routerStatus.label}</Badge>
                       <Link
-                        href={`/dashboard/media-providers/systemone/${routerStatus.providerId}`}
+                        href={routerStatus.providerId ? `/dashboard/media-providers/systemone/${routerStatus.providerId}` : "/dashboard/media-providers/systemone"}
                         className="text-[10px] text-primary hover:underline font-medium"
                         title="Configure in Media Providers"
                       >
