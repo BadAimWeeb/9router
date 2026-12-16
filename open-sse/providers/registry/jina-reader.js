@@ -8,6 +8,7 @@ export default {
     textIcon: "JR",
     website: "https://jina.ai/reader",
     notice: {
+      text: "New Jina keys receive a one-time token grant, shared between Reader and Search. Search costs at least 10,000 tokens per request.",
       apiKeyUrl: "https://jina.ai/?sui=apikey"
     }
   },
@@ -37,7 +38,6 @@ export default {
     authType: "apikey",
     authHeader: "bearer",
     costPerQuery: 0,
-    freeMonthlyQuota: 1000000,
     formats: [
       "markdown",
       "text",

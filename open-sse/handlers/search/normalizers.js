@@ -5,7 +5,7 @@
  */
 
 /** Build a unified SearchResult object. */
-function makeResult(providerId, item, idx, now) {
+export function makeResult(providerId, item, idx, now) {
   const url = item.url || "";
   return {
     title: item.title || "",

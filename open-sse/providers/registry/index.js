@@ -159,6 +159,15 @@ import pollinations from "./pollinations.js";
 import nanogpt from "./nanogpt.js";
 import nanogptPayg from "./nanogpt-payg.js";
 import parallel from "./parallel.js";
+import exaMcp from "./exa-mcp.js";
+import hackernews from "./hackernews.js";
+import keenable from "./keenable.js";
+import keenableApi from "./keenable-api.js";
+import sofya from "./sofya.js";
+import firecrawlFree from "./firecrawl-free.js";
+import jinaReaderFree from "./jina-reader-free.js";
+import duckduckgo from "./duckduckgo.js";
+import startpage from "./startpage.js";
 export default [
   p0,
   p1,
@@ -318,4 +327,13 @@ export default [
   nanogpt,
   nanogptPayg,
   parallel,
+  exaMcp,
+  hackernews,
+  keenable,
+  keenableApi,
+  sofya,
+  firecrawlFree,
+  jinaReaderFree,
+  duckduckgo,
+  startpage,
 ];

@@ -56,14 +56,14 @@ export const SKILLS = [
   {
     id: "9router-web-search",
     name: "Web Search",
-    description: "Web and X search via Parallel / Tavily / Exa / Brave / Serper / SearXNG / Google PSE / You.com / Xquik.",
+    description: "Web and X search, including anonymous Exa MCP, Keenable, DuckDuckGo, Hacker News, Firecrawl, Startpage and Parallel.",
     endpoint: "/v1/search",
     icon: "search",
   },
   {
     id: "9router-web-fetch",
     name: "Web Fetch",
-    description: "URL → markdown / text / HTML via Parallel, Firecrawl, Jina, Tavily, Exa.",
+    description: "URL to Markdown, text or HTML via Parallel, Firecrawl, Jina, Keenable, Sofya, Tavily and Exa.",
     endpoint: "/v1/web/fetch",
     icon: "language",
   },

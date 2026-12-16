@@ -213,6 +213,8 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, b
       provider: resolvedProvider.id,
       providerConfig,
       credentials: refreshedCredentials,
+      signal: request.signal,
+      proxyOptions: refreshedCredentials.providerSpecificData,
       log,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
@@ -232,6 +234,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, b
       });
     }
 
+    if (result.status === 499) return errorResponse(499, result.error);
     const { shouldFallback } = await markAccountUnavailable(
       credentials.connectionId,
       result.status,
@@ -248,6 +251,7 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, b
       continue;
     }
 
-    return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Fetch failed");
+    return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Fetch failed",
+      result.retryAfter ? { "Retry-After": result.retryAfter } : null);
   }
 }
