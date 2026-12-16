@@ -1,3 +1,14 @@
+# v0.6.4-beta.1 (2026-12-15)
+
+## Privacy
+- Removed Google Analytics from all pages, including the login screen and dashboard.
+
+## Upstream v0.6.3
+- Edit model access alongside key details. Changes take effect only on Save. Model groups and provider wildcards remain available, and budgets stay under Manage key quotas.
+- Use named prompt presets with example conversations or override the prompt per key. Claude Code can use a separate compaction model when the key allows both models.
+- Track concurrent requests in the live usage view and sort grouped rows by displayed totals. Accounts with the same name remain separate.
+- Model tests select an allowed API key, including for extended-context variants. The dashboard loads a smaller icon font that includes fork-specific controls.
+
 # v0.6.3-beta.8 (2026-12-15)
 
 ## Keys, quotas and billing
