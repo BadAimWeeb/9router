@@ -118,6 +118,10 @@ console.log(data.title, data.content.length);
 | Provider | Auth | Best for |
 |---|---|---|
 | `parallel` | None | Public pages as Markdown; anonymous rate limits apply |
+| `exa-mcp`, `keenable` | None | Markdown; use `exa` or `keenable-api` for keyed requests |
+| `firecrawl-free` | None | Markdown or HTML; shared daily limits |
+| `jina-reader-free` | None | Markdown, text or HTML; shared per-IP limits |
+| `sofya` | Bearer | Markdown; one credit per successful page |
 | `firecrawl` | Bearer | JS-rendered pages, `format=markdown/html` |
 | `jina-reader` | Bearer (optional) | Free tier (~1M chars/mo); fastest plain markdown |
 | `tavily` | Bearer | Bulk extract; returns `raw_content` |

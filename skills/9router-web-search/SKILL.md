@@ -117,6 +117,11 @@ All accept `query` + `max_results`. Optional fields vary:
 | `searchapi` | country, language, pagination | — |
 | `youcom` | country, language, time_range, domain_filter, full_page | — |
 | `parallel` | `web` only; default 5, up to 10 results; `offset` 0–9 | Anonymous, no Parallel key |
+| `exa-mcp`, `keenable` | Web snippets | Anonymous; distinct from keyed `exa`, `keenable-api` |
+| `firecrawl-free` | Web or news, no page scraping | Anonymous; use `firecrawl` for keyed access |
+| `hackernews` | Hacker News stories and comments | Anonymous Algolia search |
+| `duckduckgo`, `startpage` | Public HTML search | Anonymous; stop on challenge or HTTP 429 |
+| `sofya`, `jina-reader` | Web snippets; Sofya also supports news | API key required; check available credits |
 | `searxng` | language, time_range | Self-hosted, **noAuth** |
 | `jina-reader` | country, language, domain_filter (include only), news | Needs a Jina key; each search spends Jina tokens (see Jina's pricing) |
 | `xquik` | X/Twitter search operators, language, cursor pagination | `queryType: Latest/Top`, `cursor` (options) |

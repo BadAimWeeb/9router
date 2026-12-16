@@ -1,0 +1,28 @@
+export default {
+  id: "hackernews",
+  alias: "hackernews",
+  display: {
+    name: "Hacker News",
+    icon: "forum",
+    color: "#FF6600",
+    textIcon: "HN",
+    website: "https://hn.algolia.com/api",
+    notice: { text: "Search Hacker News stories and comments through Algolia without an API key. Results link to the discussion, not the submitted page." },
+  },
+  category: "freeTier",
+  authType: "none",
+  noAuth: true,
+  serviceKinds: ["webSearch"],
+  searchConfig: {
+    baseUrl: "https://hn.algolia.com/api/v1/search",
+    method: "GET",
+    authType: "none",
+    authHeader: "none",
+    costPerQuery: 0,
+    searchTypes: ["web"],
+    params: ["query", "search_type", "max_results", "offset"],
+    defaultMaxResults: 5,
+    maxMaxResults: 30,
+    timeoutMs: 15000,
+  },
+};

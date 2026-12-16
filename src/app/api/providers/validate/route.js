@@ -9,6 +9,7 @@ import { buildCommandCodeHeaders } from "open-sse/shared/commandCodeHeaders.js";
 import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
+import { probeWebKey } from "open-sse/services/webKeyProbe.js";
 import {
   createNousApiKeyProbe,
   getNousApiKeyValidationError,
@@ -270,6 +271,8 @@ export async function POST(request) {
       }
 
       // Generic probe for webSearch/webFetch providers (config-driven)
+      const webConfig = AI_PROVIDERS[provider]?.searchConfig;
+      if (webConfig?.validateMethod === "GET") return NextResponse.json(await probeWebKey(webConfig, apiKey));
       const webResult = await probeWebProvider(provider, apiKey);
       if (webResult !== null) {
         return NextResponse.json({

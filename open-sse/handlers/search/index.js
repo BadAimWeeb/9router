@@ -8,7 +8,8 @@
  */
 
 import { buildSearchRequest } from "./callers.js";
-import { normalizeSearchResponse } from "./normalizers.js";
+import { makeResult, normalizeSearchResponse } from "./normalizers.js";
+import { webAdapters } from "../web/index.js";
 import { handleChatSearch } from "./chatSearch.js";
 import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
 import { callParallelTool } from "../parallelMcp.js";
@@ -82,7 +83,8 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
     return { success: false, status: 401, error: `No credentials for provider: ${provider.id}` };
   }
 
-  if (provider.id === "parallel" && body.max_results != null && (!Number.isInteger(body.max_results) || body.max_results < 1)) {
+  const search = webAdapters.get(provider.id)?.search;
+  if ((search || provider.id === "parallel") && body.max_results != null && (!Number.isSafeInteger(body.max_results) || body.max_results < 1)) {
     return { success: false, status: 400, error: "max_results must be a positive integer" };
   }
 
@@ -103,7 +105,18 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
 
   let url, init;
   try {
-    ({ url, init } = buildSearchRequest({ id: provider.id, ...providerConfig }, params));
+    if (search) {
+      if (!providerConfig.searchTypes.includes(params.searchType)) throw new Error("Unsupported search_type");
+      if (params.offset != null && (!Number.isSafeInteger(params.offset) || params.offset < 0)) throw new Error("Invalid search offset");
+      if ((params.offset ?? 0) + params.maxResults > providerConfig.maxMaxResults) {
+        throw new Error(`offset + max_results cannot exceed ${providerConfig.maxMaxResults}`);
+      }
+      for (const field of ["country", "language", "time_range", "domain_filter", "content_options"]) {
+        if (body[field] != null && !providerConfig.params.includes(field)) throw new Error(`Unsupported search parameter: ${field}`);
+      }
+    } else {
+      ({ url, init } = buildSearchRequest({ id: provider.id, ...providerConfig }, params));
+    }
   } catch (err) {
     return { success: false, status: 400, error: err?.message || `Invalid request for ${provider.id}` };
   }
@@ -116,8 +129,19 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   log?.info?.("SEARCH", `${provider.id} | "${params.query.slice(0, 80)}" | type=${params.searchType}`);
 
   try {
-    let data;
-    if (provider.id === "parallel") {
+    let data, normalized;
+    if (search) {
+      const offset = params.offset ?? 0;
+      const result = await search({ ...params, offset, providerConfig, timeoutMs: timeout, signal, proxyOptions,
+        apiKey: providerConfig.authType === "none" ? undefined : token });
+      if (!result.success) return result;
+      const now = new Date().toISOString();
+      normalized = {
+        creditsUsed: result.data.creditsUsed,
+        results: result.data.results.map((item, idx) => makeResult(provider.id, item, idx + offset, now)),
+        totalResults: result.data.totalResults ?? null,
+      };
+    } else if (provider.id === "parallel") {
       const result = await callParallelTool({ url, init }, { timeoutMs: timeout, signal, proxyOptions });
       if (!result.success) return result;
       data = result.data;
@@ -138,7 +162,7 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
       }
       data = await resp.json();
     }
-    const normalized = normalizeSearchResponse(provider.id, data, params.query, params.searchType);
+    normalized ??= normalizeSearchResponse(provider.id, data, params.query, params.searchType);
     // Anonymous Parallel returns one ranked set; TinyFish has fixed 10-result pages.
     const pageOffset = provider.id === "parallel" ? (params.offset ?? 0)
       : provider.id === "tinyfish" && Number.isInteger(params.offset) && params.offset > 0 ? params.offset % 10 : 0;
@@ -148,6 +172,7 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
       queries_used: 1,
       search_cost_usd: providerConfig.costPerQuery ?? null,
     };
+    if (Number.isFinite(normalized.creditsUsed)) usage.provider_credits_used = normalized.creditsUsed;
     if (Number.isFinite(providerConfig.creditsPerResult)) {
       usage.provider_credits_used = results.length * providerConfig.creditsPerResult;
     }
@@ -166,6 +191,7 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
       }
     };
   } catch (err) {
+    if (search) return { success: false, status: 502, error: `Invalid ${provider.id} search response` };
     clearTimeout(timer);
     const isTimeout = err.name === "AbortError";
     const status = isTimeout ? 504 : 502;

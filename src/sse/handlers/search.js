@@ -154,7 +154,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       providerConfig,
       credentials: null,
       signal: request.signal,
-      proxyOptions: providerConfig?.mode === "MCP" ? await resolveNoAuthProxy(providerId, settings) : undefined,
+      proxyOptions: await resolveNoAuthProxy(providerId, settings),
       log
     });
     if (result.success) await record();
@@ -218,6 +218,8 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       provider: resolvedProvider,
       providerConfig,
       credentials: refreshedCredentials,
+      signal: request.signal,
+      proxyOptions: refreshedCredentials.providerSpecificData,
       log,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
@@ -237,6 +239,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       return result.response;
     }
 
+    if (result.status === 499) return result.response;
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, credentialProviderId, searchLockKey);
 
     if (shouldFallback) {

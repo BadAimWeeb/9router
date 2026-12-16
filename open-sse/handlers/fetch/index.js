@@ -3,6 +3,7 @@ import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import firecrawl from "../../providers/registry/firecrawl.js";
 import { assertPublicUrl } from "../../../src/shared/utils/ssrfGuard.js";
 import { callParallelTool, parallelToolRequest } from "../parallelMcp.js";
+import { webAdapters } from "../web/index.js";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_FORMAT = "markdown";
@@ -119,8 +120,10 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
   const startedAt = Date.now();
 
   try {
-    if (provider === "parallel") {
-      return await runParallel({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions });
+    const fetchPage = webAdapters.get(provider)?.fetchPage;
+    if (provider === "parallel" || fetchPage) {
+      return await runWebFetch({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions,
+        provider, providerConfig, fetchPage, apiKey: providerConfig?.authType === "none" ? undefined : apiKey });
     }
     if (provider === "firecrawl") {
       return await runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
@@ -156,7 +159,7 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
   }
 }
 
-async function runParallel({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions }) {
+async function runWebFetch({ url, fmt, timeoutMs, maxCharacters, startedAt, signal, proxyOptions, provider, providerConfig, fetchPage, apiKey }) {
   if (maxCharacters != null && (!Number.isSafeInteger(maxCharacters) || maxCharacters < 0)) {
     return { success: false, status: 400, error: "max_characters must be a non-negative integer" };
   }
@@ -165,12 +168,24 @@ async function runParallel({ url, fmt, timeoutMs, maxCharacters, startedAt, sign
     target = new URL(url);
     assertPublicUrl(url); // The REST handler also checks DNS before dispatch.
   } catch {
-    return { success: false, status: 400, error: "Parallel requires a public URL" };
+    return { success: false, status: 400, error: "Fetch requires a public URL" };
   }
   if (!["https:", "http:"].includes(target.protocol) || target.username || target.password) {
-    return { success: false, status: 400, error: "Parallel requires an HTTP(S) URL without credentials" };
+    return { success: false, status: 400, error: "Fetch requires an HTTP(S) URL without credentials" };
   }
   target.hash = "";
+  if (fetchPage) {
+    if (providerConfig.authType !== "none" && !apiKey) return { success: false, status: 401, error: "Missing provider key" };
+    const limit = Math.min(maxCharacters || Infinity, providerConfig.maxCharacters || Infinity);
+    const result = await fetchPage({ url: target.href, format: fmt, maxCharacters: Number.isFinite(limit) ? limit : undefined,
+      apiKey, providerConfig, timeoutMs, signal, proxyOptions });
+    if (!result.success) return result;
+    const duration = Date.now() - startedAt;
+    const data = buildData({ provider, url, title: result.data.title, format: fmt, text: truncate(result.data.text, limit),
+      costUsd: providerConfig.costPerQuery, responseMs: duration, upstreamMs: duration });
+    data.metadata.published_at = result.data.published_at || null;
+    return { success: true, data };
+  }
   const request = parallelToolRequest("web_fetch", { urls: [target.href], full_content: true });
   const result = await callParallelTool(request, { timeoutMs, signal, proxyOptions });
   if (!result.success) return result;
