@@ -1,3 +1,14 @@
+# v0.6.4-beta.2 (2026-12-16)
+
+## Providers and background inference
+- Added Sail Research and Inference.net for Chat Completions, Messages and Responses, with model capabilities and pricing.
+- Sail clients can discover ASAP and Balanced pricing in `/v1/models` and background tiers in `/v1/models/async`. Submit Flex jobs to `/v1/responses` with `background: true` and poll by response ID.
+- Add custom System One endpoints under Media Providers or register an Inference.net decision model. Decision models work with Smart Router and stay separate from the chat catalog.
+
+## Parallel search
+- Added a separate Parallel API connection for authenticated search modes. Anonymous Parallel stays free and never upgrades to paid access automatically.
+- Use `/v1/search` with `search_type` set to `images`, `verticals` or `vertical` to find images, discover structured sources or query a source directly.
+
 # v0.6.4-beta.1 (2026-12-15)
 
 ## Privacy
