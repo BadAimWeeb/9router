@@ -1,3 +1,12 @@
+# v0.6.4-beta.3 (2026-12-16)
+
+## Sail Research and Inference.net
+- Added Batch API support for both providers. Sail batches run on the Flex tier; Inference.net batches use file upload and are estimated at the documented 25% discount when no cost is reported.
+- Added Inference.net embeddings and completed System One decision support, including account-specific model discovery.
+- Added quota tracking: Sail shows organization credit and spend, and Inference Pass shows allowance windows, resets and overage. Prepaid Inference.net balances are only available in the provider's billing dashboard.
+- Custom models can now be added to both providers alongside automatic model discovery.
+- Added provider logos.
+
 # v0.6.4-beta.2 (2026-12-16)
 
 ## Providers and background inference
