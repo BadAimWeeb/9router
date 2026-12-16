@@ -48,11 +48,15 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
   const safeProviderAlias = customAlias || (resolvedId === providerId ? providerAlias : providerId);
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
   const parallelDecision = providerId === "parallel" && kind === "systemone";
+  const inferenceDecision = providerId === "inference-net" && kind === "systemone";
   const exConfig = parallelDecision ? {
     ...KIND_EXAMPLE_CONFIG.systemone,
     defaultInput: "IANA example domains: example.com",
     inputPlaceholder: "Public entity or topic to research",
     defaultResponse: JSON.stringify({ mode: "fast", answers: { reserved: { type: "noul", noul: 0.98 } } }, null, 2),
+  } : inferenceDecision ? {
+    ...KIND_EXAMPLE_CONFIG.systemone,
+    defaultResponse: "Run the request to see your model's answers and input token usage. Decisions generate no output tokens.",
   } : KIND_EXAMPLE_CONFIG[kind];
   const zenVideo = providerId === "opencode-zen" && kind === "video";
   const safeExConfig = exConfig || {};
@@ -151,6 +155,12 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
     fields: { summary: { type: "text", instructions: question.trim() || "Extract the key request summary." } },
   } : parallelDecision ? {
     questions: { reserved: { type: "noul", instructions: question.trim() || "Is this domain reserved for documentation?" } },
+  } : inferenceDecision ? {
+    questions: {
+      is_urgent: { type: "noul", instructions: question.trim() || "Does this request require urgent attention?" },
+      department: { type: "choice", instructions: "Which team should handle this?", criteria: ["billing", "shipping", "support"] },
+      priority: { type: "score", instructions: "Rate the impact on the customer's business from 1 to 5." },
+    },
   } : {
     questions: { is_urgent: { type: "noul", instructions: question.trim() || "Does this request require urgent attention?" } },
   }) : {};

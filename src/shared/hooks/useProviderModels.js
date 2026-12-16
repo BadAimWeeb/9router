@@ -39,7 +39,8 @@ export function useProviderModels(providerId, kind, customAlias) {
   useEffect(() => {
     setCatalog(null);
     setError("");
-    if (!["cohere", "pollinations"].includes(providerId)) return;
+    const inferenceMedia = providerId === "inference-net" && (kind === "embedding" || kind === "systemone");
+    if (!inferenceMedia && !["cohere", "pollinations"].includes(providerId)) return;
     let cancelled = false;
     (async () => {
       try {
@@ -48,7 +49,8 @@ export function useProviderModels(providerId, kind, customAlias) {
         const { connections = [] } = await response.json();
         const connection = connections.find((item) => item.provider === providerId && item.isActive !== false);
         if (!connection && providerId !== "pollinations") return;
-        const responseModels = await fetch(`/api/providers/${connection?.id || providerId}/models`, { cache: "no-store" });
+        const query = inferenceMedia ? `?kind=${kind}` : "";
+        const responseModels = await fetch(`/api/providers/${connection?.id || providerId}/models${query}`, { cache: "no-store" });
         const data = await responseModels.json();
         if (!responseModels.ok || !Array.isArray(data.models)) throw new Error(data.error || "Failed to load model catalog");
         if (!cancelled) setCatalog({ providerId, models: data.models, suggestedModels: data.suggestedModels || [] });
@@ -57,7 +59,7 @@ export function useProviderModels(providerId, kind, customAlias) {
       }
     })();
     return () => { cancelled = true; };
-  }, [providerId]);
+  }, [providerId, kind]);
   return {
     models: catalog?.providerId === providerId ? catalog.models : getModelsByProviderId(providerId),
     suggestedModels: catalog?.providerId === providerId ? catalog.suggestedModels : [],

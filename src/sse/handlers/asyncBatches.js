@@ -1,3 +1,5 @@
+import sail from "open-sse/providers/registry/sail.js";
+import inferenceNet from "open-sse/providers/registry/inference-net.js";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { getProviderConnections } from "@/lib/db/index.js";
 import { resolveOpenRouterBatchCatalog } from "open-sse/services/openrouterCatalog.js";
@@ -11,12 +13,15 @@ import {
 
 const OPENAI = "openai";
 const OPENROUTER = "openrouter";
-const PROVIDERS = [OPENAI, OPENROUTER];
+const SAIL = sail.id;
+const INFERENCE = inferenceNet.id;
+const PROVIDERS = [OPENAI, OPENROUTER, SAIL, INFERENCE];
 const MAX_BATCH_BYTES = 64 * 1024 * 1024;
 const MAX_ROW_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 50_000;
 const RESPONSES = "/v1/responses";
 const CHAT = "/v1/chat/completions";
+const COMPLETIONS = "/v1/completions";
 const IMAGES = "/v1/images/generations";
 const TRANSCRIPTIONS = "/v1/audio/transcriptions";
 const TEXT_ENDPOINTS = [RESPONSES, CHAT];
@@ -63,12 +68,20 @@ function openAiTarget(id) {
   return model && { ...model, endpoints: model.endpoints ?? TEXT_ENDPOINTS };
 }
 
+function hostedModels(provider) {
+  if (provider === SAIL) return sail.models.filter(m => m.serviceTiers.includes("flex"))
+    .map(({ id, name }) => ({ id, name, endpoints: [RESPONSES] }));
+  return inferenceNet.models.filter(m => m.kind === "llm")
+    .map(({ id, name }) => ({ id, name, endpoints: [CHAT, COMPLETIONS] }));
+}
+
 async function loadCatalog(request, provider) {
   if (!PROVIDERS.includes(provider)) return null;
   const connection = (await getProviderConnections({ provider, isActive: true }))
     .find((entry) => entry.authType === "apikey" && entry.apiKey);
   if (!connection) return null;
   if (provider === OPENROUTER) return routerModels();
+  if (provider !== OPENAI) return hostedModels(provider);
   const response = await requestAsyncUpstream(request, connection, "/models");
   if (!response.ok) return null;
   const catalog = await response.json();
@@ -166,6 +179,7 @@ function safeInferenceBody(body, provider, endpoint) {
 
 function inferenceEndpoint(endpoints, body) {
   if (Array.isArray(body.messages)) return endpoints.includes(CHAT) ? CHAT : null;
+  if (typeof body.prompt === "string" && endpoints.includes(COMPLETIONS)) return COMPLETIONS;
   if (typeof body.prompt === "string") return endpoints.includes(IMAGES) ? IMAGES : null;
   if (endpoints.includes(RESPONSES)) return RESPONSES;
   return endpoints.length === 1 ? endpoints[0] : null;
@@ -187,8 +201,14 @@ function encodeRows(requests, provider, target) {
     }
     endpoint = next;
     seen.add(row.custom_id);
-    const body = endpoint === RESPONSES ? { ...row.body, store: false } : row.body;
-    const native = provider === OPENAI
+    if (provider === SAIL) {
+      if (row.body.input == null || (row.body.service_tier != null && row.body.service_tier !== "flex") ||
+          row.custom_id === "." || row.custom_id === "..") return badRequest("Sail Batch requires Responses input and the Flex tier.");
+    }
+    const body = endpoint === RESPONSES && provider !== SAIL ? { ...row.body, store: false } : row.body;
+    const native = provider === SAIL
+      ? { custom_id: row.custom_id, params: { ...body, model: target.id } }
+      : provider === OPENAI || provider === INFERENCE
       ? { custom_id: row.custom_id, method: "POST", url: endpoint, body: { ...body, model: target.id } }
       : { custom_id: row.custom_id, body };
     let line;
@@ -221,11 +241,16 @@ function publicBatch(resource, value) {
   };
 }
 
-async function createOpenAiBatch(request, connection, { endpoint, lines }) {
+async function createFileBatch(request, connection, { endpoint, lines, bytes }) {
+  if (connection.provider === INFERENCE && bytes > 10_000_000) {
+    return asyncError(413, "Split Inference.net submissions into JSONL files no larger than 10 MB.");
+  }
   const upload = new FormData();
   upload.set("purpose", "batch");
-  upload.set("expires_after[anchor]", "created_at");
-  upload.set("expires_after[seconds]", "604800");
+  if (connection.provider === OPENAI) {
+    upload.set("expires_after[anchor]", "created_at");
+    upload.set("expires_after[seconds]", "604800");
+  }
   upload.set("file", new Blob([lines.join("\n"), "\n"], { type: "application/jsonl" }), "batch.jsonl");
   const file = await upstreamObject(await requestAsyncUpstream(request, connection, "/files", { method: "POST", body: upload }));
   if (file instanceof Response) return file;
@@ -234,9 +259,10 @@ async function createOpenAiBatch(request, connection, { endpoint, lines }) {
   } });
 }
 
-async function createRouterBatch(request, connection, model, { endpoint, lines, bytes }) {
+async function createInlineBatch(request, connection, model, { endpoint, lines, bytes }) {
   // OpenRouter's streaming parser requires routing fields before requests.
-  const prefix = `${JSON.stringify({ endpoint, model }).slice(0, -1)},"requests":[`;
+  const header = connection.provider === SAIL ? { endpoint } : { endpoint, model };
+  const prefix = `${JSON.stringify(header).slice(0, -1)},"requests":[`;
   if (bytes + Buffer.byteLength(prefix) + 1 > MAX_BATCH_BYTES) return tooLarge();
   return requestAsyncUpstream(request, connection, "/batches", {
     method: "POST", body: `${prefix}${lines.join(",")}]}`, headers: { "Content-Type": "application/json" },
@@ -261,7 +287,8 @@ export async function handleBatchSubmit(request) {
   if (access) return access;
   let target;
   try {
-    target = provider === OPENAI ? openAiTarget(id) : (await routerModels()).find((model) => model.id === id);
+    target = provider === OPENAI ? openAiTarget(id)
+      : (provider === OPENROUTER ? await routerModels() : hostedModels(provider)).find(model => model.id === id);
   } catch {
     return asyncError(503, "The upstream Batch model catalog is unavailable.");
   }
@@ -270,7 +297,8 @@ export async function handleBatchSubmit(request) {
   if (rows instanceof Response) return rows;
   const connection = await selectAsyncConnection(auth, provider, id);
   if (connection instanceof Response) return connection;
-  const response = provider === OPENAI ? await createOpenAiBatch(request, connection, rows) : await createRouterBatch(request, connection, id, rows);
+  const response = provider === OPENAI || provider === INFERENCE
+    ? await createFileBatch(request, connection, rows) : await createInlineBatch(request, connection, id, rows);
   const value = await upstreamObject(response);
   if (value instanceof Response) return value;
   const resource = await saveAsyncResource(auth, "batch", connection, value.id, { model: body.model });
@@ -292,7 +320,8 @@ export async function handleBatchResource(request, id, action = "get") {
   if (resource instanceof Response) return resource;
   const connection = await asyncResourceConnection(resource);
   if (connection instanceof Response) return connection;
-  if (action === "delete" && resource.provider === OPENAI) return asyncError(405, "This provider does not support deleting Batch jobs.");
+  if (action === "delete" && resource.provider !== OPENROUTER) return asyncError(405, "This provider does not support deleting Batch jobs.");
+  if (action === "cancel" && resource.provider === SAIL) return asyncError(405, "Sail does not support cancelling batches.");
   if (action === "results" && resource.provider === OPENROUTER) return readBatchResults(request, connection, resource, null, auth.key);
   const value = await getNativeBatch(request, connection, resource, action);
   if (action === "delete" && (!(value instanceof Response) || value.status === 204)) {

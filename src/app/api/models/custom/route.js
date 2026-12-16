@@ -5,6 +5,7 @@ import { normalizeDisplayName } from "@/lib/displayName";
 import { TTS_UPSTREAM_FORMATS } from "open-sse/config/ttsCodecs.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
+import { getModelType } from "open-sse/config/providerModels.js";
 
 export const dynamic = "force-dynamic";
 
@@ -99,6 +100,11 @@ export async function POST(request) {
     const cleanUpstreamModelId = sanitizeUpstreamModelId(upstreamModelId);
     if (upstreamModelId !== undefined && !cleanUpstreamModelId) {
       return NextResponse.json({ error: "Invalid upstream model ID" }, { status: 400 });
+    }
+    if (providerAlias === "inference-net" && (type === "systemone" || type === "embedding")) {
+      if (getModelType(providerAlias, id) === "llm" || (cleanUpstreamModelId && getModelType(providerAlias, cleanUpstreamModelId) === "llm")) {
+        return NextResponse.json({ error: "Inference.net chat models cannot be used for embeddings or decisions." }, { status: 400 });
+      }
     }
     const added = await addCustomModel({
       providerAlias,

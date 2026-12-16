@@ -24,6 +24,8 @@ import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getOpenCodeZenUsage } from "./usage/opencode-zen.js";
 import { getOpenRouterUsage } from "./usage/openrouter.js";
 import { getGroqUsage } from "./usage/groq.js";
+import { getSailUsage } from "./usage/sail.js";
+import { getInferenceNetUsage } from "./usage/inference-net.js";
 import { getZedUsage } from "./usage/zed.js";
 import { getXiaomiMimoUsage } from "./usage/xiaomi-mimo.js";
 import { getCursorUsage } from "./usage/cursor.js";

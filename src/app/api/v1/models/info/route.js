@@ -100,7 +100,14 @@ export async function GET(request) {
       { status: 400, headers: { "Access-Control-Allow-Origin": "*" } },
     );
   }
-  const info = lookup(id, kind);
+  let info = lookup(id, kind);
+  if (!info && id.startsWith("inference-net/") && (!kind || kind === "systemone" || kind === "embedding")) {
+    const { buildModelsList } = await import("../route.js");
+    const { getKeyAccessContext, filterModelsListForKey } = await import("@/sse/services/keyAccess.js");
+    const models = await buildModelsList(kind ? [kind] : ["systemone", "embedding"]);
+    const match = models.find(model => model.id === id);
+    if (match) [info] = await filterModelsListForKey(await getKeyAccessContext(request), [match]);
+  }
   if (!info) {
     return Response.json(
       { error: { message: `Model not found: ${id}`, type: "not_found" } },

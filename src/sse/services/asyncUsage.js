@@ -9,6 +9,8 @@ async function debit(key, row, usage, item = null) {
   const batch = item !== null;
   const model = batch ? row.metadata.model.slice(row.provider.length + 1) : row.metadata.model;
   const tokens = canonicalizeUsage(usage) || {};
+  if (batch && row.provider === "sail") tokens.service_tier = "flex";
+  if (batch && row.provider === "inference-net") tokens.service_tier = "batch";
   if (!tokens.prompt_tokens && !tokens.completion_tokens && Number.isSafeInteger(usage?.total_tokens) && usage.total_tokens > 0) {
     tokens.prompt_tokens = usage.total_tokens;
     tokens.total_tokens = usage.total_tokens;

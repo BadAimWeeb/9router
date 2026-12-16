@@ -128,7 +128,7 @@ export async function GET(request, { params }) {
     }
 
     const requested = new URL(request.url).searchParams.get("kind");
-    const kind = requested === "stt" || (requested === "systemone" && connection.provider === "inference-net") ||
+    const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const catalog = await resolveNanoGptModels(connection.provider, {

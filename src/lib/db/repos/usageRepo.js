@@ -152,7 +152,10 @@ async function calculateCost(provider, model, tokens) {
     // copies drifting apart — see open-sse/providers/pricing.js for the
     // cache-inclusive prompt_tokens convention this assumes).
     const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
-    return calculateCostFromTokens(tokens, pricing);
+    const cost = calculateCostFromTokens(tokens, pricing);
+    // Inference.net guarantees at least 25% off standard prices for Batch.
+    return provider === "inference-net" && tokens.service_tier === "batch" && !pricing.service_tiers?.batch
+      ? cost * 0.75 : cost;
   } catch (e) {
     console.error("Error calculating cost:", e);
     return 0;
