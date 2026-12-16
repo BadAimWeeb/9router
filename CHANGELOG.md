@@ -1,3 +1,9 @@
+# v0.6.3-beta.7 (2026-12-15)
+
+- Search and fetch without upstream credentials using Exa MCP, Keenable and Firecrawl. Jina Reader also supports anonymous fetch.
+- Search Hacker News stories and comments, or try DuckDuckGo and Startpage HTML search. Browser challenges return HTTP 429.
+- Connect Keenable API and Sofya for search and fetch, or search with existing Firecrawl and Jina Reader keys. Anonymous routes never switch to keyed billing automatically.
+
 # v0.6.3-beta.6 (2026-12-15)
 
 - Use `parallel/search` and `parallel/fetch` through the existing web REST endpoints without a Parallel account. Anonymous rate limits apply; requests never fall back to paid APIs.
