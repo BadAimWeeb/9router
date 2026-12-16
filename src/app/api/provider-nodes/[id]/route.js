@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteProviderConnectionsByProvider, deleteProviderNode, getProviderConnections, getProviderNodeById, updateProviderConnection, updateProviderNode } from "@/models";
+import { validateSystemoneNode } from "../systemone";
 
 // PUT /api/provider-nodes/[id] - Update provider node
 export async function PUT(request, { params }) {
@@ -50,6 +51,12 @@ export async function PUT(request, { params }) {
       if (sanitizedBaseUrl.endsWith("/embeddings")) {
         sanitizedBaseUrl = sanitizedBaseUrl.slice(0, -"/embeddings".length);
       }
+    }
+
+    if (node.type === "custom-systemone") {
+      const validated = await validateSystemoneNode(prefix.trim(), baseUrl, id);
+      if (validated.error) return NextResponse.json({ error: validated.error }, { status: 400 });
+      sanitizedBaseUrl = validated.baseUrl;
     }
 
     const updates = {

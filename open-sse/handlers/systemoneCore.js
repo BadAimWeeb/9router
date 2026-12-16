@@ -1,3 +1,5 @@
+import { CUSTOM_SYSTEMONE_PREFIX, systemoneApiRoot } from "../config/customSystemone.js";
+import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
@@ -21,6 +23,15 @@ export function validateSystemonePayload(body, provider, model, customPayloadSha
   if (provider === "parallel") {
     if (meta?.kind !== "systemone" || meta.id !== model) return "Use parallel/web-decisions for Parallel Decisions";
     return validateParallelQuestions(body);
+  }
+  if (provider === "inference-net") {
+    if (meta && meta.kind !== "systemone") return "Use a decision model, not a chat model, for Inference.net System One";
+    if (typeof body.state !== "string" && !isPlainObject(body.state)) return "state must be a string or object";
+    if (!isPlainObject(body.questions) || !Object.keys(body.questions).length) return "Provide at least one question";
+    if (Object.values(body.questions).some(q => !isPlainObject(q) || !["noul", "choice", "score"].includes(q.type))) {
+      return "Inference.net questions require type noul, choice or score";
+    }
+    return null;
   }
   const shape = customPayloadShape || meta?.payloadShape || (meta ? "questions" : null);
   if (shape === "fields") return isPlainObject(body.fields) ? null : "Missing required field: fields";
@@ -76,7 +87,8 @@ export async function handleSystemoneCore({
   onRequestSuccess,
 }) {
   const { provider, model, upstreamModelId: customUpstreamModelId, payloadShape: customPayloadShape } = modelInfo;
-  const cfg = PROVIDER_MEDIA[provider]?.systemoneConfig;
+  const custom = provider.startsWith(CUSTOM_SYSTEMONE_PREFIX);
+  const cfg = custom ? { path: "/systemone" } : PROVIDER_MEDIA[provider]?.systemoneConfig;
   if (provider === "parallel") {
     const error = validateSystemonePayload(body, provider, model);
     if (error) return createErrorResult(HTTP_STATUS.BAD_REQUEST, error);
@@ -89,7 +101,9 @@ export async function handleSystemoneCore({
       response: Response.json({ ...result.data, model }, { headers: { "Access-Control-Allow-Origin": "*" } }),
     };
   }
-  let targetUrl = buildSystemoneUrl(credentials?.providerSpecificData?.baseUrl, cfg);
+  const base = credentials?.providerSpecificData?.baseUrl;
+  const override = custom ? systemoneApiRoot(base) : provider === "inference-net" ? null : base;
+  let targetUrl = cfg && buildSystemoneUrl(override, cfg);
   if (!targetUrl) {
     return createErrorResult(
       HTTP_STATUS.BAD_REQUEST,
@@ -131,14 +145,17 @@ export async function handleSystemoneCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(targetUrl, {
+    const timeout = AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS);
+    const proxy = credentials?.providerSpecificData;
+    const options = {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
-      ...(typeof AbortSignal?.timeout === "function"
-        ? { signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }
-        : {}),
-    });
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      ...(custom && { redirect: "error" }),
+    };
+    providerResponse = proxy?.connectionProxyEnabled || proxy?.vercelRelayUrl
+      ? await proxyAwareFetch(targetUrl, options, proxy) : await fetch(targetUrl, options);
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);

@@ -18,6 +18,7 @@ import {
   AI_PROVIDERS,
   isOpenAICompatibleProvider,
   isAnthropicCompatibleProvider,
+  isCustomSystemoneProvider,
   getProviderAlias,
 } from "@/shared/constants/providers";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
@@ -155,16 +156,15 @@ export function buildStandardProviderModels({ alias, hardcodedModels, customMode
     ...aliasModels,
     ...registeredModels,
   ];
+  const chatPicker = !kindFilter || kindFilter === "llm";
   const seen = new Set();
-  const unique = merged.filter((m) => {
+  return merged.filter((m) => {
+    // Exclude dedicated services before deduplication: chat can use the same upstream ID.
+    if (chatPicker && m.kind && m.kind !== "llm" && !(m.isCustom && m.kind === "imageToText")) return false;
     if (seen.has(m.value)) return false;
     seen.add(m.value);
     return true;
   });
-
-  if (kindFilter && kindFilter !== "llm") return unique;
-  // Custom image-to-text models may also be valid chat targets.
-  return unique.filter((m) => !m.kind || m.kind === "llm" || (m.isCustom && m.kind === "imageToText"));
 }
 
 export const ALL_PROVIDERS = { ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS };
@@ -203,12 +203,12 @@ export function buildModelGroups({
   const typedAliases = TYPED_KINDS.has(kindFilter)
     ? new Set(customModelsSafe.filter((model) => getModelKind(model) === kindFilter).map((model) => model.providerAlias))
     : null;
-  const filteredActiveProviders = asArray(connections ?? allConnections).filter((connection) => (
-    connection?.provider && connection.isActive !== false && (
-      !kindFilter || (AI_PROVIDERS[connection.provider]?.serviceKinds || ["llm"]).includes(kindFilter) ||
-      typedAliases?.has(getProviderAlias(connection.provider))
-    )
-  ));
+  const filteredActiveProviders = asArray(connections ?? allConnections).filter((connection) => {
+    if (!connection?.provider || connection.isActive === false) return false;
+    if (isCustomSystemoneProvider(connection.provider)) return kindFilter === "systemone";
+    return !kindFilter || (AI_PROVIDERS[connection.provider]?.serviceKinds || ["llm"]).includes(kindFilter) ||
+      typedAliases?.has(getProviderAlias(connection.provider));
+  });
   const modelAliasesSafe = modelAliases || {};
   const allProviders = providers || ALL_PROVIDERS;
   // Paused providers (every connection of theirs is inactive) drop out; providers
@@ -267,6 +267,24 @@ export function buildModelGroups({
     const alias = getProviderAlias(providerId);
     const providerInfo = allProviders[providerId] || { name: providerId, color: "#666" };
     const isCustomProvider = isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+
+    if (isCustomSystemoneProvider(providerId)) {
+      const node = providerNodesSafe.find((item) => item.id === providerId);
+      const connection = filteredActiveProviders.find((item) => item.provider === providerId);
+      const prefix = node?.prefix || connection.providerSpecificData?.prefix;
+      if (!prefix) return;
+      const models = getCustomSystemoneModels(customModelsSafe, providerId, prefix).map((model) => ({
+        id: model.id,
+        name: model.displayName || model.name || model.id,
+        value: `${prefix}/${model.id}`,
+        kind: "systemone",
+        isCustom: true,
+      }));
+      if (models.length) {
+        groups[providerId] = { name: node?.name || prefix, alias: prefix, color: "#6366F1", models, isCustom: true };
+      }
+      return;
+    }
 
     // For provider-as-model kinds (webSearch/webFetch): emit a single entry where value === providerId
     if (kindFilter && PROVIDER_AS_MODEL_KINDS.has(kindFilter)) {
@@ -419,7 +437,7 @@ export function buildModelGroups({
 
   const isDisabled = createDisabledModelCheck(disabledModels);
   Object.entries(groups).forEach(([providerId, group]) => {
-    const alias = getProviderAlias(providerId);
+    const alias = group.alias || getProviderAlias(providerId);
     group.models = group.models.filter((m) => !isDisabled(providerId, alias, m.id));
     if (group.models.length === 0) delete groups[providerId];
   });

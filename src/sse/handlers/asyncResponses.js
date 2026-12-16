@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveOpenAICompatibleApiType } from "open-sse/services/provider.js";
-import { getModelUpstreamId } from "open-sse/config/providerModels.js";
+import { getModelMeta, getModelUpstreamId } from "open-sse/config/providerModels.js";
+import { sailTierError } from "open-sse/config/sail.js";
 import { usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { compactionError } from "../services/compactionPolicy.js";
@@ -42,7 +43,7 @@ const RESPONSE_STATUS = new Set(["queued", "in_progress", "completed", "failed",
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isLocalId = (value) => typeof value === "string" && value.startsWith(LOCAL_ID_PREFIX);
 const isNativeId = (value, provider) => typeof value === "string" && !isLocalId(value) &&
-  (isOpenAICompatibleProvider(provider) ? /^[A-Za-z0-9_-]+$/ : /^resp_[A-Za-z0-9_-]+$/).test(value);
+  (provider === "sail" || isOpenAICompatibleProvider(provider) ? /^[A-Za-z0-9_-]+$/ : /^resp_[A-Za-z0-9_-]+$/).test(value);
 const hasOnly = (value, fields) => isObject(value) && Object.keys(value).every((key) => fields.includes(key));
 
 function isMediaUrl(value, type) {
@@ -386,7 +387,12 @@ export async function maybeCreateAsyncResponse(request, body) {
       ? { provider: PROVIDER, model: requested }
       : await getModelInfo(requested);
   const compatible = isOpenAICompatibleProvider(provider);
-  if ((!compatible && provider !== PROVIDER) || !model) return asyncError(400, "This operation requires OpenAI or an OpenAI-compatible Responses provider.");
+  if ((!compatible && provider !== PROVIDER && provider !== "sail") || !model) return asyncError(400, "This operation requires OpenAI, Sail or an OpenAI-compatible Responses provider.");
+  if (provider === "sail") {
+    const invalid = sailTierError(model, body, true);
+    if (invalid) return asyncError(400, invalid);
+    if (getModelMeta(provider, model)?.kind === "async") body.service_tier = "flex";
+  }
   if (previous && previous.provider !== provider) return asyncError(400, "The previous response belongs to a different provider.");
   if (persistent) {
     if (provider !== PROVIDER) return asyncError(400, "Astra persistent reasoning requires the public OpenAI API.");
@@ -436,6 +442,7 @@ export async function maybeCreateAsyncResponse(request, body) {
   });
   const identify = (id) => saveAsyncResource(auth, KIND, connection, id, {
     model, ...(previous && { previousId: previous.id }), ...(group && { group }),
+    ...(provider === "sail" && { serviceTier: body.service_tier }),
   });
   return deliverResponse(auth.key, upstream, stream, identify, null, provider);
 }
@@ -470,6 +477,9 @@ export async function handleAsyncResponse(request, id, method) {
   if (auth instanceof Response) return auth;
   const row = await loadAsyncResource(auth, KIND, id);
   if (row instanceof Response) return row;
+  if (row.provider === "sail" && (method !== "GET" || new URL(request.url).search)) {
+    return asyncError(400, "Sail supports polling by ID only, without query options, cancellation or deletion.");
+  }
   const connection = await asyncResourceConnection(row);
   if (connection instanceof Response) return connection;
 

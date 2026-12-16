@@ -8,6 +8,7 @@ const KIND_SLUG_MAP = {
   "stt": ["stt"],
   "realtime": ["realtime"],
   "systemone": ["systemone"],
+  "async": ["async"],
   "video": ["video"],
   "embedding": ["embedding"],
   "image-to-text": ["imageToText"],

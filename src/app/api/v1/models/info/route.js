@@ -1,3 +1,4 @@
+import { sailTierInfo } from "open-sse/config/sail.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
@@ -25,6 +26,7 @@ function buildInfo({ alias, providerId, model, kind, providerInfo }) {
     owned_by: alias,
     endpoint: KIND_ENDPOINT[kind] || null,
   };
+  if (providerId === "sail" && model.serviceTiers) Object.assign(out, sailTierInfo(model, kind === "async"));
   if (model.params) out.params = model.params;
   if (model.capabilities) out.capabilities = model.capabilities;
   if (model.options) out.options = model.options;
@@ -57,10 +59,11 @@ function lookup(fullId, requestedKind) {
   // PROVIDER_MODELS lookup (by alias key, fallback to providerId)
   const list = PROVIDER_MODELS[alias] || PROVIDER_MODELS[PROVIDER_ID_TO_ALIAS[providerId] || providerId] || [];
   const m = requestedKind
-    ? list.find((x) => x.id === modelId && getModelKind(x, "llm") === requestedKind)
+    ? list.find((x) => x.id === modelId && (getModelKind(x, "llm") === requestedKind ||
+      (requestedKind === "async" && x.serviceTiers?.includes("flex"))))
     : list.find((x) => x.id === modelId);
   if (m) {
-    const kind = getModelKind(m, "llm");
+    const kind = requestedKind || getModelKind(m, "llm");
     return buildInfo({ alias, providerId, model: m, kind, providerInfo });
   }
 

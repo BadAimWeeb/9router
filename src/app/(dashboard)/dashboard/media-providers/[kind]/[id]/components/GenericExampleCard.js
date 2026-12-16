@@ -42,10 +42,10 @@ const subscribeOrigin = () => () => {};
 const browserOrigin = () => window.location.origin;
 const serverOrigin = () => "";
 
-export function GenericExampleCard({ providerId, kind, catalogModels }) {
+export function GenericExampleCard({ providerId, customAlias, kind, catalogModels, customModels }) {
   const providerAlias = getProviderAlias(providerId);
   const resolvedId = resolveProviderId(providerAlias);
-  const safeProviderAlias = resolvedId === providerId ? providerAlias : providerId;
+  const safeProviderAlias = customAlias || (resolvedId === providerId ? providerAlias : providerId);
   const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kind);
   const parallelDecision = providerId === "parallel" && kind === "systemone";
   const exConfig = parallelDecision ? {
@@ -70,11 +70,17 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
 
   // Get models for this kind (e.g., type="image")
   const kindModels = (catalogModels ?? getModelsByProviderId(providerId)).filter((m) => m.kinds?.includes(kind) || getModelKind(m) === kind);
+  if (kind === "systemone") {
+    for (const model of customModels) {
+      if (!kindModels.some((m) => m.id === model.id)) kindModels.push(model);
+    }
+  }
   const needsModel = !["webSearch", "webFetch"].includes(kind);
   const allowManualModel = needsModel && kindModels.length === 0;
   const [modelChoice, setSelectedModel] = useState("");
+  const [manualModel, setManualModel] = useState("");
   const selectedModelObj = kindModels.find((m) => m.id === modelChoice) || kindModels[0];
-  const selectedModel = selectedModelObj?.id ?? modelChoice;
+  const selectedModel = selectedModelObj?.id ?? manualModel;
   const supportsEdit = !!(Array.isArray(selectedModelObj?.capabilities) ? selectedModelObj.capabilities.includes("edit") : selectedModelObj?.capabilities?.imageEdit);
   const supportsMask = Array.isArray(selectedModelObj?.capabilities) && selectedModelObj.capabilities.includes("mask");
 
@@ -126,7 +132,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   // webSearch/webFetch: use safeProviderAlias only. Other kinds: append model when present.
   const modelFull = !needsModel
     ? safeProviderAlias
-    : (selectedModel ? `${safeProviderAlias}/${selectedModel}` : (allowManualModel ? "" : safeProviderAlias));
+    : (selectedModel.trim() ? `${safeProviderAlias}/${selectedModel.trim()}` : (allowManualModel ? "" : safeProviderAlias));
   const imageEditDefaults = getImageEditDefaults(providerId, selectedModel);
   const effectiveRefImage = refImage.trim() || imageEditDefaults.image || "";
   const effectiveMaskImage = maskImage.trim() || imageEditDefaults.mask_image || "";
@@ -323,7 +329,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               className={MEDIA_FIELD_CLASS}
             >
               {kindModels.map((m) => (
-                <option key={m.id} value={m.id}>{m.name || m.id}</option>
+                <option key={m.id} value={m.id}>{m.displayName || m.name || m.id}</option>
               ))}
             </select>
           </Row>
@@ -331,8 +337,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
           <Row label="Model">
             <input
               value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              placeholder="Enter model id (provider-specific)"
+              onChange={(e) => setManualModel(e.target.value)}
+              placeholder={kind === "systemone" ? "Enter a decision model ID without the prefix" : "Enter model id (provider-specific)"}
               className={`${MEDIA_FIELD_CLASS} font-mono`}
             />
           </Row>

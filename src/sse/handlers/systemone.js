@@ -6,11 +6,11 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
-import { getSettings, getCustomModels } from "@/lib/localDb";
+import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
 import { handleSystemoneCore, validateSystemonePayload } from "open-sse/handlers/systemoneCore.js";
-import REGISTRY from "open-sse/providers/registry/index.js";
+import { resolveDecisionSelector } from "../services/systemoneModel.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
@@ -85,11 +85,7 @@ export async function handleSystemone(request) {
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
 
-  const entry = REGISTRY.find((r) => r.id === provider || r.alias === provider);
-  const acceptedAliases = new Set([provider, entry?.id, entry?.alias, entry?.uiAlias, ...(entry?.aliases || [])].filter(Boolean));
-  const customModel = provider !== "parallel" && (await getCustomModels()).find((c) =>
-    c?.type === "systemone" && acceptedAliases.has(c.providerAlias) && c.id === model
-  );
+  const upstreamModelId = await resolveDecisionSelector(modelInfo);
 
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);
@@ -131,7 +127,7 @@ export async function handleSystemone(request) {
       result = await handleSystemoneCore({
         body,
         signal: request.signal,
-        modelInfo: { provider, model, upstreamModelId: customModel?.upstreamModelId },
+        modelInfo: { provider, model, upstreamModelId },
         credentials: refreshedCredentials,
         log,
         onRequestSuccess: async () => {

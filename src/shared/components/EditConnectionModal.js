@@ -6,7 +6,7 @@ import Modal from "@/shared/components/Modal";
 import Input from "@/shared/components/Input";
 import Button from "@/shared/components/Button";
 import Badge from "@/shared/components/Badge";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomSystemoneProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import Select from "@/shared/components/Select";
 import AzureDeploymentPoolFields from "@/shared/components/AzureDeploymentPoolFields";
 import { getAzureDeploymentPool, parseAzureDeploymentNames } from "open-sse/providers/azureDeployment.js";
@@ -100,6 +100,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
   const isOAuth = connection?.authType === "oauth";
   const isNanoGpt = NANO_GPT_PROVIDERS.includes(connection?.provider);
+  const isSystemone = isCustomSystemoneProvider(connection?.provider);
   const isCookie = connection?.authType === "cookie";
   const isAzure = connection?.provider === "azure";
   const isCloudflareAi = connection?.provider === "cloudflare-ai";
@@ -336,10 +337,11 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
                 </Button>
               </div>
             </div>
+            {isSystemone && <p className="text-xs text-text-muted">Check and Test Connection use GET /models. If unsupported, save the key and test a decision model instead.</p>}
             {studioError && <p role="alert" className="text-sm text-red-500">{studioError}</p>}
             {validationResult && (
               <Badge variant={validationResult === "success" ? "success" : "error"}>
-                {validationResult === "success" ? "Valid" : "Invalid"}
+                {validationResult === "success" ? "Valid" : isSystemone ? "Check failed" : "Invalid"}
               </Badge>
             )}
           </>

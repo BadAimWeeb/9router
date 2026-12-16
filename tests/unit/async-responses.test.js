@@ -144,6 +144,35 @@ describe("native Responses routing", () => {
     expect(fx.rows.get(value.id).metadata).toEqual({ model: ASTRA });
   });
 
+  it.each(["balanced", "flex"])("queues and polls a private Sail %s job on the original connection", async service_tier => {
+    fx.connections.get(CONNECTION.id).provider = "sail";
+    const id = "8f14539e-2048-4464-a215-a5d72e7b9530";
+    fx.fetch.mockResolvedValueOnce(Response.json(native({ id }), { status: 202 }))
+      .mockResolvedValueOnce(upstreamJson({ id, status: "completed", output: "Done", service_tier }));
+    const response = await create(post({ model: "sail/zai-org/GLM-5.3", input: "Hello", background: true, service_tier }));
+    expect(response.status).toBe(202);
+    const job = await response.json();
+    expect(job.id).toMatch(/^resp_9r_/);
+    expect(sentBody()).toMatchObject({ model: "zai-org/GLM-5.3", service_tier, background: true });
+    expect(fx.fetch.mock.calls[0][0]).toBe("https://api.sailresearch.com/v1/responses");
+    expect((await retrieve(resource(job.id, { key: "other" }), ctx(job.id))).status).toBe(404);
+    expect((await cancel(resource(job.id, { method: "POST" }), ctx(job.id))).status).toBe(400);
+    const result = await retrieve(resource(job.id), ctx(job.id));
+    expect(fx.fetch.mock.calls[1][0]).toBe(`https://api.sailresearch.com/v1/responses/${id}`);
+    expect(await result.json()).toMatchObject({ id: job.id, output: "Done", status: "completed", service_tier });
+  });
+
+  it("enforces the Sail tier matrix before submitting a job", async () => {
+    const job = { model: "sail/Qwen/Qwen3.6-35B-A3B", input: "Hello", background: true };
+    for (const extra of [{ service_tier: "balanced" }, { service_tier: "flex", stream: true },
+      { model: "sail/zai-org/GLM-5.3", service_tier: "asap" }, { background_options: { completion_window: "2h" } }]) {
+      expect((await create(post({ ...job, ...extra }))).status).toBe(400);
+    }
+    expect(fx.fetch).not.toHaveBeenCalled();
+    expect((await create(post(job))).status).toBe(200);
+    expect(sentBody()).toMatchObject({ model: "Qwen/Qwen3.6-35B-A3B", service_tier: "flex" });
+  });
+
   it("supports provider-defined tiers and windows, and keeps compatible jobs on the original endpoint", async () => {
     const provider = "openai-compatible-responses-demo";
     const baseUrl = "https://compatible.example/custom/v1/";

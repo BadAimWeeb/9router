@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
+import { CUSTOM_SYSTEMONE_PREFIX } from "open-sse/config/customSystemone.js";
+import { validateSystemoneNode } from "./systemone";
 import { generateId } from "@/shared/utils";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +50,16 @@ export async function POST(request) {
 
     // Determine type
     const nodeType = type || "openai-compatible";
+
+    if (nodeType === "custom-systemone") {
+      const validated = await validateSystemoneNode(prefix.trim(), baseUrl);
+      if (validated.error) return NextResponse.json({ error: validated.error }, { status: 400 });
+      const node = await createProviderNode({
+        id: `${CUSTOM_SYSTEMONE_PREFIX}${generateId()}`, type: nodeType,
+        prefix: prefix.trim(), name: name.trim(), baseUrl: validated.baseUrl,
+      });
+      return NextResponse.json({ node }, { status: 201 });
+    }
 
     if (nodeType === "openai-compatible") {
       if (!apiType || !["chat", "responses"].includes(apiType)) {

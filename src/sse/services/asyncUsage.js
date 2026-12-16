@@ -25,7 +25,10 @@ async function debit(key, row, usage, item = null) {
 
 export async function debitAsyncResponse(key, row, result) {
   if (result.status === "completed" || (result.usage && result.status === "incomplete")) {
-    await debit(key, row, result.usage);
+    const usage = row.provider === "sail"
+      ? { ...result.usage, service_tier: result.service_tier || row.metadata.serviceTier || "balanced" }
+      : result.usage;
+    await debit(key, row, usage);
   }
 }
 

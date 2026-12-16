@@ -3,6 +3,8 @@ import { saveRequestUsage } from "@/lib/usageDb.js";
 import { getModelInfo } from "../services/model.js";
 import { enforceModelBudget } from "./keyAccess.js";
 import { getProviderCredentials } from "../services/auth.js";
+import { resolveDecisionSelector } from "./systemoneModel.js";
+import { isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleSystemoneCore } from "open-sse/handlers/systemoneCore.js";
 import {
@@ -68,6 +70,8 @@ export async function resolveSmartChoice({
     }
 
     const { provider, model } = modelInfo;
+    const upstreamModelId = isCustomSystemoneProvider(provider) || provider === "inference-net"
+      ? await resolveDecisionSelector(modelInfo) : undefined;
     if (provider === "parallel") {
       // Parallel requires a description for every choice, including seats without hints.
       for (const id of Object.keys(criteria)) criteria[id] ??= id;
@@ -101,7 +105,7 @@ export async function resolveSmartChoice({
     const corePromise = handleSystemoneCore({
       body: systemoneBody,
       signal: provider === "parallel" ? AbortSignal.timeout(timeoutMs) : undefined,
-      modelInfo: { provider, model },
+      modelInfo: { provider, model, upstreamModelId },
       credentials: refreshedCredentials,
       log,
       onRequestSuccess: () => {},

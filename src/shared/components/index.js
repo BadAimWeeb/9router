@@ -31,7 +31,7 @@ export { default as ZedAuthModal } from "./ZedAuthModal";
 export { default as XiaomiMimoAuthModal } from "./XiaomiMimoAuthModal";
 export { default as IFlowCookieModal } from "./IFlowCookieModal";
 export { default as EditConnectionModal } from "./EditConnectionModal";
-export { default as AddCustomEmbeddingModal } from "./AddCustomEmbeddingModal";
+export { default as CustomMediaProviderModal } from "./CustomMediaProviderModal";
 export { default as NoAuthProxyCard } from "./NoAuthProxyCard";
 export { default as SegmentedControl } from "./SegmentedControl";
 export { default as Tooltip } from "./Tooltip";

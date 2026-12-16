@@ -237,6 +237,7 @@ export function canonicalizeUsage(usage) {
   const cacheCreation1h = Math.min(cacheCreation, num(usage.cache_creation_1h_input_tokens ?? usage.cache_creation?.ephemeral_1h_input_tokens));
   if (cacheCreation1h > 0) result.cache_creation_1h_input_tokens = cacheCreation1h;
   if (reasoning > 0) result.reasoning_tokens = reasoning;
+  if (typeof usage.service_tier === "string") result.service_tier = usage.service_tier;
   Object.assign(result, extractUsageCost(usage));
   return result;
 }
