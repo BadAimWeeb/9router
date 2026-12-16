@@ -137,6 +137,44 @@ async function readOpenAiResults(request, connection, batch, limit, offset, reso
   return resultPage(page.data);
 }
 
+async function readSailResults(request, connection, resource, batch, limit, offset, key) {
+  if (batch.status !== "completed") return asyncError(409, "Batch results are not ready yet.");
+  const inline = Array.isArray(batch.results);
+  if (!inline && !isObject(batch.request_status)) return invalidUpstream();
+  // Sail omits inline responses for oversized batches. Use stable IDs across polls.
+  const rows = inline ? batch.results : Object.keys(batch.request_status).sort();
+  const data = [];
+  let bytes = 0;
+  for (let i = offset; i < rows.length && data.length < limit; i++) {
+    let item = rows[i];
+    if (!inline) {
+      if (!item || item === "." || item === "..") return invalidUpstream();
+      const status = batch.request_status[item]?.status;
+      if (status === "COMPLETED") {
+        const path = `/batches/${encodeURIComponent(resource.upstreamId)}/${encodeURIComponent(item)}`;
+        const result = await requestAsyncUpstream(request, connection, path);
+        if (!result.ok) return result;
+        const body = await result.json().catch(() => null);
+        if (!isObject(body)) return invalidUpstream();
+        item = { custom_id: item, response: { status_code: 200, body } };
+      } else {
+        item = { custom_id: item, error: { message: status || "Request failed" } };
+      }
+    }
+    const row = normalizeRow(item);
+    if (!row) return invalidUpstream();
+    bytes += Buffer.byteLength(JSON.stringify(row));
+    if (bytes > MAX_PAGE_BYTES) {
+      if (!data.length) return asyncError(413, "This result exceeds the page size limit.");
+      break;
+    }
+    data.push(row);
+  }
+  await debitBatchPage(key, resource, data);
+  const next = offset + data.length;
+  return resultPage(data, next < rows.length ? String(next) : null);
+}
+
 export async function readBatchResults(request, connection, resource, batch, key) {
   const params = new URL(request.url).searchParams;
   const rawLimit = params.get("limit");
@@ -149,5 +187,6 @@ export async function readBatchResults(request, connection, resource, batch, key
   }
   const offset = cursor === null ? 0 : Number(cursor);
   if (cursor !== null && (!/^\d{1,5}$/.test(cursor) || offset > MAX_OPENAI_ROWS)) return invalidPagination();
+  if (resource.provider === "sail") return readSailResults(request, connection, resource, batch, limit ?? DEFAULT_PAGE_ROWS, offset, key);
   return readOpenAiResults(request, connection, batch, limit ?? DEFAULT_PAGE_ROWS, offset, resource, key);
 }

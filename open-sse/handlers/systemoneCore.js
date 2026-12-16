@@ -6,6 +6,7 @@ import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
 import { generateSessionId } from "../executors/opencode-zen.js";
 import { parallelDecisions, validateParallelQuestions } from "./parallelDecisions.js";
+import { inferenceNetError, inferenceNetHeaders } from "./inferenceNet.js";
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"]);
 
@@ -25,11 +26,18 @@ export function validateSystemonePayload(body, provider, model, customPayloadSha
     return validateParallelQuestions(body);
   }
   if (provider === "inference-net") {
+    if (typeof model !== "string" || !model.trim()) return "Missing decision model ID";
+    if (body.stream) return "Inference.net System One does not stream";
     if (meta && meta.kind !== "systemone") return "Use a decision model, not a chat model, for Inference.net System One";
     if (typeof body.state !== "string" && !isPlainObject(body.state)) return "state must be a string or object";
     if (!isPlainObject(body.questions) || !Object.keys(body.questions).length) return "Provide at least one question";
-    if (Object.values(body.questions).some(q => !isPlainObject(q) || !["noul", "choice", "score"].includes(q.type))) {
-      return "Inference.net questions require type noul, choice or score";
+    for (const question of Object.values(body.questions)) {
+      if (!isPlainObject(question) || !["noul", "choice", "score"].includes(question.type)) {
+        return "Inference.net questions require type noul, choice or score";
+      }
+      if (question.instructions !== undefined && typeof question.instructions !== "string") {
+        return "Question instructions must be a string";
+      }
     }
     return null;
   }
@@ -163,6 +171,7 @@ export async function handleSystemoneCore({
   }
 
   if (!providerResponse.ok) {
+    if (provider === "inference-net") return inferenceNetError(providerResponse);
     const { statusCode, message } = await parseUpstreamError(providerResponse);
     const errMsg = formatProviderError(new Error(message), provider, model, statusCode);
     log?.debug?.("SYSTEMONE", `Provider error: ${errMsg}`);
@@ -191,6 +200,7 @@ export async function handleSystemoneCore({
       headers: {
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": "*",
+        ...(provider === "inference-net" && inferenceNetHeaders(providerResponse)),
       },
     }),
   };

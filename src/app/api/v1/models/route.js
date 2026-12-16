@@ -34,6 +34,7 @@ import { modelCompaction } from "open-sse/providers/compaction.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
+import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { nanoGptPricing, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
@@ -855,7 +856,8 @@ export async function buildModelsList(kindFilter, options = {}) {
         }
       }
 
-      const modelIds = nanoGptCatalog ? rawModelIds : rawModelIds
+      // Inference.net uses its own provider ID as a real upstream namespace (Schematron).
+      const modelIds = nanoGptCatalog || providerId === "inference-net" ? rawModelIds : rawModelIds
         .map((modelId) => {
           if (modelId.startsWith(`${outputAlias}/`)) {
             return modelId.slice(outputAlias.length + 1);
@@ -882,6 +884,9 @@ export async function buildModelsList(kindFilter, options = {}) {
         .filter((m) => {
           if (!m?.id) return false;
           const kind = getModelKind(m) || LLM_KIND;
+          if (providerId === "inference-net" && m.providerAlias === providerId) {
+            customModelKindById.set(m.id, kind);
+          }
           // imageToText custom models are vision-capable chat models: expose them
           // both in the default LLM list and in /v1/models/image-to-text.
           if (!kindFilter.includes(kind) && !(kind === "imageToText" && kindFilter.includes(LLM_KIND))) return false;
@@ -967,6 +972,10 @@ export async function buildModelsList(kindFilter, options = {}) {
           ...listingName(displayName),
           ...(pricing ? { pricing } : {}),
         };
+        if (providerId === "inference-net" && (kind === "embedding" || kind === "systemone")) {
+          model.kind = kind;
+          model.endpoint = kind === "embedding" ? "/v1/embeddings" : "/v1/systemone";
+        }
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
         // pattern-matched capabilities the dashboard uses (useModelCaps.js) so

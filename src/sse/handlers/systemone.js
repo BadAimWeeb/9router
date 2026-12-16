@@ -6,7 +6,7 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
-import { getSettings } from "@/lib/localDb";
+import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
 import { handleSystemoneCore, validateSystemonePayload } from "open-sse/handlers/systemoneCore.js";
@@ -85,13 +85,23 @@ export async function handleSystemone(request) {
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
 
-  const upstreamModelId = await resolveDecisionSelector(modelInfo);
+  let upstreamModelId;
+  if (provider === "inference-net") {
+    const custom = (await getCustomModels()).find(m => m.providerAlias === provider && m.id === model);
+    if (custom && (custom.kind || custom.type) !== "systemone") {
+      return errorResponse(HTTP_STATUS.BAD_REQUEST, "Use an Inference.net decision model");
+    }
+    upstreamModelId = custom?.upstreamModelId;
+  } else {
+    upstreamModelId = await resolveDecisionSelector(modelInfo);
+  }
 
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);
   } else {
     log.info("ROUTING", `Provider: ${provider}, Model: ${model}`);
   }
+  let lastNativeResponse;
 
   // Credential + fallback loop (mirrors handleEmbeddings)
   const excludeConnectionIds = new Set();
@@ -103,6 +113,7 @@ export async function handleSystemone(request) {
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      if (lastNativeResponse) return lastNativeResponse;
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -144,6 +155,10 @@ export async function handleSystemone(request) {
       });
     }
     if (result.success || credentials.id === "noauth") return result.response;
+    if (provider === "inference-net") {
+      if (result.status === HTTP_STATUS.BAD_REQUEST) return result.response;
+      lastNativeResponse = result.response;
+    }
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

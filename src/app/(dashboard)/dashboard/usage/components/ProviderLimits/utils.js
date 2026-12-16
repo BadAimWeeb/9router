@@ -779,6 +779,8 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
+      case "sail":
+      case "inference-net":
       case "opencode-zen":
       case "nanogpt-payg":
       case "openrouter":
