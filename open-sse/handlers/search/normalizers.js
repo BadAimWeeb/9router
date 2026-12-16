@@ -120,14 +120,29 @@ function normalizeDesearch(data) {
   };
 }
 
-function normalizeParallel(data) {
+function imageLink(value) {
+  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return /^https?:$/.test(url.protocol) && !url.username && !url.password;
+}
+
+function normalizeParallel(data, _query, searchType, provider) {
   const now = new Date().toISOString();
   const results = data.results.map((item, idx) => {
+    if (searchType === "images") {
+      if (!imageLink(item?.image_url) || !imageLink(item.source_page_url)) throw new Error("Invalid Parallel image result");
+      const result = makeResult(provider, {
+        title: item.title, url: item.source_page_url, image_url: item.image_url, source_type: "image",
+      }, idx, now);
+      result.metadata.width = Number.isSafeInteger(item.width) && item.width > 0 ? item.width : null;
+      result.metadata.height = Number.isSafeInteger(item.height) && item.height > 0 ? item.height : null;
+      return result;
+    }
     if (typeof item?.url !== "string" || !/^https?:\/\//i.test(item.url) || !Array.isArray(item.excerpts)
       || !item.excerpts.every(text => typeof text === "string")) {
       throw new Error("Invalid Parallel search result");
     }
-    return makeResult("parallel", {
+    return makeResult(provider, {
       url: item.url, title: item.title, snippet: item.excerpts.join("\n\n"), published_at: item.publish_date,
     }, idx, now);
   });
@@ -327,6 +342,7 @@ const NORMALIZERS = {
   "brave-search": normalizeBrave,
   "desearch": normalizeDesearch,
   "parallel": normalizeParallel,
+  "parallel-api": normalizeParallel,
   "perplexity": normalizePerplexity,
   "exa": normalizeExa,
   "tavily": normalizeTavily,
@@ -347,5 +363,5 @@ const NORMALIZERS = {
  */
 export function normalizeSearchResponse(providerId, data, query, searchType) {
   const fn = NORMALIZERS[providerId];
-  return fn ? fn(data, query, searchType) : { results: [], totalResults: null };
+  return fn ? fn(data, query, searchType, providerId) : { results: [], totalResults: null };
 }

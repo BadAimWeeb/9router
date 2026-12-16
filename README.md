@@ -1806,6 +1806,41 @@ curl http://localhost:20128/v1/web/fetch \
 
 `GET /v1/models/web` lists `parallel/search` and `parallel/fetch`. Both use [Parallel's anonymous MCP tools](https://parallel.ai/mcp), not the billed REST APIs. Queries and public URLs go to Parallel. Search returns ranked `results` with excerpt snippets (default 5, up to 10 from one response); fetch returns Markdown in `content.text`. Anonymous access has variable limits. If you receive HTTP 429, wait before retrying. The adapter never retries through another proxy or switches to a paid API. A combo you configure can still fall back to its other providers.
 
+### Parallel search modes, images and verticals
+
+Use **Media Providers → Web Search** or send the JSON below to `POST /v1/search`. `parallel` stays anonymous. To use [other search modes](https://docs.parallel.ai/search/modes), add a **Parallel API** connection with your Parallel key and allow `parallel-api` on the calling 9Router key. These are separate providers: selecting a paid mode on the free provider returns HTTP 400, never an automatic upgrade. Authenticated calls can incur charges. The dashboard checks the key by listing tools, without running a search.
+
+| `search_type` | `parallel` | `parallel-api` |
+|---|---|---|
+| `web` (default) | `fast` | `turbo`, `fast`, `basic`, `advanced` |
+| `images` | `fast` | `fast`, `advanced` |
+| `verticals` | Discover available sources | Discover sources for your account |
+| `vertical` | Use a returned ID and schema | Use a returned ID and schema |
+
+Web and image searches default to `fast` on both providers. For web, `turbo` prioritizes latency, `basic` gives longer snippets, and `advanced` favors depth. `GET /v1/models/info?id=parallel-api/search` lists available modes. The `usage.search_cost_usd` field shows the account charge when reported; `cost_source: "estimate"` marks a list-price estimate. Decisions remain fast-only.
+
+```json
+{"model":"parallel-api","query":"London museum architecture","mode":"basic"}
+```
+
+For images, `results[].url` is the source page and `results[].metadata` contains `image_url`, `width` and `height`. Dimensions can be null. The gateway returns links rather than downloading images.
+
+```json
+{"model":"parallel","search_type":"images","query":"Mount Fuji spring flowers","max_results":3}
+```
+
+For structured data, first discover [Parallel verticals](https://docs.parallel.ai/integrations/mcp/quickstart) with an objective. Inspect `verticals[].id`, `input_schema` and `price_per_call_usd`, or click **Use vertical** in the dashboard. Only the best matches include an input schema. If it's null, try a more specific query. Availability and supported arguments depend on the source and account.
+
+```json
+{"model":"parallel","search_type":"verticals","query":"Find museums in London and their opening hours"}
+```
+
+Then send the chosen ID with its `arguments` instead of a top-level query. Put source-specific controls such as `mode` inside `arguments`. The response preserves `citations` and returns the source's `content` as structured JSON when available, otherwise as text. For `places.search`, read `content.results`.
+
+```json
+{"model":"parallel","search_type":"vertical","vertical_id":"places.search","arguments":{"query":"museums","location":{"near":"London","country_code":"GB"},"mode":"fast"}}
+```
+
 ### List Models
 
 ```bash

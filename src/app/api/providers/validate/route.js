@@ -10,6 +10,7 @@ import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/q
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
 import { probeWebKey } from "open-sse/services/webKeyProbe.js";
+import { probeParallelApiKey } from "../parallelKeyProbe.js";
 import {
   createNousApiKeyProbe,
   getNousApiKeyValidationError,
@@ -268,6 +269,10 @@ export async function POST(request) {
 
       if (provider === "desearch") {
         return NextResponse.json(await probeDesearchApiKey(apiKey));
+      }
+
+      if (provider === "parallel-api") {
+        return NextResponse.json(await probeParallelApiKey(apiKey));
       }
 
       // Generic probe for webSearch/webFetch providers (config-driven)
