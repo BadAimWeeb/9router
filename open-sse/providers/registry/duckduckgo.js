@@ -1,0 +1,28 @@
+export default {
+  id: "duckduckgo",
+  alias: "duckduckgo",
+  display: {
+    name: "DuckDuckGo",
+    icon: "search",
+    color: "#DE5833",
+    textIcon: "DDG",
+    website: "https://duckduckgo.com",
+    notice: { text: "Anonymous HTML search without an API key. Uses DuckDuckGo's no-JS results page; automated searches may be rate-limited." },
+  },
+  category: "freeTier",
+  authType: "none",
+  noAuth: true,
+  serviceKinds: ["webSearch"],
+  searchConfig: {
+    baseUrl: "https://html.duckduckgo.com/html/",
+    method: "POST",
+    authType: "none",
+    authHeader: "none",
+    costPerQuery: 0,
+    searchTypes: ["web"],
+    params: ["query", "search_type", "max_results", "offset"],
+    defaultMaxResults: 5,
+    maxMaxResults: 10,
+    timeoutMs: 15000,
+  },
+};

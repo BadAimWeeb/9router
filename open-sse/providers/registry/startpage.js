@@ -1,0 +1,28 @@
+export default {
+  id: "startpage",
+  alias: "startpage",
+  display: {
+    name: "Startpage",
+    icon: "manage_search",
+    color: "#1A73E8",
+    textIcon: "SP",
+    website: "https://www.startpage.com",
+    notice: { text: "Best-effort public HTML search. Startpage may require an interactive browser challenge; 9Router stops and returns HTTP 429 instead of attempting it." },
+  },
+  category: "freeTier",
+  authType: "none",
+  noAuth: true,
+  serviceKinds: ["webSearch"],
+  searchConfig: {
+    baseUrl: "https://www.startpage.com/sp/search",
+    method: "POST",
+    authType: "none",
+    authHeader: "none",
+    costPerQuery: 0,
+    searchTypes: ["web"],
+    params: ["query", "search_type", "max_results", "offset"],
+    defaultMaxResults: 5,
+    maxMaxResults: 10,
+    timeoutMs: 15000,
+  },
+};
