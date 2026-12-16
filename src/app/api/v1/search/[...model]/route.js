@@ -44,6 +44,8 @@ export async function POST(request, { params }) {
   }));
   if (!response.ok) return cors(response);
 
+  // Open WebUI's link-only format would discard schemas, records and direct image URLs.
+  if (["verticals", "vertical", "images"].includes(body.search_type)) return cors(response);
   const data = await response.json();
   return cors(Response.json((data.results || []).map((result) => ({
     link: result.url,

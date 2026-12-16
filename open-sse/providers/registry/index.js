@@ -159,6 +159,7 @@ import pollinations from "./pollinations.js";
 import nanogpt from "./nanogpt.js";
 import nanogptPayg from "./nanogpt-payg.js";
 import parallel from "./parallel.js";
+import parallelApi from "./parallel-api.js";
 import exaMcp from "./exa-mcp.js";
 import hackernews from "./hackernews.js";
 import keenable from "./keenable.js";
@@ -327,6 +328,7 @@ export default [
   nanogpt,
   nanogptPayg,
   parallel,
+  parallelApi,
   exaMcp,
   hackernews,
   keenable,
