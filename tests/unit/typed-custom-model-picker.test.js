@@ -46,6 +46,49 @@ describe("typed custom model selection", () => {
   });
 });
 
+describe("System One provider selection", () => {
+  const id = "custom-systemone-local";
+  const node = { id, type: "custom-systemone", prefix: "decisions", name: "Local decisions" };
+  const connections = [{ provider: id, providerSpecificData: { prefix: node.prefix } }];
+  const customModels = [
+    { providerAlias: id, id: "org/router", type: "systemone", displayName: "Router" },
+    { providerAlias: node.prefix, id: "org/router", type: "systemone" },
+    { providerAlias: node.prefix, id: "legacy", type: "systemone" },
+    { providerAlias: id, id: "chat", type: "llm" },
+  ];
+
+  it("uses the node prefix for requests, deduplicates prefix rows and excludes chat models", () => {
+    const groups = buildModelGroups({ connections, providerNodes: [node], customModels, kindFilter: "systemone" });
+    expect(groups[id]).toMatchObject({ name: node.name, alias: node.prefix, models: [
+      { value: "decisions/org/router", name: "Router" }, { value: "decisions/legacy" },
+    ] });
+    expect(buildModelGroups({ connections, providerNodes: [node], customModels })[id]).toBeUndefined();
+    expect(buildModelGroups({ connections, customModels, kindFilter: "llm" })[id]).toBeUndefined();
+  });
+
+  it("keeps node registrations usable after the request prefix changes", () => {
+    const groups = buildModelGroups({ connections, providerNodes: [{ ...node, prefix: "new-prefix" }], customModels, kindFilter: "systemone" });
+    expect(groups[id].models.map((m) => m.value)).toEqual(["new-prefix/org/router"]);
+  });
+
+  it("resolves prefix registrations from a connection and respects disabled models and paused connections", () => {
+    const options = { connections, customModels: [customModels[2]], kindFilter: "systemone" };
+    expect(buildModelGroups(options)[id].models[0].value).toBe("decisions/legacy");
+    expect(buildModelGroups({ ...options, disabledModels: { decisions: ["legacy"] } })[id]).toBeUndefined();
+    expect(buildModelGroups({ ...options, connections: [{ ...connections[0], isActive: false }], providerNodes: [node] })[id]).toBeUndefined();
+  });
+
+  it("keeps a manually registered Inference.net decision separate from a chat model with the same ID", () => {
+    const provider = "inference-net";
+    const decision = { providerAlias: provider, id: "tenant/shared", type: "systemone", name: "Decision" };
+    const options = { connections: [{ provider }], customModels: [decision] };
+    expect(buildModelGroups({ ...options, kindFilter: "systemone" })[provider].models).toContainEqual(expect.objectContaining({ value: "inference-net/tenant/shared", name: "Decision" }));
+    expect(buildModelGroups(options)[provider]?.models.some((m) => m.id === decision.id)).toBeFalsy();
+    const chat = buildModelGroups({ ...options, customModels: [decision, { ...decision, type: "llm", name: "Chat" }] });
+    expect(chat[provider].models.find((m) => m.id === decision.id)?.name).toBe("Chat");
+  });
+});
+
 describe("OpenCode Go chat and dedicated models", () => {
   const decisions = ["jev-1.14", "gemini-decision-1", "gpt-6-luna-decision"];
   const embeddings = ["text-embedding-3-small", "qwen3-embedding-8b", "gemini-embedding-2"];

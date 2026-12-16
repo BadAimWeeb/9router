@@ -127,7 +127,9 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
-    const kind = new URL(request.url).searchParams.get("kind") === "stt" ? "stt" : null;
+    const requested = new URL(request.url).searchParams.get("kind");
+    const kind = requested === "stt" || (requested === "systemone" && connection.provider === "inference-net") ||
+      (requested === "async" && connection.provider === "sail") ? requested : null;
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const catalog = await resolveNanoGptModels(connection.provider, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

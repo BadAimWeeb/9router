@@ -695,6 +695,11 @@ export function calculateCostFromTokens(tokens, pricing) {
   // are subsets, so subtract both to avoid charging them at the full input rate.
   const nonCachedInput = Math.max(0, inputTokens - cachedTokens - cacheCreationTokens);
 
+  const tiers = pricing.service_tiers;
+  if (tiers && Object.hasOwn(tiers, tokens.service_tier)) {
+    pricing = tiers[tokens.service_tier];
+  }
+
   // Long-context tier: a request whose cache-inclusive prompt exceeds the
   // threshold bills every rate at the tier price (e.g. Claude Haiku 5.5 > 100K).
   const longContext = pricing.long_context;

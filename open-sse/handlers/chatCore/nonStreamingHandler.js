@@ -1,3 +1,4 @@
+import { sailForegroundTier } from "../../config/sail.js";
 import { FORMATS } from "../../translator/formats.js";
 import { needsTranslation, responsesToolCalls } from "../../translator/index.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
@@ -248,7 +249,9 @@ async function readNonStreamingResponse({ providerResponse, provider, model, sou
   // Decloak tool_use names once on raw Claude body, before any translation (INPUT side)
   responseBody = decloakToolNames(responseBody, toolNameMap);
 
-  const usage = await resolveUsageCost(provider, model, extractUsageFromResponse(responseBody));
+  const tokens = extractUsageFromResponse(responseBody);
+  if (provider === "sail" && tokens) tokens.service_tier = responseBody.service_tier || sailForegroundTier(body);
+  const usage = await resolveUsageCost(provider, model, tokens);
   appendLog({ tokens: usage, status: "200 OK" });
   saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
   if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));

@@ -1,7 +1,7 @@
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomSystemoneProvider, AI_PROVIDERS } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { probeDesearchApiKey } from "open-sse/services/desearch.js";
 import { probeWebKey } from "open-sse/services/webKeyProbe.js";
@@ -590,7 +590,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
     );
   }
 
-  if (isOpenAICompatibleProvider(connection.provider)) {
+  if (isOpenAICompatibleProvider(connection.provider) || isCustomSystemoneProvider(connection.provider)) {
     const modelsBase = connection.providerSpecificData?.baseUrl;
     if (!modelsBase) return { valid: false, error: "Missing base URL" };
     try {
@@ -861,6 +861,8 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
         const res = await fetchWithConnectionProxy("https://api.hyperbolic.xyz/v1/models", { headers: { Authorization: `Bearer ${connection.apiKey}` } }, effectiveProxy);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
       }
+      case "sail":
+      case "inference-net":
       case "tokenharbor":
       case "dahl":
       case "atria":

@@ -1,3 +1,4 @@
+import { sailTierInfo } from "open-sse/config/sail.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind, isNonChatModel } from "@/shared/constants/models";
 import {
   ALIAS_TO_ID,
@@ -5,6 +6,7 @@ import {
   FREE_PROVIDERS,
   getProviderAlias,
   isAnthropicCompatibleProvider,
+  isCustomSystemoneProvider,
   isOpenAICompatibleProvider,
 } from "@/shared/constants/providers";
 import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
@@ -303,13 +305,15 @@ const MODEL_TYPE_TO_KIND = {
   // them as LLMs makes clients pick them for chat, where the upstream rejects
   // the protocol with 400 ModelProtocolUnsupported.
   systemone: "systemone",
+  async: "async",
   decision: "systemone",
   speech: "tts",
   transcription: "stt",
   realtime: "realtime",
 };
 
-function modelKind(model) {
+function modelKind(model, background = false) {
+  if (background && model.serviceTiers?.includes("flex")) return "async";
   const k = model?.kind || model?.type;
   if (!k) return LLM_KIND;
   return MODEL_TYPE_TO_KIND[k] || LLM_KIND;
@@ -454,6 +458,8 @@ async function fetchCompatibleModels(connection) {
 // Provider matches kindFilter when its serviceKinds intersect the requested kinds.
 // LLM is the default kind for providers missing serviceKinds.
 function providerMatchesKinds(providerId, kindFilter) {
+  if (isCustomSystemoneProvider(providerId)) return kindFilter.includes("systemone");
+  if (providerId === "sail" && kindFilter.includes("async")) return true;
   const provider = AI_PROVIDERS[providerId];
   const kinds = Array.isArray(provider?.serviceKinds) && provider.serviceKinds.length > 0
     ? provider.serviceKinds
@@ -544,6 +550,7 @@ function comboListingPricing(name, combosByName, pricingById, visiting = new Set
  * @param {string[]} kindFilter - List of service kinds to include (e.g. ["llm"], ["webSearch","webFetch"]).
  */
 export async function buildModelsList(kindFilter, options = {}) {
+  const background = kindFilter.includes("async");
   // When this header is present, the /v1/models request came from another
   // 9router instance's fetchCompatibleModels — skip dynamic fetch to break
   // cross-instance recursive loops.
@@ -701,7 +708,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
       for (const model of providerModels) {
-        if (!kindFilter.includes(modelKind(model))) continue;
+        if (!kindFilter.includes(modelKind(model, background))) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
         const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || PROVIDER_PRICING[providerId]?.[model.id] || getCatalogPricing(providerId, model.id) || getStaticPricingForModel(providerId, model.id));
         if (pricing) pricingById.set(`${providerId}/${model.id}`, pricing);
@@ -777,7 +784,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       // Build kind lookup for static models so we can filter even when only IDs are exposed
       const staticModelKindById = new Map(
-        providerModels.map((m) => [m.id, modelKind(m)])
+        providerModels.map((m) => [m.id, modelKind(m, background)])
       );
       const staticNamesById = new Map(providerModels.map(({ id, name }) => [id, name]));
       const liveNamesById = new Map();
@@ -1016,6 +1023,22 @@ export async function buildModelsList(kindFilter, options = {}) {
   const seenModelIds = new Set();
   for (const model of models) {
     if (!model?.id || seenModelIds.has(model.id)) continue;
+    if (model.owned_by === "sail") {
+      const id = model.id.slice("sail/".length);
+      const meta = PROVIDER_MODELS.sail.find(entry => entry.id === id);
+      if (meta?.serviceTiers) {
+        Object.assign(model, sailTierInfo(meta, background));
+        if (background) {
+          model.kind = "async";
+          model.context_length = meta.contextLength;
+          // A foreground base price would misrepresent both background tiers.
+          delete model.pricing;
+        }
+        const rates = configuredPricing.sail?.[id] || PROVIDER_PRICING.sail[id];
+        if (rates) model.pricing_by_tier = Object.fromEntries(model.service_tiers.map(tier =>
+          [tier, staticPricingForListing(rates.service_tiers?.[tier] || rates)]));
+      }
+    }
     seenModelIds.add(model.id);
     if (kindFilter.includes(LLM_KIND) && model.owned_by === "combo" && !model.kind) {
       const pricing = comboListingPricing(model.id, combosByName, pricingById);

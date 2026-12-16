@@ -2,11 +2,11 @@
 
 import { applyQoderModelNames } from "@/shared/utils/providerCustomModels";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState } from "react";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, Select } from "@/shared/components";
 import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
-import { getProviderAlias } from "@/shared/constants/providers";
+import { getProviderAlias, isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { PCM_RATES } from "open-sse/config/ttsCodecs.js";
 
@@ -111,11 +111,8 @@ AddCustomModelModal.propTypes = {
 };
 
 // ── ModelsCard ─────────────────────────────────────────────────
-// Self-contained card: shows models for a provider, filtered by optional `kindFilter`.
-// kindFilter: if provided, only shows models with matching type/kinds field.
-export default function ModelsCard({ providerId, kindFilter, providerAliasOverride, catalogModels, catalogError = "", suggestedModels = [] }) {
+export default function ModelsCard({ providerId, kindFilter, providerAliasOverride, catalogModels, customModels, refreshCustomModels, catalogError = "", suggestedModels = [] }) {
   const { copied, copy } = useCopyToClipboard();
-  const [customModels, setCustomModels] = useState([]);
   const [modelTestResults, setModelTestResults] = useState({});
   const [testingModelId, setTestingModelId] = useState(null);
   const [testError, setTestError] = useState("");
@@ -126,44 +123,34 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
   const [codecSaving, setCodecSaving] = useState(false);
 
   const providerAlias = providerAliasOverride || getProviderAlias(providerId);
+  const storageAlias = isCustomSystemoneProvider(providerId) ? providerId : providerAlias;
   const effectiveType = kindFilter || "llm";
   // These operations require explicit voice/job options. Never probe via chat or start a paid video as a test.
   const canPing = effectiveType !== "video" && effectiveType !== "tts";
-
-  const fetchData = useCallback(async () => {
-    try {
-      const query = providerId === "openrouter" ? "?provider=openrouter" : "";
-      const customRes = await fetch(`/api/models/custom${query}`, { cache: "no-store" });
-      const customData = await customRes.json();
-      if (customRes.ok) setCustomModels(customData.models || []);
-    } catch (e) { console.log("ModelsCard fetch error:", e); }
-  }, [providerId]);
-
-  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleAddCustomModel = async (modelId, name) => {
     const res = await fetch("/api/models/custom", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ providerAlias, id: modelId, type: effectiveType, ...(name ? { name } : {}) }),
+      body: JSON.stringify({ providerAlias: storageAlias, id: modelId, type: effectiveType, ...(name ? { name } : {}) }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || "Could not add model");
     }
-    await fetchData();
+    await refreshCustomModels();
     window.dispatchEvent(new Event("customModelChanged"));
   };
 
-  const handleDeleteCustomModel = async (modelId) => {
+  const handleDeleteCustomModel = async (model) => {
     try {
-      const params = new URLSearchParams({ providerAlias, id: modelId, type: effectiveType });
+      const params = new URLSearchParams({ providerAlias: model.providerAlias, id: model.id, type: effectiveType });
       const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE" });
-      if (res.ok) {
-        await fetchData();
-        window.dispatchEvent(new CustomEvent("customModelChanged"));
-      }
-    } catch (e) { console.log("delete custom model error:", e); }
+      if (!res.ok) throw new Error((await res.json()).error || "Could not remove model");
+      await refreshCustomModels();
+      setTestError("");
+      window.dispatchEvent(new Event("customModelChanged"));
+    } catch (error) { setTestError(error.message); }
   };
 
   const handleTestModel = async (modelId) => {
@@ -193,12 +180,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
       })
     : allBuiltIn;
 
-  // Custom models for this provider + kind, dedupe vs built-in
-  const myCustomModels = customModels.filter(
-    (m) => m.providerAlias === providerAlias
-      && getModelKind(m, "llm") === effectiveType
-      && !builtInModels.some((b) => b.id === m.id)
-  );
+  const myCustomModels = customModels.filter((m) => !builtInModels.some((b) => b.id === m.id));
 
   const displayModels = applyQoderModelNames(builtInModels, customModels, providerAlias);
   const configured = (model) => customModels.find((m) => m.providerAlias === providerAlias && m.type === "tts" && m.id === model.id)?.upstreamFormat || "";
@@ -212,6 +194,9 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
         </div>
         {testError && <p className="text-xs text-red-500 mb-3 break-words">{testError}</p>}
         {catalogError && <p role="alert" className="text-xs text-red-500 mb-3 break-words">{catalogError}</p>}
+        {effectiveType === "systemone" && !builtInModels.length && !myCustomModels.length && (
+          <p className="text-sm text-text-muted mb-3">Add a decision model ID from your provider without the <code>{providerAlias}/</code> prefix. Saved models are available in the Smart Router picker.</p>
+        )}
 
         <div className="flex flex-wrap gap-2 mb-3">
           {suggestedModels.filter((model) => getModelKind(model) === effectiveType && !myCustomModels.some((custom) => custom.id === model.id) && !builtInModels.some((builtIn) => builtIn.id === model.id)).map((model) => (
@@ -245,7 +230,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
               fullModel={`${providerAlias}/${model.id}`}
               copied={copied}
               onCopy={copy}
-              onDeleteAlias={() => handleDeleteCustomModel(model.id)}
+              onDeleteAlias={() => handleDeleteCustomModel(model)}
               testStatus={modelTestResults[model.id]}
               onTest={canPing ? () => handleTestModel(model.id) : undefined}
               isTesting={testingModelId === model.id}
@@ -281,7 +266,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
             try {
               const res = await fetch("/api/models/custom", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerAlias, id: codecModel.id, type: "tts", upstreamFormat: codec }) });
               if (!res.ok) throw new Error("Failed to save model codec");
-              await fetchData(); window.dispatchEvent(new Event("customModelChanged")); setCodecModel(null);
+              await refreshCustomModels(); window.dispatchEvent(new Event("customModelChanged")); setCodecModel(null);
             } catch (err) { setCodecError(err.message); } finally { setCodecSaving(false); }
           }}>Save</Button>
         </div>
@@ -295,6 +280,8 @@ ModelsCard.propTypes = {
   kindFilter: PropTypes.string, // e.g. "tts", "embedding" — filters models shown
   providerAliasOverride: PropTypes.string, // override alias (e.g. for custom-embedding nodes using prefix)
   catalogModels: PropTypes.array,
+  customModels: PropTypes.array.isRequired,
+  refreshCustomModels: PropTypes.func.isRequired,
   catalogError: PropTypes.string,
   suggestedModels: PropTypes.array,
 };

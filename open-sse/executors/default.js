@@ -174,6 +174,12 @@ export class DefaultExecutor extends BaseExecutor {
           force_nonempty_content: true,
         };
       }
+      // Sail Chat requires the new name; native Messages still needs max_tokens.
+      if (this.provider === "sail" && (credentials?.runtimeTransport?.format ?? this.config.format) === "openai" && transformed.max_tokens !== undefined) {
+        if (transformed === body) transformed = { ...body };
+        transformed.max_completion_tokens ??= transformed.max_tokens;
+        delete transformed.max_tokens;
+      }
       stripUnsupportedParams(this.provider, model, transformed);
     }
 

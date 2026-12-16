@@ -276,6 +276,10 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   }
 
   const { provider, model } = modelInfo;
+  if (provider === "sail") {
+    const invalid = sailTierError(model, body, false);
+    if (invalid) return errorResponse(HTTP_STATUS.BAD_REQUEST, invalid);
+  }
   if (!budgetChecked && hasQuotaRules(keyRecord)) {
     const denied = await enforceModelBudget(keyRecord, provider, model);
     if (denied) return denied;
@@ -291,7 +295,11 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     );
   }
 
-  const kind = getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
+  let kind = getModelType(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
+  if (isCustomSystemoneProvider(provider) || (provider === "inference-net" && !kind &&
+      (await getCustomModels()).some(c => c.type === "systemone" && c.providerAlias === provider && c.id === model))) {
+    kind = "systemone";
+  }
   const endpoint = dedicatedEndpoints[kind];
   if (endpoint) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `Model ${provider}/${model} requires the /v1/${endpoint} endpoint`);

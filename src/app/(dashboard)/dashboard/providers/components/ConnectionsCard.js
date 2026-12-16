@@ -202,7 +202,7 @@ ConnectionRow.propTypes = {
 
 // ── ConnectionsCard ────────────────────────────────────────────
 // Self-contained card: fetches, displays and manages all connections for a provider.
-export default function ConnectionsCard({ providerId, isOAuth, loginProviderId = null }) {
+export default function ConnectionsCard({ providerId, providerName, isOAuth, loginProviderId = null }) {
   const [connections, setConnections] = useState([]);
   const [proxyPools, setProxyPools] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -391,7 +391,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       <AddApiKeyModal
         isOpen={showAddModal}
         provider={providerId}
-        providerName={provider?.name || providerId}
+        providerName={providerName || provider?.name || providerId}
         authType={provider?.authType}
         authHint={provider?.authHint}
         website={provider?.website}
@@ -425,6 +425,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
 
 ConnectionsCard.propTypes = {
   providerId: PropTypes.string.isRequired,
+  providerName: PropTypes.string,
   isOAuth: PropTypes.bool,
   loginProviderId: PropTypes.string,
 };

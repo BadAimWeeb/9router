@@ -1,11 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getModelsByProviderId } from "@/shared/constants/models";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
+import { getProviderAlias, isCustomSystemoneProvider } from "@/shared/constants/providers";
+import { getCustomSystemoneModels } from "@/shared/utils/providerCustomModels";
 
-export function useProviderModels(providerId) {
+export function useProviderModels(providerId, kind, customAlias) {
   const [catalog, setCatalog] = useState(null);
   const [error, setError] = useState("");
+  const [registrations, setRegistrations] = useState([]);
+  const [registrationError, setRegistrationError] = useState("");
+  const refreshCustomModels = useCallback(async (signal) => {
+    const query = providerId === "openrouter" ? "?provider=openrouter" : "";
+    try {
+      const response = await fetch(`/api/models/custom${query}`, { cache: "no-store", signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Failed to load custom models");
+      setRegistrations(data.models || []);
+      setRegistrationError("");
+    } catch (err) {
+      if (!signal?.aborted) setRegistrationError(err.message);
+    }
+  }, [providerId]);
+
+  useEffect(() => {
+    if (kind === "batch" || kind === "webSearch" || kind === "webFetch") return;
+    const controller = new AbortController();
+    refreshCustomModels(controller.signal);
+    return () => controller.abort();
+  }, [kind, refreshCustomModels]);
+
+  const customModels = useMemo(() => {
+    if (isCustomSystemoneProvider(providerId)) return getCustomSystemoneModels(registrations, providerId, customAlias);
+    const alias = customAlias || getProviderAlias(providerId);
+    return registrations.filter((model) => model.providerAlias === alias && getModelKind(model, "llm") === kind);
+  }, [registrations, providerId, kind, customAlias]);
+
   useEffect(() => {
     setCatalog(null);
     setError("");
@@ -28,5 +58,11 @@ export function useProviderModels(providerId) {
     })();
     return () => { cancelled = true; };
   }, [providerId]);
-  return { models: catalog?.providerId === providerId ? catalog.models : getModelsByProviderId(providerId), suggestedModels: catalog?.providerId === providerId ? catalog.suggestedModels : [], error };
+  return {
+    models: catalog?.providerId === providerId ? catalog.models : getModelsByProviderId(providerId),
+    suggestedModels: catalog?.providerId === providerId ? catalog.suggestedModels : [],
+    customModels,
+    refreshCustomModels,
+    error: error || registrationError,
+  };
 }

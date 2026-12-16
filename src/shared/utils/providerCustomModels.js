@@ -2,6 +2,18 @@ function modelType(model) {
   return model?.kind || model?.type || "llm";
 }
 
+// The node ID survives prefix edits. Prefer it over older rows keyed by the request prefix.
+export function getCustomSystemoneModels(customModels, providerId, prefix) {
+  const models = new Map();
+  for (const model of customModels) {
+    if (modelType(model) !== "systemone") continue;
+    if (model.providerAlias === providerId || (model.providerAlias === prefix && !models.has(model.id))) {
+      models.set(model.id, model);
+    }
+  }
+  return [...models.values()];
+}
+
 export function applyQoderModelNames(models, customModels, providerAlias) {
   if (providerAlias !== "qd" && providerAlias !== "qdcn") return models;
   const names = new Map(customModels

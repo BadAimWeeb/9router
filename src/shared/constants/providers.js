@@ -1,3 +1,4 @@
+import { CUSTOM_SYSTEMONE_PREFIX } from "open-sse/config/customSystemone.js";
 // Provider definitions
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
@@ -98,6 +99,10 @@ export function isOpenAICompatibleProvider(providerId) {
 
 export function isAnthropicCompatibleProvider(providerId) {
   return typeof providerId === "string" && providerId.startsWith(ANTHROPIC_COMPATIBLE_PREFIX);
+}
+
+export function isCustomSystemoneProvider(providerId) {
+  return typeof providerId === "string" && providerId.startsWith(CUSTOM_SYSTEMONE_PREFIX);
 }
 
 export function isCustomEmbeddingProvider(providerId) {
