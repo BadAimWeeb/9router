@@ -1774,6 +1774,22 @@ curl "$NINEROUTER_URL/v1/web/fetch" -H "Authorization: Bearer $NINEROUTER_API_KE
   -H 'Content-Type: application/json' -d '{"model":"jina-reader-free","url":"https://example.com","format":"markdown"}'
 ```
 
+### Parallel Decisions via System One
+
+Select **Media Providers → System One → Parallel** or use `parallel/web-decisions` directly. This built-in model uses the anonymous `web_decisions` MCP tool. No Parallel key or model configuration is required. **Only send public information:** Parallel uses the state and questions for web research. This also applies if you explicitly choose this model for smart routing, which shares prompt context.
+
+```bash
+curl "$NINEROUTER_URL/v1/systemone" \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel/web-decisions","state":{"website":"example.com"},"questions":{
+    "reserved":{"type":"noul","instructions":"Is this domain reserved for documentation?"},
+    "owner":{"type":"choice","instructions":"Who maintains the domain?","criteria":{"iana":"IANA","other":"Another organization"}},
+    "fit":{"type":"score","instructions":"Rate suitability for documentation.","criteria":["Unsuitable","Intended for examples"]}
+  }}'
+```
+
+Send 1–100 [named questions](https://docs.parallel.ai/decisions/question-types) together. Read `answers` by name: `noul` is a probability, `choice` selects one of 2–255 options, and `score` is a fractional zero-based index over 2–10 levels. A `refusal` is not a negative answer. Citations apply to the whole request. Optional `advanced_settings` supports `location`, `after_date` and `include_excerpts`. Anonymous limits apply; there is no paid fallback.
+
 ### Free web search and fetch with Parallel
 
 Choose **Media Providers → Web → Parallel** under either Web Search or Web Fetch. No Parallel account, API key, or MCP client is needed. The optional **Proxy Pool** setting applies to both tools. Use your **9Router** key if your server requires one; it is not sent to Parallel.
