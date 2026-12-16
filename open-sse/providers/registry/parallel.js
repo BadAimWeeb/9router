@@ -30,8 +30,9 @@ const parallel = {
   systemoneConfig: { ...mcp, timeoutMs: 60000 },
   searchConfig: {
     ...mcp,
-    searchTypes: ["web"],
-    params: ["query", "search_type", "max_results", "offset"],
+    searchTypes: ["web", "images", "verticals", "vertical"],
+    modes: { web: ["fast"], images: ["fast"] },
+    params: ["query", "search_type", "mode", "max_results", "offset", "vertical_id", "arguments"],
     defaultMaxResults: 5,
     maxMaxResults: 10,
     timeoutMs: 15000,

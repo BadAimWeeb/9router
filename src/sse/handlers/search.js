@@ -66,7 +66,7 @@ export async function handleSearch(request) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: provider (or model)");
   }
 
-  if (!query || typeof query !== "string" || !query.trim()) {
+  if (body.search_type !== "vertical" && (!query || typeof query !== "string" || !query.trim())) {
     log.warn("SEARCH", "Missing query");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: query");
   }
@@ -101,14 +101,20 @@ export async function handleSearch(request) {
 }
 
 async function handleSingleProviderSearch(body, providerInput, request, apiKey, budget, settings) {
-  const query = body.query;
   const providerId = resolveProviderId(providerInput);
   if (budget) {
     const denied = await enforceModelBudget(budget, providerId, "search");
     if (denied) return denied;
   }
-  const record = (connectionId) => saveRequestUsage({ apiKey, provider: providerId, model: "search", connectionId,
-    endpoint: new URL(request.url).pathname, requestId: crypto.randomUUID(), tokens: {} });
+  const record = (connectionId, usage) => {
+    const tokens = {};
+    if (providerId === "parallel-api" && Number.isFinite(usage?.search_cost_usd)) {
+      tokens.cost = usage.search_cost_usd;
+      tokens.cost_source = usage.cost_source || "upstream";
+    }
+    return saveRequestUsage({ apiKey, provider: providerId, model: "search", connectionId,
+      endpoint: new URL(request.url).pathname, requestId: crypto.randomUUID(), tokens });
+  };
   const resolvedProvider = AI_PROVIDERS[providerId];
 
   if (!resolvedProvider) {
@@ -132,7 +138,10 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
 
   // Sanitized body forwarded to core
   const coreBody = {
-    query: query.trim(),
+    query: body.query,
+    mode: body.mode,
+    vertical_id: body.vertical_id,
+    arguments: body.arguments,
     provider: providerId,
     max_results: body.max_results,
     search_type: body.search_type,
@@ -235,11 +244,11 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
     });
 
     if (result.success) {
-      if (budget) await record(credentials.connectionId);
+      if (budget || providerId === "parallel-api") await record(credentials.connectionId, result.data.usage);
       return result.response;
     }
 
-    if (result.status === 499) return result.response;
+    if (result.status === 499 || (providerId === "parallel-api" && result.status === 400)) return result.response;
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, credentialProviderId, searchLockKey);
 
     if (shouldFallback) {

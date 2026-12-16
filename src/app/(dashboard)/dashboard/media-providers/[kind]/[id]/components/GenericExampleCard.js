@@ -7,6 +7,7 @@ import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useCurlExample } from "@/shared/components/DemoKeySelect";
 import { Row, KIND_EXAMPLE_CONFIG, MEDIA_FIELD_CLASS } from "./exampleShared";
+import { ParallelSearchFields, ParallelSearchPreview, parallelSearchDefaults, parallelSearchRequest } from "./ParallelSearchExample";
 
 const CLOUDFLARE_TEST_IMAGE_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog.png";
 const CLOUDFLARE_TEST_MASK_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog-mask.png";
@@ -58,7 +59,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
   const hasFormats = Array.isArray(formats) && formats.length > 0;
   const search = kind === "webSearch" ? AI_PROVIDERS[providerId]?.searchConfig : null;
-  const extraFields = (safeExConfig.extraFields || []).filter(field => !search?.params || search.params.includes(field.key)).map(field => {
+  const parallelSearch = search && (providerId === "parallel" || providerId === "parallel-api");
+  const extraFields = parallelSearch ? [] : (safeExConfig.extraFields || []).filter(field => !search?.params || search.params.includes(field.key)).map(field => {
     if (field.key === "max_results" && search) {
       return { ...field, default: search.defaultMaxResults ?? field.default, max: search.maxMaxResults ?? field.max };
     }
@@ -76,11 +78,11 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   const supportsEdit = !!(Array.isArray(selectedModelObj?.capabilities) ? selectedModelObj.capabilities.includes("edit") : selectedModelObj?.capabilities?.imageEdit);
   const supportsMask = Array.isArray(selectedModelObj?.capabilities) && selectedModelObj.capabilities.includes("mask");
 
-  const [input, setInput] = useState(safeExConfig.defaultInput || "");
+  const [input, setInput] = useState(parallelSearch ? "Museums in London and their opening hours" : safeExConfig.defaultInput || "");
   const [question, setQuestion] = useState("");
   const [refImage, setRefImage] = useState("");
   const [maskImage, setMaskImage] = useState("");
-  const [extraValues, setExtraValues] = useState(() =>
+  const [extraValues, setExtraValues] = useState(() => parallelSearch ? parallelSearchDefaults(search) :
     extraFields.reduce((acc, f) => { acc[f.key] = f.default ?? ""; return acc; }, {})
   );
   const { apiKey, curlKey, picker, preview } = useCurlExample();
@@ -146,7 +148,16 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   } : {
     questions: { is_urgent: { type: "noul", instructions: question.trim() || "Does this request require urgent attention?" } },
   }) : {};
-  const requestBody = {
+  const parallelRequest = parallelSearch ? parallelSearchRequest(search, extraValues, input) : null;
+  const canRun = modelFull && !parallelRequest?.error && (parallelRequest?.body?.search_type === "vertical" || input.trim());
+  const changeSearch = (patch) => {
+    if (patch.search_type && patch.search_type !== extraValues.search_type) {
+      setResult(null);
+      setError("");
+    }
+    setExtraValues({ ...extraValues, ...patch });
+  };
+  const requestBody = parallelSearch ? { model: modelFull, ...parallelRequest.body } : {
     model: modelFull,
     [exConfig.bodyKey]: input,
     ...exConfig.extraBody,
@@ -166,7 +177,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
   -d '${JSON.stringify(requestBody).replaceAll("'", "'\\''")}'${wantBinary ? " \\\n  --output image.png" : ""}`;
 
   const handleRun = async () => {
-    if (!input.trim() || !modelFull) return;
+    if (!canRun) return;
     setRunning(true);
     setError("");
     setResult(null);
@@ -373,7 +384,11 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
         )}
 
         {/* Input */}
-        <Row label={exConfig.inputLabel}>
+        {parallelSearch ? (
+          <fieldset disabled={running} className="flex min-w-0 flex-col gap-2.5">
+            <ParallelSearchFields search={search} values={extraValues} update={changeSearch} input={input} setInput={setInput} paid={providerId === "parallel-api"} />
+          </fieldset>
+        ) : <Row label={exConfig.inputLabel}>
           <div className="relative">
             <input
               value={input}
@@ -391,7 +406,7 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               </button>
             )}
           </div>
-        </Row>
+        </Row>}
 
         {/* Question for System One */}
         {kind === "systemone" && (
@@ -580,18 +595,21 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
             <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">Request</span>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
               <button
+                disabled={!!parallelRequest?.error}
                 onClick={() => copyCurl(curlSnippet)}
                 className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-primary transition-colors"
               >
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!input.trim() || !modelFull || (zenVideo && (!apiKey || canPoll))} className="w-full sm:w-auto">
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!canRun || (zenVideo && (!apiKey || canPoll))} className="w-full sm:w-auto">
                 {zenVideo ? "Submit video" : running ? "Running..." : "Run"}
               </Button>
             </div>
           </div>
-          <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
+          {parallelRequest?.error ? <p role="alert" className="text-sm text-red-500">{parallelRequest.error}</p> : (
+            <pre className="lg-inset rounded-xl px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all">{preview(curlSnippet)}</pre>
+          )}
         </div>
 
         {/* Streaming progress */}
@@ -640,6 +658,9 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               </button>
             )}
           </div>
+          {parallelSearch && result && (
+            <ParallelSearchPreview data={result.data} onSelect={changeSearch} query={input} paid={providerId === "parallel-api"} />
+          )}
           {jobPath && (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-text-muted" role="status">
               <span>Job: {status}{typeof result.data.progress === "number" && ` · ${result.data.progress}%`}</span>
@@ -687,8 +708,8 @@ export function GenericExampleCard({ providerId, kind, catalogModels }) {
               />
             </div>
           )}
-          <pre className="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">
-            {result ? resultJson : zenVideo ? "The server will return a request_id and job status." : exConfig.defaultResponse}
+          <pre className={`bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70 ${parallelSearch ? "max-h-80 overflow-y-auto" : ""}`}>
+            {result ? resultJson : parallelSearch ? "Run the request to preview the response JSON." : zenVideo ? "The server will return a request_id and job status." : exConfig.defaultResponse}
           </pre>
         </div>
       </div>

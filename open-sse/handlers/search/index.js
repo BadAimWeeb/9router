@@ -12,7 +12,7 @@ import { makeResult, normalizeSearchResponse } from "./normalizers.js";
 import { webAdapters } from "../web/index.js";
 import { handleChatSearch } from "./chatSearch.js";
 import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
-import { callParallelTool } from "../parallelMcp.js";
+import { runParallelSearch } from "./parallel.js";
 
 const GLOBAL_TIMEOUT_MS = 15000;
 const NON_RETRIABLE = new Set([400, 401, 403, 404]);
@@ -84,13 +84,18 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   }
 
   const search = webAdapters.get(provider.id)?.search;
-  if ((search || provider.id === "parallel") && body.max_results != null && (!Number.isSafeInteger(body.max_results) || body.max_results < 1)) {
+  const parallel = provider.id === "parallel" || provider.id === "parallel-api";
+  if ((search || parallel) && body.max_results != null && (!Number.isSafeInteger(body.max_results) || body.max_results < 1)) {
     return { success: false, status: 400, error: "max_results must be a positive integer" };
   }
 
   const params = {
     query: body.query,
     searchType: body.search_type || (providerConfig.searchTypes?.[0] || "web"),
+    mode: body.mode,
+    verticalId: body.vertical_id,
+    verticalArgs: body.arguments,
+    requestedMaxResults: body.max_results,
     maxResults: Math.min(body.max_results || providerConfig.defaultMaxResults || 5, providerConfig.maxMaxResults || 100),
     token,
     country: body.country,
@@ -141,10 +146,8 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
         results: result.data.results.map((item, idx) => makeResult(provider.id, item, idx + offset, now)),
         totalResults: result.data.totalResults ?? null,
       };
-    } else if (provider.id === "parallel") {
-      const result = await callParallelTool({ url, init }, { timeoutMs: timeout, signal, proxyOptions });
-      if (!result.success) return result;
-      data = result.data;
+    } else if (parallel) {
+      return await runParallelSearch({ url, init }, { timeoutMs: timeout, signal, proxyOptions }, provider.id, params, startTime);
     } else {
       const controller = new AbortController();
       timer = setTimeout(() => controller.abort(), timeout);
@@ -163,9 +166,8 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
       data = await resp.json();
     }
     normalized ??= normalizeSearchResponse(provider.id, data, params.query, params.searchType);
-    // Anonymous Parallel returns one ranked set; TinyFish has fixed 10-result pages.
-    const pageOffset = provider.id === "parallel" ? (params.offset ?? 0)
-      : provider.id === "tinyfish" && Number.isInteger(params.offset) && params.offset > 0 ? params.offset % 10 : 0;
+    // TinyFish has fixed 10-result pages.
+    const pageOffset = provider.id === "tinyfish" && Number.isInteger(params.offset) && params.offset > 0 ? params.offset % 10 : 0;
     const results = normalized.results.slice(pageOffset, pageOffset + params.maxResults);
     const duration = Date.now() - startTime;
     const usage = {
@@ -219,7 +221,11 @@ export async function handleSearchCore({ body, provider, providerConfig, credent
   const globalStartTime = Date.now();
 
   // 1. Sanitize query
-  const { clean, error: sanitizeError } = sanitizeQuery(body.query || "");
+  const vertical = body.search_type === "vertical";
+  if ((vertical || body.search_type === "verticals" || body.search_type === "images") && !providerConfig?.searchTypes?.includes(body.search_type)) {
+    return errorResult(400, `Provider ${provider.id} does not support this search_type`);
+  }
+  const { clean, error: sanitizeError } = vertical ? { clean: "" } : sanitizeQuery(body.query || "");
   if (sanitizeError) return errorResult(400, sanitizeError);
   const normalizedBody = { ...body, query: clean };
 

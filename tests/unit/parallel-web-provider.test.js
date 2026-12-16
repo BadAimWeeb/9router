@@ -1,6 +1,7 @@
 import dns from "node:dns";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as search } from "@/app/api/v1/search/route.js";
+import { POST as pathSearch } from "@/app/api/v1/search/[...model]/route.js";
 import { POST as decide } from "@/app/api/v1/systemone/route.js";
 import { resolveSmartChoice } from "@/sse/services/systemoneRouter.js";
 import { validateSystemonePayload } from "open-sse/handlers/systemoneCore.js";
@@ -23,10 +24,11 @@ vi.mock("undici", () => ({
 vi.mock("@/models", () => ({ getProxyPoolById: fx.pool }));
 vi.mock("@/lib/localDb", () => ({
   getSettings: async () => ({ requireApiKey: true, providerStrategies: { parallel: { proxyPoolId: "office" } } }),
-  validateApiKey: async key => ["allowed", "denied", "decisions"].includes(key),
+  validateApiKey: async key => ["allowed", "denied", "decisions", "paid"].includes(key),
   getCombos: async () => [], getComboByName: async () => null,
   getModelAliases: async () => ({}), getCustomModels: async () => [],
   getProviderConnections: fx.connections,
+  getProviderConnectionById: async id => (await fx.connections()).find(connection => connection.id === id),
 }));
 vi.mock("@/lib/db/repos/combosRepo.js", () => ({ getCombos: async () => [] }));
 vi.mock("@/lib/db/repos/aliasRepo.js", () => ({ getModelDisplayNames: async () => ({}) }));
@@ -34,7 +36,7 @@ vi.mock("@/lib/db/repos/pricingRepo.js", () => ({ getUserPricing: async () => ({
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({
   getApiKeyByKey: async key => ({ key, quotaSetIds: ["web"], access: { restricted: true,
-    allow: key === "allowed" ? ["parallel"] : key === "decisions" ? ["parallel/web-decisions"] : [] } }),
+    allow: key === "paid" ? ["parallel-api"] : key === "allowed" ? ["parallel"] : key === "decisions" ? ["parallel/web-decisions"] : [] } }),
 }));
 vi.mock("@/lib/db/repos/quotaUsageRepo.js", () => ({ checkModelBudget: fx.budget }));
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: fx.usage }));
@@ -52,6 +54,7 @@ const extract = (extra = {}, key, signal) => fetchPage(post("web/fetch", { provi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fx.fetch.mockReset();
   fx.connections.mockResolvedValue([]);
   fx.pool.mockResolvedValue({ id: "office", proxyUrl: "http://office.example:8080", isActive: true, strictProxy: true });
   fx.budget.mockResolvedValue({});
@@ -60,6 +63,94 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe("Parallel specialized searches", () => {
+  const image = { title: "Photo", source_page_url: url, image_url: "https://example.com/p.jpg", width: 800, height: 600 };
+  const paid = options => query({ model: "parallel-api/search", ...options }, "paid");
+  const connect = () => fx.connections.mockResolvedValue([{ id: "billing", provider: "parallel-api", authType: "apikey",
+    isActive: true, apiKey: "server-secret", providerSpecificData: { proxyPoolId: "office" } }]);
+
+  it.each(["turbo", "fast", "basic", "advanced"])("sends %s as an authenticated web override and accounts for reported cost", async mode => {
+    connect();
+    fx.fetch.mockResolvedValueOnce(Response.json(message({ structuredContent: { results: [page] },
+      _meta: { "parallel/usage": [{ name: "web", count: 1, cost_usd: 0.002 }, { name: "extra", count: 1, cost_usd: 0.004 }] } })));
+    const response = await paid({ mode, provider_options: { apiKey: "client", baseUrl: "https://other.invalid" } });
+    expect(await response.json()).toMatchObject({ mode, results: [{ citation: { provider: "parallel-api" } }], usage: { search_cost_usd: 0.006 } });
+    const [endpoint, init] = fx.fetch.mock.calls[0];
+    expect(endpoint).toBe("https://mcp.parallel.ai/mcp");
+    expect(init.headers.Authorization).toBe("Bearer server-secret");
+    expect(JSON.parse(init.headers["x-parallel-mcp-config"])).toEqual({ web_search: { override: { mode } } });
+    expect(JSON.parse(init.body).params.arguments).toEqual({ objective: "Example article", search_queries: ["Example article"] });
+    expect(fx.usage).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "billing", tokens: { cost: 0.006, cost_source: "upstream" } }));
+  });
+
+  it("never upgrades anonymous access or downgrades a missing paid connection", async () => {
+    expect((await paid({ mode: "advanced" })).status).toBe(400);
+    connect();
+    expect((await query({ model: "parallel-api" })).status).toBe(403);
+    expect((await query({ mode: "turbo" })).status).toBe(400);
+    expect((await query({ search_type: "images", mode: "advanced" })).status).toBe(400);
+    expect((await paid({ search_type: "images", mode: "basic" })).status).toBe(400);
+    expect((await paid({ mode: "unknown" })).status).toBe(400);
+    expect(fx.fetch).not.toHaveBeenCalled();
+    expect(fx.usage).not.toHaveBeenCalled();
+  });
+
+  it("retains direct image and page URLs, dimensions and original rank on the path-bound API", async () => {
+    fx.fetch.mockResolvedValueOnce(structured({ results: [{ ...image, title: "First" }, image] }));
+    const response = await pathSearch(post("search/parallel", { query: "London museum", search_type: "images", offset: 1, count: 1 }),
+      { params: Promise.resolve({ model: ["parallel"] }) });
+    expect(await response.json()).toMatchObject({ mode: "fast", results: [{ url, title: "Photo", position: 2,
+      metadata: { image_url: image.image_url, width: 800, height: 600, source_type: "image" } }] });
+    const init = fx.fetch.mock.calls[0][1];
+    expect(init.headers.Authorization).toBeUndefined();
+    expect(JSON.parse(init.body).params).toMatchObject({ name: "image_search", arguments: { mode: "fast", search_queries: ["London museum"] } });
+  });
+
+  it("sends advanced image mode as a tool argument, estimating only if usage is absent", async () => {
+    connect();
+    fx.fetch.mockResolvedValueOnce(structured({ results: [{ ...image, width: null, height: null }] }));
+    const response = await paid({ search_type: "images", mode: "advanced" });
+    expect(await response.json()).toMatchObject({ usage: { search_cost_usd: 0.005, cost_source: "estimate" } });
+    expect(JSON.parse(fx.fetch.mock.calls[0][1].body).params.arguments.mode).toBe("advanced");
+    expect(fx.usage).toHaveBeenCalledWith(expect.objectContaining({ tokens: { cost: 0.005, cost_source: "estimate" } }));
+  });
+
+  it("returns vertical schemas and preserves typed records and citations without requiring a synthetic query", async () => {
+    const id = "places.search";
+    const verticals = [
+      { id, description: "Places", input_schema: { type: "object", required: ["query", "location"] }, price_per_call_usd: { fast: 0 } },
+      { id: "other.lookup", description: "Other", input_schema: null, price_per_call_usd: { default: 0 } },
+    ];
+    const args = { query: "museums", location: { near: "London", country_code: "GB" }, mode: "fast" };
+    const content = { results: [{ name: "Museum", distance_km: 1.2, opening_hours: { monday: [] } }] };
+    fx.fetch.mockResolvedValueOnce(structured({ verticals })).mockResolvedValueOnce(structured({ id, content: JSON.stringify(content), citations: [{ url }] }));
+    expect(await (await query({ search_type: "verticals" })).json()).toMatchObject({ verticals });
+    const response = await query({ search_type: "vertical", vertical_id: id, arguments: args, query: undefined });
+    expect(await response.json()).toMatchObject({ vertical_id: id, content, citations: [{ url }] });
+    const calls = fx.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).params);
+    expect(calls[0]).toMatchObject({ name: "find_verticals", arguments: { objective: "Example article" } });
+    expect(calls[1].name).toBe("search_vertical");
+    expect(calls[1].arguments).toEqual({ id, arguments: args });
+    expect(fx.usage).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects invalid typed inputs and scrubs vertical errors before returning them", async () => {
+    const vertical = { search_type: "vertical", vertical_id: "places.search" };
+    for (const options of [{ arguments: [] }, { vertical_id: "web_search" }, { mode: "fast" }, { arguments: { mode: "advanced" } }]) {
+      expect((await query({ ...vertical, ...options })).status).toBe(400);
+    }
+    expect((await query({ ...vertical }, "denied")).status).toBe(403);
+    expect(fx.fetch).not.toHaveBeenCalled();
+    fx.fetch.mockResolvedValueOnce(Response.json(message({ isError: true, content: [{ type: "text", text: "Invalid arguments for places.search: sensitive" }] })));
+    const response = await query(vertical);
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain("sensitive");
+    fx.fetch.mockResolvedValueOnce(structured({ results: [{ ...image, image_url: "javascript:invalid" }] }));
+    expect((await query({ search_type: "images" })).status).toBe(502);
+    expect(fx.usage).not.toHaveBeenCalled();
+  });
 });
 
 describe("Parallel anonymous web tools", () => {
@@ -77,7 +168,8 @@ describe("Parallel anonymous web tools", () => {
     }
     expect(buildModelGroups({ connections: [] }).parallel).toBeUndefined();
     const metadata = async suffix => (await info(new Request(`http://localhost/v1/models/info?id=parallel/${suffix}`))).json();
-    expect(await metadata("search")).toMatchObject({ endpoint: "/v1/search", searchTypes: ["web"], maxResults: 10 });
+    expect(await metadata("search")).toMatchObject({ endpoint: "/v1/search", searchTypes: ["web", "images", "verticals", "vertical"],
+      modes: { web: ["fast"], images: ["fast"] }, maxResults: 10 });
     expect(await metadata("fetch")).toMatchObject({ endpoint: "/v1/web/fetch", formats: ["markdown"] });
     expect(fx.fetch).not.toHaveBeenCalled();
   });
