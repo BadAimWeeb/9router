@@ -1726,6 +1726,32 @@ Content-Type: application/json
 }
 ```
 
+### Free web providers
+
+In **Media Providers → Web**, choose a search or fetch provider. Use its ID as `model` with `POST /v1/search` or `POST /v1/web/fetch`. `GET /v1/models/web` lists the routes available to your 9Router key. Anonymous means no **upstream** key; 9Router authentication and model restrictions still apply.
+
+| Provider ID | Search | Fetch | Access |
+| --- | --- | --- | --- |
+| `exa-mcp` | Web | Markdown | [Anonymous MCP](https://exa.ai/docs/get-started/exa-mcp), one page segment per call |
+| `keenable` | Web | Markdown | [Keyless](https://docs.keenable.ai/guides/keyless-access), shared per-IP allowance |
+| `firecrawl-free` | Web, news | Markdown, HTML | [Anonymous v2](https://docs.firecrawl.dev/authentication), variable daily limits |
+| `jina-reader-free` | — | Markdown, text, HTML | [Anonymous](https://jina.ai/api-dashboard/rate-limit), 20 requests/minute per IP |
+| `hackernews` | Stories and comments | — | [Algolia](https://hn.algolia.com/api), up to two requests per search |
+| `duckduckgo`, `startpage` | Web | — | Public HTML forms; results depend on site layout and blocking policies |
+| `keenable-api` | Web | Markdown | [Free key](https://docs.keenable.ai/pricing), up to 100,000 requests/month per organization |
+| `sofya` | Web, news | Markdown | [2,000 credits every 30 days](https://sofya.co/pricing) for signup via a GitHub account at least one year old; not email signup |
+| `firecrawl` | Web, news | Markdown, HTML | [Free key](https://docs.firecrawl.dev/billing), 1,000 credits/month shared with scraping |
+| `jina-reader` | Web | Markdown, text, HTML | [Key required](https://jina.ai/reader/), one-time token grant shared with search |
+
+Only the selected provider receives your query or public URL. Anonymous adapters never switch to a connected key. A combo can explicitly fall back to another provider. Keyed accounts may spend purchased credits after free allowances; use anonymous IDs for no-billing access. On HTTP 429 wait before retrying. HTML challenges are not solved automatically.
+
+```bash
+curl "$NINEROUTER_URL/v1/search" -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"keenable","query":"IANA example domains","max_results":3}'
+curl "$NINEROUTER_URL/v1/web/fetch" -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"jina-reader-free","url":"https://example.com","format":"markdown"}'
+```
+
 ### Free web search and fetch with Parallel
 
 Choose **Media Providers → Web → Parallel** under either Web Search or Web Fetch. No Parallel account, API key, or MCP client is needed. The optional **Proxy Pool** setting applies to both tools. Use your **9Router** key if your server requires one; it is not sent to Parallel.
