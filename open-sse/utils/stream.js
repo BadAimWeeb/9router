@@ -87,7 +87,7 @@ export function createSSEStream(options = {}) {
     if (costOverride) return costOverride;
     if (!costBasis || typeof costBasis !== "object") return null;
     if (provider === "sail") costBasis.service_tier ??= sailForegroundTier(body);
-    const reportedCost = getValidUsageCost(costBasis);
+    const reportedCost = provider === "nanogpt" ? null : getValidUsageCost(costBasis);
     if (reportedCost !== null) {
       return {
         cost: reportedCost,
