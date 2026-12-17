@@ -1,3 +1,10 @@
+# v0.6.4-beta.6 (2026-12-17)
+
+## Pricing and usage
+- Cost estimates prefer published rates for the exact provider and model before falling back to built-in pricing. Manual overrides still take precedence for estimates.
+- Usage request details show the calculation method, provider-billed amount, and USD estimate separately.
+- Token Harbor exact response-cache hits are recorded as billed $0. NanoGPT Chat Completions request settled usage, and charges in XNO are not counted as USD.
+
 # v0.6.4-beta.5 (2026-12-16)
 
 ## Provider updates
