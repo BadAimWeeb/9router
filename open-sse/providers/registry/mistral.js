@@ -28,7 +28,9 @@ export default {
     { id: "codestral-latest", name: "Codestral" },
     { id: "mistral-medium-latest", name: "Mistral Medium 3" },
     { id: "mistral-embed", name: "Mistral Embed", kind: "embedding" },
+    { id: "mistral-ocr-latest", name: "Mistral OCR", kind: "parse" },
   ],
-  serviceKinds: ["llm","imageToText","embedding"],
+  serviceKinds: ["llm","imageToText","embedding","parse"],
+  parseConfig: { baseUrl: "https://api.mistral.ai/v1/ocr", authHeader: "bearer", timeoutMs: 120000 },
   embeddingConfig: { baseUrl: "https://api.mistral.ai/v1/embeddings", authType: "apikey", authHeader: "bearer" },
 };

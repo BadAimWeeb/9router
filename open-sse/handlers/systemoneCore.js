@@ -159,7 +159,7 @@ export function validateSystemonePayload(body, provider, model, customPayloadSha
   if (body.state === undefined || body.state === null) return "Missing required field: state";
   const meta = provider && model ? getModelMeta(provider, model) : null;
   if (provider === "parallel") {
-    if (meta?.kind !== "systemone" || meta.id !== model) return "Use parallel/web-decisions for Parallel Decisions";
+    if (meta?.kind !== "systemone" || meta.id !== model) return "Use parallel/decisions-fast for Parallel Decisions";
     return validateParallelQuestions(body);
   }
   if (NANO_GPT_PROVIDERS.has(provider)) return validateNanoGptDecisionPayload(body, model);

@@ -1,9 +1,13 @@
+import { isOpenRouterRerankModel } from "./openrouterCapabilities.js";
+
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modalities=all";
 const OPENROUTER_TRANSCRIPTION_MODELS_URL = "https://openrouter.ai/api/v1/audio/transcriptions/models";
+const OPENROUTER_RERANK_MODELS_URL = "https://openrouter.ai/api/v1/rerank/models";
 const OPENROUTER_CATALOG_TTL_MS = 5 * 60 * 1000;
 const OPENROUTER_CATALOG_FAILURE_BACKOFF_MS = 30 * 1000;
 const catalogCache = globalThis._openrouterCatalogCache ||= { models: null, expiresAt: 0, pending: null };
 const transcriptionCatalogCache = globalThis._openrouterTranscriptionCatalogCache ||= { models: null, expiresAt: 0, pending: null };
+const rerankCatalogCache = globalThis._openrouterRerankCatalogCache ||= { models: null, expiresAt: 0, pending: null };
 
 function resetCache(cache) {
   cache.models = null;
@@ -14,6 +18,7 @@ function resetCache(cache) {
 export function clearOpenRouterCatalog() {
   resetCache(catalogCache);
   resetCache(transcriptionCatalogCache);
+  resetCache(rerankCatalogCache);
 }
 
 async function resolveCatalog(cache, url, transform) {
@@ -58,6 +63,7 @@ function resolveModelPools() {
     const regular = [];
     const batch = [];
     for (const model of models) {
+      if (isOpenRouterRerankModel(model)) continue;
       (typeof model?.id === "string" && model.id.endsWith(":batch") ? batch : regular).push(model);
     }
     return { regular, batch };
@@ -67,4 +73,10 @@ function resolveModelPools() {
 export async function resolveOpenRouterTranscriptionModels() {
   const models = await resolveCatalog(transcriptionCatalogCache, OPENROUTER_TRANSCRIPTION_MODELS_URL);
   return models.map((model) => ({ ...model, kind: "stt" }));
+}
+
+export function resolveOpenRouterRerankModels() {
+  return resolveCatalog(rerankCatalogCache, OPENROUTER_RERANK_MODELS_URL, models => models
+    .filter(model => typeof model?.id === "string" && model.id)
+    .map(model => ({ ...model, name: model.display_name || model.name || model.id, kind: "rerank" })));
 }

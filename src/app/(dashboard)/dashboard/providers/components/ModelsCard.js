@@ -240,7 +240,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
             />
           ))}
 
-          {providerId !== "parallel" && !NANO_GPT_PROVIDERS.includes(providerId) && <button
+          {providerId !== "parallel" && !["parse", "rerank"].includes(effectiveType) && !NANO_GPT_PROVIDERS.includes(providerId) && <button
             onClick={() => setShowAddCustomModel(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-black/15 dark:border-white/15 text-xs text-text-muted hover:text-primary hover:border-primary/40 transition-colors"
           >
