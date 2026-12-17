@@ -23,6 +23,7 @@ export default {
   ],
   transport: {
     baseUrl: "https://api.synthetic.new/openai/v1/chat/completions",
+    modelsUrl: "https://api.synthetic.new/openai/v1/models",
     // /openai/v1/models is public, so it cannot tell a bad key from a good one; quotas can.
     validateUrl: "https://api.synthetic.new/v2/quotas",
     usage: {

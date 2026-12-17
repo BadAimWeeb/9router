@@ -7,6 +7,7 @@ import { CAPACITY_META, STT_TRANSPORT_META, STT_TRANSPORTS } from "@/shared/cons
 import { filterModelsByQuery } from "@/shared/utils/modelSearchFilter.js";
 import { formatPerMillionPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
+import { deepRelayModelId, deepRelayUpstreamId } from "open-sse/config/connectionModelCatalog.js";
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
@@ -38,6 +39,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
 
   // Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider)
   const stripAlias = (id) => {
+    if (providerId === "deeprelay") return deepRelayModelId(id);
     const prefix = `${providerAlias}/`;
     return id.startsWith(prefix) ? id.slice(prefix.length) : id;
   };
@@ -197,7 +199,8 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
             </Button>
           </div>
           <p className="text-xs text-text-muted mt-1">
-            Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{stripAlias(modelId.trim()) || "model-id"}</code>
+            Sent to provider as: <code className="font-mono bg-sidebar px-1 rounded">{providerId === "deeprelay"
+              ? deepRelayUpstreamId(stripAlias(modelId.trim()) || "model-id") : stripAlias(modelId.trim()) || "model-id"}</code>
           </p>
           {selectedCatalogModel && (
             <p className="text-xs text-text-muted mt-1">

@@ -4,8 +4,7 @@
 //   POST https://api.deeprelay.ai/v1/chat/completions  → 200 (Bearer)
 //   POST https://api.deeprelay.ai/v1/messages          → 200 (x-api-key or Bearer)
 //   POST https://api.deeprelay.ai/v1/responses         → 200 (Bearer)
-// Bare ids (`deepseek-v4.1-flash`) are accepted on every lane and echoed back as
-// `deeprelay/deepseek-v4.1-flash`, so the seed uses bare ids and passthrough forwards the rest.
+// Use bare ids inside the router. Requests use the upstream `deeprelay/<model>` namespace.
 //
 // Not to be confused with deeprelayapi.cloud: a different new-api deployment with `sk-dr*` keys.
 // A `deeprelay_*` key there returns 401 new_api_error "Invalid token", which is exactly how the
@@ -54,7 +53,7 @@ export default {
     { format: "openai-responses", baseUrl: "https://api.deeprelay.ai/v1/responses", auth: { combined: true, header: "Authorization", scheme: "bearer" } },
   ],
   models: [
-    // Chat-capable ids from the live key-scoped catalogue (2026-11-11).
+    // Offline chat seed. The saved connection loads the current catalog.
     { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" },
     { id: "glm-5.4", name: "GLM 5.4" },
     { id: "deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214" },

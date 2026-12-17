@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import deeprelay from "../../open-sse/providers/registry/deeprelay.js";
 import { PROVIDERS, PROVIDER_MODELS } from "../../open-sse/providers/index.js";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
-import { getDefaultModel, getModelSupportedFormats } from "../../open-sse/config/providerModels.js";
+import { getDefaultModel, getModelSupportedFormats, getModelUpstreamId } from "../../open-sse/config/providerModels.js";
 import { resolveTransport } from "../../open-sse/services/provider.js";
 import { parseModel, resolveProviderAlias } from "../../open-sse/services/model.js";
 
@@ -48,6 +48,11 @@ describe("deeprelay registry entry", () => {
   it("resolves thinking shape from the model family", () => {
     expect(deeprelay.transports.every((t) => t.thinkingFormat === undefined)).toBe(true);
     expect(getCapabilitiesForModel("deeprelay", "deepseek-v4.1-flash").thinkingFormat).toBe("deepseek");
+  });
+
+  it.each(["dr/custom-chat", "deeprelay/custom-chat", "relay/deeprelay/custom-chat"])("routes %s with one upstream namespace", selector => {
+    const { provider, model } = parseModel(selector);
+    expect(getModelUpstreamId(provider, model)).toBe("deeprelay/custom-chat");
   });
 
   it("routes the dr and relay aliases", () => {

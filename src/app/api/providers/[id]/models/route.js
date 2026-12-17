@@ -130,8 +130,8 @@ export async function GET(request, { params }) {
     const requested = new URL(request.url).searchParams.get("kind");
     const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
-    if (connection.provider === "tokenharbor") {
-      const { models, error, status } = await resolveTokenHarborModels(connection, {
+    if (CONNECTION_MODEL_CATALOG_PROVIDERS.includes(connection.provider)) {
+      const { models, error, status } = await resolveConnectionModelCatalog(connection, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
       });
       if (error) return NextResponse.json({ error }, { status });
