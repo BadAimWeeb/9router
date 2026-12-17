@@ -697,10 +697,9 @@ export function calculateCostFromTokens(tokens, pricing) {
 
   // Long-context tier: a request whose cache-inclusive prompt exceeds the
   // threshold bills every rate at the tier price (e.g. Claude Haiku 5.5 > 100K).
-  const longContext = pricing.long_context;
-  const rates = longContext && inputTokens > longContext.threshold
-    ? { ...pricing, ...longContext }
-    : pricing;
+  const context = pricing.context_tiers?.find(tier => inputTokens >= tier.minInputTokens)
+    ?? (inputTokens > pricing.long_context?.threshold ? pricing.long_context : null);
+  const rates = context ? { ...pricing, ...context } : pricing;
 
   cost += nonCachedInput * (rates.input / 1000000);
 

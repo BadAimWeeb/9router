@@ -61,7 +61,8 @@ export function createSSEStream(options = {}) {
     onStreamComplete = null,
     onTerminal = null,
     apiKey = null,
-    credentials = null
+    credentials = null,
+    costOverride = null,
   } = options;
 
   let buffer = "";
@@ -83,6 +84,7 @@ export function createSSEStream(options = {}) {
     : null;
 
   const resolveCost = async (costBasis) => {
+    if (costOverride) return costOverride;
     if (!costBasis || typeof costBasis !== "object") return null;
     if (provider === "sail") costBasis.service_tier ??= sailForegroundTier(body);
     const reportedCost = getValidUsageCost(costBasis);
@@ -90,6 +92,7 @@ export function createSSEStream(options = {}) {
       return {
         cost: reportedCost,
         costSource: costBasis.cost_source === "estimate" || costBasis.costSource === "estimate" ? "estimate" : "upstream",
+        costMethod: costBasis.cost_method,
       };
     }
     const usageDb = await import("@/lib/usageDb.js");
@@ -160,6 +163,7 @@ export function createSSEStream(options = {}) {
       finalUsage = estimateUsage(body, totalContentLength, isPassthrough ? FORMATS.OPENAI : sourceFormat);
       if (isPassthrough) usage = finalUsage; else state.usage = finalUsage;
     }
+    if (costOverride) finalUsage = applyUsageCost(finalUsage || {}, costOverride);
 
     if (hasValidUsage(finalUsage)) {
       logUsage(isPassthrough ? provider : (state?.provider || targetFormat), finalUsage, model, connectionId, apiKey);
@@ -680,7 +684,7 @@ export function createSSEStream(options = {}) {
   });
 }
 
-export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, provider = null, reqLogger = null, toolNameMap = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, customToolNames = null, credentials = null, onTerminal = null) {
+export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, provider = null, reqLogger = null, toolNameMap = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, customToolNames = null, credentials = null, onTerminal = null, costOverride = null) {
   return createSSEStream({
     mode: STREAM_MODE.TRANSLATE,
     targetFormat,
@@ -695,11 +699,12 @@ export function createSSETransformStreamWithLogger(targetFormat, sourceFormat, p
     onStreamComplete,
     onTerminal,
     apiKey,
-    credentials
+    credentials,
+    costOverride,
   });
 }
 
-export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null) {
+export function createPassthroughStreamWithLogger(provider = null, reqLogger = null, model = null, connectionId = null, body = null, onStreamComplete = null, apiKey = null, toolNameMap = null, onTerminal = null, costOverride = null) {
   return createSSEStream({
     mode: STREAM_MODE.PASSTHROUGH,
     provider,
@@ -710,6 +715,7 @@ export function createPassthroughStreamWithLogger(provider = null, reqLogger = n
     body,
     onStreamComplete,
     onTerminal,
-    apiKey
+    apiKey,
+    costOverride,
   });
 }

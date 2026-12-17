@@ -2,7 +2,7 @@ import { EventEmitter } from "events";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
-import { getValidUsageCost } from "open-sse/utils/usageTracking.js";
+import { applyUsageCost, canonicalizeUsage, extractUsageCost, getValidUsageCost, hasValidUsage } from "open-sse/utils/usageTracking.js";
 import { prepareQuotaCharge, settleQuotaCharge } from "./quotaUsageRepo.js";
 
 function maskApiKey(key) {
@@ -140,39 +140,55 @@ async function ensureRingInitialized() {
 }
 
 async function calculateCost(provider, model, tokens) {
-  if (!tokens || !provider || !model) return 0;
+  if (!provider || !model || !hasValidUsage(tokens)) return { cost: null, method: "unavailable" };
   try {
     const { getPricingForModel } = await import("./pricingRepo.js");
-    const pricing = await getPricingForModel(provider, model);
-    if (!pricing) return 0;
+    const provenance = {};
+    const pricing = await getPricingForModel(provider, model, provenance);
+    if (!pricing) return { cost: null, method: "unavailable" };
 
     // Delegate the actual math to the single source of truth (avoids the two
     // copies drifting apart — see open-sse/providers/pricing.js for the
     // cache-inclusive prompt_tokens convention this assumes).
     const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
-    const cost = calculateCostFromTokens(tokens, pricing);
+    const basis = canonicalizeUsage(tokens);
+    const cost = calculateCostFromTokens(basis, pricing);
     // Inference.net guarantees at least 25% off standard prices for Batch.
-    return provider === "inference-net" && tokens.service_tier === "batch" && !pricing.service_tiers?.batch
-      ? cost * 0.75 : cost;
+    const discounted = provider === "inference-net" && basis.service_tier === "batch" && !pricing.service_tiers?.batch;
+    return Number.isFinite(cost) && cost >= 0
+      ? { cost: discounted ? cost * 0.75 : cost, method: provenance.method ?? "model_fallback" }
+      : { cost: null, method: "unavailable" };
   } catch (e) {
     console.error("Error calculating cost:", e);
-    return 0;
+    return { cost: null, method: "unavailable" };
   }
 }
 
 export async function resolveRequestCost(provider, model, tokens) {
   const reportedCost = getValidUsageCost(tokens);
   if (reportedCost !== null) {
-    return {
-      cost: reportedCost,
-      costSource: tokens.cost_source === "estimate" || tokens.costSource === "estimate" ? "estimate" : "upstream",
-    };
+    const costSource = tokens.cost_source === "estimate" || tokens.costSource === "estimate" ? "estimate" : "upstream";
+    return { cost: reportedCost, costSource,
+      costMethod: typeof tokens.cost_method === "string" ? tokens.cost_method : (costSource === "upstream" ? "provider_reported" : "supplied_estimate") };
   }
 
-  const estimatedCost = await calculateCost(provider, model, tokens);
+  const estimate = await calculateCost(provider, model, tokens);
+  return { cost: estimate.cost ?? 0, costSource: "estimate", costMethod: estimate.method };
+}
+
+export async function getRequestCostBreakdown(provider, model, tokens, selection) {
+  selection ??= await resolveRequestCost(provider, model, tokens);
+  const { cost, costSource, costMethod } = selection;
+  const providerBilled = costSource === "upstream";
+  const reported = providerBilled ? null : extractUsageCost(tokens).reported_charge;
+  const estimate = providerBilled ? await calculateCost(provider, model, tokens)
+    : { cost: costMethod === "unavailable" ? null : cost, method: costMethod };
   return {
-    cost: Number.isFinite(estimatedCost) && estimatedCost >= 0 ? estimatedCost : 0,
-    costSource: "estimate",
+    method: costMethod,
+    billedCost: providerBilled ? cost : reported?.cost ?? null,
+    billedCurrency: providerBilled ? "USD" : reported?.currency ?? null,
+    estimatedCost: estimate.cost,
+    estimateMethod: estimate.method,
   };
 }
 
@@ -302,13 +318,14 @@ export async function saveRequestUsage(entry) {
     const selection = await resolveRequestCost(entry.provider, entry.model, entry.tokens);
     entry.cost = selection.cost;
     entry.costSource = selection.costSource;
-    entry.tokens = { ...(entry.tokens || {}), cost: entry.cost, cost_source: entry.costSource };
+    entry.tokens = applyUsageCost(entry.tokens || {}, selection);
 
     const tokens = entry.tokens;
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
     const charge = await prepareQuotaCharge(db, entry, promptTokens, completionTokens);
     if (entry.onlyIfMetered && !charge) return;
+    const costBreakdown = await getRequestCostBreakdown(entry.provider, entry.model, tokens, selection);
 
     let inserted = false;
 
@@ -352,7 +369,7 @@ export async function saveRequestUsage(entry) {
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
-          stringifyJson(tokens), stringifyJson({ requestId: entry.requestId, latencyMs: entry.latencyMs, costSource: entry.costSource }),
+          stringifyJson(tokens), stringifyJson({ requestId: entry.requestId, latencyMs: entry.latencyMs, costSource: entry.costSource, costBreakdown }),
           debit?.baseCost ?? null, debit?.baseTokens ?? null, charge?.cost ?? null,
         ]
       );
@@ -405,12 +422,15 @@ export async function getUsageHistory(filter = {}) {
   const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
   const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, meta FROM usageHistory ${where} ORDER BY id ASC`, params);
 
-  return rows.map((r) => ({
-    timestamp: r.timestamp, provider: r.provider, model: r.model,
-    connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
-    cost: r.cost, costSource: parseJson(r.meta, {})?.costSource,
-    status: r.status, tokens: parseJson(r.tokens, {}),
-  }));
+  return rows.map((r) => {
+    const meta = parseJson(r.meta, {});
+    return {
+      timestamp: r.timestamp, provider: r.provider, model: r.model,
+      connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
+      cost: r.cost, costSource: meta?.costSource, costBreakdown: meta?.costBreakdown,
+      status: r.status, tokens: parseJson(r.tokens, {}),
+    };
+  });
 }
 
 function loadDaysInRange(adapter, maxDays) {

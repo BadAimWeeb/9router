@@ -1815,6 +1815,10 @@ To use Balanced, set `"service_tier":"balanced"` in the request body. To queue a
 
 Poll `GET /v1/responses/{id}` with the same 9Router key and the gateway ID returned on submission. Save the completed output when you receive it: [Sail may expire it after 10 minutes](https://docs.sailresearch.com/api-reference/responses-api/retrieve-a-response). Sail background jobs do not support streaming, cancellation, deletion or stored continuations through this endpoint.
 
+### Token Harbor usage costs
+
+When a response omits the billed amount, 9Router estimates usage from the public [Token Harbor model page](https://tokenharbor.ai/models) for that exact model ID, including published cache and long-context rates. If the page is unavailable, the existing estimate is used. An explicit pricing override still takes precedence. Token Harbor exact response-cache hits are recorded as **Billed $0.00**, not as estimates.
+
 ### NanoGPT media, decisions and batches
 
 NanoGPT has two providers with separate keys. **NanoGPT Pro** uses a subscription key whose billing mode is **Subscription only**, so a request can't spend your balance. **NanoGPT Pay-As-You-Go** bills your balance and needs a key that isn't Subscription only.

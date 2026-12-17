@@ -13,9 +13,8 @@ export const CATALOG_FILE = path.join(DATA_DIR, "model-catalog.json");
 // Trimmed upstream catalog, read by the add-models skill (not by the router).
 export const CATALOG_RAW_FILE = path.join(DATA_DIR, "model-catalog-raw.json");
 
-// Older versions are rebuilt even when the upstream ETag is unchanged; v3 also
-// carries the per-provider list prices read by pricingRepo.
-export const CATALOG_VERSION = 3;
+// Older versions stored prices by shortened IDs, which can collide.
+export const CATALOG_VERSION = 4;
 
 const EMPTY = { models: {}, providers: {}, prices: {} };
 let cache = EMPTY;
@@ -42,7 +41,7 @@ function load() {
   cachedMtime = mtime;
   try {
     const parsed = JSON.parse(fs.readFileSync(CATALOG_FILE, "utf8"));
-    cache = { models: parsed?.models || {}, providers: parsed?.providers || {}, prices: parsed?.prices || {} };
+    cache = { models: parsed?.models || {}, providers: parsed?.providers || {}, prices: parsed?.v === CATALOG_VERSION ? parsed.prices || {} : {} };
   } catch {
     cache = EMPTY;
   }
@@ -72,7 +71,9 @@ export function getCatalogLimits(provider, model) {
 // MODEL_PRICING. Server only (pricingRepo); null when the catalog has none.
 export function getCatalogPricing(provider, model) {
   if (!provider || !model) return null;
-  return load().prices[`${provider}:${baseId(model)}`] || null;
+  const prices = load().prices;
+  const key = `${provider}:${model}`;
+  return Object.hasOwn(prices, key) ? prices[key] : null;
 }
 
 // Force a re-read on the next lookup (called right after a sync writes the file).

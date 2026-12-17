@@ -7,13 +7,15 @@ export function extractRequestConfig(body, stream) {
   return { ...body, stream };
 }
 
-export async function resolveUsageCost(provider, model, tokens) {
+export async function resolveUsageCost(provider, model, tokens, costOverride = null) {
+  if (costOverride) return applyUsageCost(tokens || {}, costOverride);
   if (!tokens || typeof tokens !== "object") return tokens;
   const reportedCost = getValidUsageCost(tokens);
   if (reportedCost !== null) {
     return applyUsageCost(tokens, {
       cost: reportedCost,
       costSource: tokens.cost_source === "estimate" || tokens.costSource === "estimate" ? "estimate" : "upstream",
+      costMethod: tokens.cost_method,
     });
   }
   const usageDb = await import("@/lib/usageDb.js");
@@ -133,7 +135,7 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
   const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
   const outTokens = tokens.output_tokens ?? tokens.completion_tokens ?? 0;
 
-  const onlyIfMetered = inTokens === 0 && outTokens === 0;
+  const onlyIfMetered = inTokens === 0 && outTokens === 0 && tokens.cost_source !== "upstream";
   if (onlyIfMetered && !apiKey) return;
 
   if (!silent) {

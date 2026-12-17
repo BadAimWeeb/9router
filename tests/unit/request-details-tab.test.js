@@ -37,6 +37,19 @@ afterAll(() => {
 });
 
 describe("request details — tab crash-risk cases", () => {
+  it("stores the exact-cache charge and published estimate independently", async () => {
+    const provider = "tokenharbor";
+    const model = "gpt-4o";
+    await db.updatePricing({ [provider]: { [model]: { input: 10, output: 20 } } });
+    await db.saveRequestDetail({ id: "cost-breakdown", provider, model, status: "success",
+      tokens: { prompt_tokens: 1000, completion_tokens: 100, cost: 0, cost_source: "upstream", cost_method: "exact_response_cache" } });
+    await vi.waitFor(async () => {
+      expect((await db.getRequestDetailById("cost-breakdown"))?.costBreakdown).toEqual({
+        method: "exact_response_cache", billedCost: 0, billedCurrency: "USD", estimatedCost: 0.012, estimateMethod: "pricing_override",
+      });
+    });
+  });
+
   it("corrupt data column → parseJson fallback {}, no throw", async () => {
     // Inject a row with invalid JSON directly, bypassing save path
     adapter.run(

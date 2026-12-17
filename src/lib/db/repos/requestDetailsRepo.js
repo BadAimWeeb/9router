@@ -126,6 +126,7 @@ async function flushToDatabase() {
             status: item.status || null,
             latency: item.latency || {},
             tokens: item.tokens || {},
+            costBreakdown: item.costBreakdown,
             endpoint: item.endpoint || undefined,
             apiKey: item.apiKey || undefined,
           };
@@ -174,10 +175,13 @@ export async function saveRequestDetail(detail) {
     if (payload.request?.headers) payload.request = { ...payload.request, headers: sanitizeHeaders(payload.request.headers) };
     retainPromptData(id, detail.promptRetentionContext, payload, config.maxRecords);
   }
+  const costBreakdown = detail.status === "success" && detail.tokens && detail.provider && detail.model
+    ? await (await import("./usageRepo.js")).getRequestCostBreakdown(detail.provider, detail.model, detail.tokens)
+    : undefined;
   writeBuffer.push({
     id, timestamp: detail.timestamp, provider: detail.provider, model: detail.model,
     connectionId: detail.connectionId, status: detail.status, latency: detail.latency,
-    tokens: detail.tokens, endpoint: detail.endpoint, apiKey: detail.apiKey,
+    tokens: detail.tokens, costBreakdown, endpoint: detail.endpoint, apiKey: detail.apiKey,
   });
 
   // Trigger immediate flush if batch threshold reached.

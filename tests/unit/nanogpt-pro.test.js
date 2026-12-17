@@ -168,13 +168,21 @@ describe("NanoGPT Pro", () => {
     const [url, options] = local.network.mock.calls.at(-1);
     expect(url).toBe(`${base}/chat/completions`);
     expect(options.headers).toEqual({ Authorization: "Bearer fixture-key", "Content-Type": "application/json" });
-    expect(JSON.parse(options.body)).toEqual({ model: id, messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], stream: false, tools: [tool] });
+    expect(JSON.parse(options.body)).toEqual({ model: id, messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], stream: false, tools: [tool], include_usage: true });
     current.budget_diagnostics.effective_billing_mode = "payg_only";
     expect((await dispatch()).response.status).toBe(403);
     for (const model of ["vendor/paid", `${id}:fast`, `${id}:online`, `${id}:memory`]) {
       expect((await dispatch(model, { model: id })).response.status).toBe(400);
     }
     expect(local.network.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+  });
+
+  it.each([undefined, { include_usage: false }])("requests usage on streams despite client options (%j)", async (stream_options) => {
+    const { response } = await dispatch(id, { stream_options }, { stream: true });
+    expect(response.status).toBe(200);
+    const [url, options] = local.network.mock.calls.at(-1);
+    expect(url).toBe(`${base}/chat/completions`);
+    expect(JSON.parse(options.body)).toMatchObject({ stream: true, stream_options: { include_usage: true } });
   });
 
   it("does not sum shared NanoGPT subscription quotas across keys or report a negative allowance", async () => {
@@ -252,7 +260,7 @@ describe("NanoGPT Pay-As-You-Go", () => {
     const result = await resolveRequestCost("nanogpt", model, tokens);
     expect(result.costSource).toBe("estimate");
     expect(result.cost).toBeCloseTo(0.00112, 10);
-    expect(await resolveRequestCost("nanogpt", model, { ...tokens, cost: 0 })).toEqual({ cost: 0, costSource: "upstream" });
+    expect(await resolveRequestCost("nanogpt", model, { ...tokens, cost: 0 })).toEqual({ cost: 0, costSource: "upstream", costMethod: "provider_reported" });
     expect(local.network.mock.calls.every(([url]) => url === modelUrl)).toBe(true);
   });
 
@@ -278,7 +286,7 @@ describe("NanoGPT Pay-As-You-Go", () => {
       const [url, options] = local.network.mock.calls.at(-1);
       expect(url).toBe(`${general}/chat/completions`);
       expect(options.headers.Authorization).toBe("Bearer paid-key");
-      expect(JSON.parse(options.body)).toEqual({ model, messages, stream: false, billing_mode: "paygo" });
+      expect(JSON.parse(options.body)).toEqual({ model, messages, stream: false, billing_mode: "paygo", include_usage: true });
     }
     expect(local.network.mock.calls.some(([url]) => url.includes("/subscription/"))).toBe(false);
   });
