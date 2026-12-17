@@ -58,7 +58,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
     ...KIND_EXAMPLE_CONFIG.systemone,
     defaultResponse: "Run the request to see your model's answers and input token usage. Decisions generate no output tokens.",
   } : KIND_EXAMPLE_CONFIG[kind];
-  const asyncVideo = kind === "video" && ["opencode-zen", "nanogpt-payg"].includes(providerId);
+  const asyncVideo = kind === "video" && ["deeprelay", "opencode-zen", "nanogpt-payg"].includes(providerId);
   const safeExConfig = exConfig || {};
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
   const hasFormats = Array.isArray(formats) && formats.length > 0;
