@@ -1,3 +1,8 @@
+# v0.6.4-beta.8 (2026-12-17)
+
+## Pricing and usage
+- NanoGPT Pro reports the catalog-based estimate as the final cost. Request details still show the upstream charge when available. NanoGPT Pay-As-You-Go continues to prefer the billed amount.
+
 # v0.6.4-beta.7 (2026-12-17)
 
 ## Reranking and document parsing
