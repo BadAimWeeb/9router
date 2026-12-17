@@ -8,8 +8,9 @@ import vertex from "./vertex.js";
 import pollinations from "./pollinations.js";
 import zen from "./opencode-zen.js";
 import nanogpt from "./nanogpt.js";
+import deeprelay from "./deeprelay.js";
 
-const ADAPTERS = { openrouter, vertex, pollinations, "opencode-zen": zen, "nanogpt-payg": nanogpt };
+const ADAPTERS = { openrouter, vertex, pollinations, deeprelay, "opencode-zen": zen, "nanogpt-payg": nanogpt };
 
 export function getVideoAdapter(provider) {
   return ADAPTERS[provider] || null;

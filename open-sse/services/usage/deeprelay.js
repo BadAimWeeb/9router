@@ -1,25 +1,10 @@
-/**
- * DeepRelay usage — prepaid balance plus per-day spend.
- *
- *   GET https://api.deeprelay.ai/v1/billing/balance  → primary source
- *   GET https://api.deeprelay.ai/v1/usage?bucket=day → optional spend history
- *   Auth: Bearer <apiKey>
- *
- * Live-verified 2026-11-11 with a real `deeprelay_*` key:
- *   balance → { "balance_cents": 445, "balance_dollars": 4.45, "auto_pay_enabled": false,
- *               "auto_pay_threshold_cents": 0, "auto_pay_amount_cents": 0, "burn_cents_per_hour": 0 }
- *   usage   → { "data": [], "next_cursor": null }   (empty for every key so far)
- *
- * DeepRelay bills per token with no cap, so there is no "quota" to drain — the
- * dashboard rows are informational: the remaining wallet balance, the hourly
- * burn rate when the account reports one, and the spend history once the
- * vendor starts populating it.
- */
+// DeepRelay reports a prepaid wallet and, for subscribers, weighted-token and search allowances.
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { fetchWithTimeout, parseResetTime, toFiniteNumber } from "./shared.js";
 
 const BALANCE_URL = "https://api.deeprelay.ai/v1/billing/balance";
+const SUBSCRIPTION_URL = "https://api.deeprelay.ai/v1/billing/subscription";
 const USAGE_URL = "https://api.deeprelay.ai/v1/usage?bucket=day";
 const PLAN = "DeepRelay";
 // The usage endpoint is a best-effort extra: it must never delay or fail the
@@ -85,6 +70,31 @@ async function fetchUsageSpend(apiKey, proxyOptions) {
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function fetchSubscription(apiKey, proxyOptions) {
+  try {
+    const response = await fetchWithTimeout(SUBSCRIPTION_URL, { headers: authHeaders(apiKey) }, USAGE_TIMEOUT_MS, proxyOptions);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function addSubscriptionQuotas(quotas, { quota, usage, current_period_end: periodEnd }) {
+  if (!quota || !usage) return;
+  const monthlyReset = parseResetTime(usage.period_end ?? periodEnd);
+  const weeklyReset = parseResetTime(usage.week_resets_at);
+  for (const [name, total, used, resetAt, unit] of [
+    ["Monthly input", quota.input_tokens_monthly, usage.weighted_input_tokens, monthlyReset, "weighted tokens"],
+    ["Monthly output", quota.output_tokens_monthly, usage.weighted_output_tokens, monthlyReset, "weighted tokens"],
+    ["Weekly input", quota.weekly_input_tokens, usage.weekly_weighted_input_tokens, weeklyReset, "weighted tokens"],
+    ["Weekly output", quota.weekly_output_tokens, usage.weekly_weighted_output_tokens, weeklyReset, "weighted tokens"],
+    ["Monthly searches", quota.searches_monthly, usage.searches, monthlyReset, "requests"],
+  ]) {
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used) || used < 0) continue;
+    quotas[name] = { used, total, remainingPercentage: Math.max(0, 100 * (1 - used / total)), resetAt, unit };
   }
 }
 
@@ -165,10 +175,15 @@ export async function getDeepRelayUsage(apiKey, proxyOptions = null) {
       };
     }
 
-    const spend = await fetchUsageSpend(apiKey.trim(), proxyOptions);
+    const [spend, subscription] = await Promise.all([
+      fetchUsageSpend(apiKey, proxyOptions),
+      fetchSubscription(apiKey, proxyOptions),
+    ]);
     if (spend) quotas["Spend (30d)"] = spend;
+    if (subscription?.subscribed === true) addSubscriptionQuotas(quotas, subscription);
 
-    return { plan: PLAN, quotas };
+    const planName = subscription?.subscribed === true && subscription.plan?.name;
+    return { plan: planName ? `${PLAN} ${planName}` : PLAN, quotas };
   } catch (error) {
     return { message: `DeepRelay error: ${error.message}` };
   }

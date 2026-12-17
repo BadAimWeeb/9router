@@ -1,5 +1,6 @@
 // Image provider adapter registry
 import createOpenAIAdapter from "./openai.js";
+import deeprelay from "./deeprelay.js";
 import gemini from "./gemini.js";
 import codex from "./codex.js";
 import sdwebui from "./sdwebui.js";
@@ -24,6 +25,7 @@ import createNanoGptImageAdapter from "./nanogpt.js";
 const ADAPTERS = {
   pollinations,
   openai: createOpenAIAdapter("openai"),
+  deeprelay,
   minimax: createOpenAIAdapter("minimax"),
   openrouter: createOpenAIAdapter("openrouter"),
   nanogpt: createNanoGptImageAdapter("nanogpt"),

@@ -18,6 +18,7 @@ import { parseQuotaData } from "../../src/app/(dashboard)/dashboard/usage/compon
 const SYNTHETIC_URL = "https://api.synthetic.new/v2/quotas";
 const DEEPRELAY_BALANCE_URL = "https://api.deeprelay.ai/v1/billing/balance";
 const DEEPRELAY_USAGE_URL = "https://api.deeprelay.ai/v1/usage?bucket=day";
+const DEEPRELAY_SUBSCRIPTION_URL = "https://api.deeprelay.ai/v1/billing/subscription";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -269,6 +270,41 @@ describe("getUsageForProvider(deeprelay)", () => {
 
     expect(usage.message).toBeUndefined();
     expect(usage.quotas["Balance ($)"].total).toBe(4.45);
+  });
+
+  it("shows monthly and weekly subscription quotas independently of prepaid balance", async () => {
+    proxyAwareFetch
+      .mockResolvedValueOnce(jsonResponse({ balance_cents: 0 }))
+      .mockResolvedValueOnce(jsonResponse(EMPTY_DEEPRELAY_USAGE))
+      .mockResolvedValueOnce(jsonResponse({
+        subscribed: true, plan: { name: "Plus" }, current_period_end: "2026-12-31T00:00:00Z",
+        quota: { input_tokens_monthly: 1000, output_tokens_monthly: 100, weekly_input_tokens: 250, weekly_output_tokens: 25, searches_monthly: 500 },
+        usage: { weighted_input_tokens: 250, weighted_output_tokens: 110, weekly_weighted_input_tokens: 125, weekly_weighted_output_tokens: 0, week_resets_at: "2026-12-20T00:00:00Z", searches: 125 },
+      }));
+
+    const usage = await getUsageForProvider({ provider: "deeprelay", apiKey: "deeprelay_abc" });
+    expect(proxyAwareFetch).toHaveBeenCalledWith(DEEPRELAY_SUBSCRIPTION_URL, expect.objectContaining({ headers: { Authorization: "Bearer deeprelay_abc", Accept: "application/json" } }), null);
+    expect(usage.plan).toBe("DeepRelay Plus");
+    expect(parseQuotaData("deeprelay", usage)).toMatchObject([
+      { name: "Balance ($)", total: 0, remainingPercentage: 0 },
+      { name: "Monthly input", remainingPercentage: 75, resetAt: "2026-12-31T00:00:00.000Z", unit: "weighted tokens" },
+      { name: "Monthly output", used: 110, total: 100, remainingPercentage: 0 },
+      { name: "Weekly input", remainingPercentage: 50, resetAt: "2026-12-20T00:00:00.000Z" },
+      { name: "Weekly output", remainingPercentage: 100 },
+      { name: "Monthly searches", remainingPercentage: 75, unit: "requests" },
+    ]);
+  });
+
+  it.each([
+    { subscribed: false, quota: { input_tokens_monthly: 1000 }, usage: { weighted_input_tokens: 0 } },
+    { subscribed: true, quota: { input_tokens_monthly: 1000, weekly_input_tokens: 0 }, usage: { weekly_weighted_input_tokens: 0 } },
+  ])("does not invent quota for absent usage or unconfigured limits (%j)", async (subscription) => {
+    proxyAwareFetch
+      .mockResolvedValueOnce(jsonResponse(SAMPLE_DEEPRELAY_BALANCE))
+      .mockResolvedValueOnce(jsonResponse(EMPTY_DEEPRELAY_USAGE))
+      .mockResolvedValueOnce(jsonResponse(subscription));
+    const { quotas } = await getUsageForProvider({ provider: "deeprelay", apiKey: "deeprelay_abc" });
+    expect(Object.keys(quotas)).toEqual(["Balance ($)"]);
   });
 
   it("explains the missing billing:read scope on a 403 insufficient_scope", async () => {

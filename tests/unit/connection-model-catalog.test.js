@@ -87,18 +87,26 @@ it("surfaces rejected credentials without caching them and retains the offline f
   expect(fixture.upstream).toHaveBeenCalledTimes(3);
 });
 
-it("publishes only active DeepRelay chat models without the upstream namespace", async () => {
+it("publishes active DeepRelay models only in their matching listings and pickers", async () => {
   fixture.connection = { ...makeConnection("fixture-deeprelay"), provider: "deeprelay" };
   fixture.upstream.mockResolvedValueOnce(Response.json({ data: [
     { id: "deeprelay/new-chat", modality: "chat", status: "active", context_length: 123456 },
     { id: "deeprelay/image-gen", modality: "image", status: "active" },
     { id: "deeprelay/vector", category: "embedding", status: "active" },
+    { id: "deeprelay/movie", modality: "video", status: "active" },
+    { id: "deeprelay/retired-image", modality: "image", status: "inactive" },
+    { id: "deeprelay/speech", modality: "tts", status: "active" },
     { id: "deeprelay/retired-chat", modality: "chat", status: "inactive" },
   ] }));
   const response = await list();
   const { models } = await response.json();
   expect(response.status).toBe(200);
-  expect(models).toEqual([expect.objectContaining({ id: "new-chat", contextLength: 123456 })]);
+  expect(models).toEqual([
+    expect.objectContaining({ id: "new-chat", contextLength: 123456 }),
+    expect.objectContaining({ id: "image-gen", kind: "image" }),
+    expect.objectContaining({ id: "vector", kind: "embedding" }),
+    expect.objectContaining({ id: "movie", kind: "video" }),
+  ]);
   expect(fixture.upstream).toHaveBeenCalledWith("https://api.deeprelay.ai/v1/models", expect.objectContaining({
     headers: { Authorization: "Bearer fixture-deeprelay", Accept: "application/json" }, redirect: "error",
   }), expect.anything());
@@ -106,6 +114,13 @@ it("publishes only active DeepRelay chat models without the upstream namespace",
   expect(listing.filter(row => row.owned_by === "dr")).toEqual([expect.objectContaining({ id: "dr/new-chat", context_length: 123456 })]);
   const groups = buildModelGroups({ connections: [fixture.connection], liveModels: { deeprelay: models } });
   expect(groups.deeprelay.models.map(row => row.value)).toEqual(["dr/new-chat"]);
+  for (const [kind, id] of [["image", "image-gen"], ["video", "movie"], ["embedding", "vector"]]) {
+    const typed = await buildModelsList([kind]);
+    expect(typed.filter(row => row.owned_by === "dr")).toEqual([expect.objectContaining({ id: `dr/${id}`, kind })]);
+    const picker = buildModelGroups({ connections: [fixture.connection], liveModels: { deeprelay: models }, kindFilter: kind });
+    expect(picker.deeprelay.models.map(row => row.value)).toEqual([`dr/${id}`]);
+  }
+  expect(fixture.upstream).toHaveBeenCalledTimes(1);
 });
 
 it.each(["custom-chat", "deeprelay/custom-chat", "dr/custom-chat"])("stores DeepRelay model %s as a bare ID", async (id) => {

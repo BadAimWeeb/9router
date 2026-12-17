@@ -298,6 +298,8 @@ export function buildModelGroups({
     }
 
     if (providerInfo.passthroughModels && !["cohere", "pollinations"].includes(providerId)) {
+      const liveProviderModels = asArray(live[providerId]);
+      const providerModels = liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId);
       const aliasModels = Object.entries(modelAliasesSafe)
         .filter(([, fullModel]) => fullModel.startsWith(`${alias}/`))
         .map(([aliasName, fullModel]) => ({
@@ -328,7 +330,7 @@ export function buildModelGroups({
           .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
         ];
         // Fallback: provider-as-model when no hardcoded models match (tts/image/webFetch only)
-        if (combined.length === 0 && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
+        if (providerId !== "deeprelay" && combined.length === 0 && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
           const supports = (providerInfo.serviceKinds || ["llm"]).includes(kindFilter);
           if (supports) combined = [{ id: providerId, name: providerInfo.name, value: alias }];
         }

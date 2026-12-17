@@ -8,6 +8,7 @@ import { videoConfig } from "open-sse/providers/zenVideo.js";
 
 export const ZEN = "opencode-zen";
 export const NANO_VIDEO = "nanogpt-payg";
+export const DEEPRELAY_VIDEO = "deeprelay";
 
 export async function authorizeZenVideo(request, action, model) {
   const auth = await authenticateAsync(request);
@@ -43,6 +44,18 @@ export function newNanoVideoJob(auth, credentials, body) {
   };
 }
 
+export function newDeepRelayVideoJob(auth, credentials, body) {
+  const { model } = body;
+  return {
+    body, model,
+    async register(upstreamId) {
+      const connection = { ...credentials, provider: DEEPRELAY_VIDEO, id: credentials.connectionId };
+      const row = await saveAsyncResource(auth, "video", connection, upstreamId, { model });
+      return row.id;
+    },
+  };
+}
+
 function billedTokens(usage) {
   // Omni excludes thoughts from total_output_tokens. The Console-level
   // usage.opencode.tokens block is always zero for video jobs.
@@ -65,17 +78,18 @@ export async function loadOwnedVideoJob(request, id, content) {
   if (row instanceof Response) return row;
   const { model } = row.metadata;
   const { provider } = row;
-  if (provider !== NANO_VIDEO && (provider !== ZEN || !Object.hasOwn(videoConfig.families, model))) return asyncError(404, "Video job not found.");
+  const isDeepRelay = provider === DEEPRELAY_VIDEO;
+  const family = provider === ZEN ? videoConfig.families[model] : undefined;
+  if (!isDeepRelay && provider !== NANO_VIDEO && !family) return asyncError(404, "Video job not found.");
   const denied = await enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
   if (denied) return denied;
   const pin = request.headers.get("x-connection-id");
   if (pin && pin !== row.connectionId) return asyncError(409, "Video job belongs to another connection.");
-  const family = videoConfig.families[model];
   let contentIndex;
   if (content) {
     const indexes = new URL(request.url).searchParams.getAll("index");
     const index = indexes[0] ?? "0";
-    if (family !== "openrouter" || indexes.length > 1 || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index))) {
+    if ((isDeepRelay ? index !== "0" : family !== "openrouter") || indexes.length > 1 || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index))) {
       return asyncError(400, "Invalid video content request.");
     }
     // A direct download must not bypass the poll that settles the owner's bill.

@@ -13,7 +13,7 @@ const MAX_ACCOUNTS = 128;
 const cache = new Map();
 
 function isChatRow(provider, row) {
-  if (provider === "deeprelay") return (row.modality ?? row.category) === "chat" && (!row.status || row.status === "active");
+  if (provider === "deeprelay") return (row.modality ?? row.category) === "chat";
   if (provider === "llm7") return row.model_type === "chat";
   if (provider === "venice") return row.type === "text";
   if (provider === "vercel-ai-gateway") return row.type === "language";
@@ -38,11 +38,19 @@ async function fetchCatalog(provider, token, proxy) {
   for (const item of Array.isArray(data) ? data : []) {
     if (typeof item?.id !== "string" || !item.id || /\s/.test(item.id)) continue;
     const id = provider === "deeprelay" ? deepRelayModelId(item.id) : item.id;
-    if (!id || models.has(id) || !isChatRow(provider, item) || isNonChatModel(provider, id)) continue;
+    if (!id || models.has(id)) continue;
+    let kind;
+    if (provider === "deeprelay") {
+      if (item.status && item.status !== "active") continue;
+      const modality = item.modality ?? item.category;
+      if (["image", "video", "embedding"].includes(modality)) kind = modality;
+    }
+    if (!kind && (!isChatRow(provider, item) || isNonChatModel(provider, id))) continue;
     const label = item.display_name || item.name;
     const contextLength = readReportedContextWindow(item) ?? readReportedContextWindow(item.context_window && { context_length: item.context_window.tokens });
     models.set(id, {
       id, name: typeof label === "string" && label.trim() ? label : id,
+      ...(kind && { kind }),
       ...(contextLength && { contextLength, capabilities: { contextWindow: contextLength } }),
     });
   }
