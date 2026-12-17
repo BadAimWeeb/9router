@@ -95,14 +95,19 @@ describe("prices synced from models.dev", () => {
         tiers: [{ input: 0.5, output: 2.5, cache_read: 0.05, cache_write: 0.625, tier: { type: "context", size: 100000 } }] } },
       "claude-no-cost": {},
     } },
+    "example-gateway": { models: {
+      "vendor-a/gpt-4o": { cost: { input: 1, output: 2 } },
+      "vendor-b/gpt-4o": { cost: { input: 6, output: 12 } },
+    } },
   };
   const entries = [{ provider: "claude", model: "claude-sonnet-5-5", current: { contextWindow: 1000000, maxOutput: 128000 } }];
 
   beforeAll(async () => {
     ({ build, toPricing } = await import("../../src/lib/modelCatalog/sync.js"));
-    ({ getCatalogPricing, invalidateCatalog } = await import("../../open-sse/providers/catalogOverride.js"));
+    const catalog = await import("../../open-sse/providers/catalogOverride.js");
+    ({ getCatalogPricing, invalidateCatalog } = catalog);
     const { models, providers, prices } = build(upstream, entries);
-    fs.writeFileSync(catalogFile, JSON.stringify({ v: 3, models, providers, prices }));
+    fs.writeFileSync(catalogFile, JSON.stringify({ v: catalog.CATALOG_VERSION, models, providers, prices }));
     invalidateCatalog();
   });
 
@@ -126,5 +131,14 @@ describe("prices synced from models.dev", () => {
     const { getPricingForModel: repoPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
     const pricing = await repoPricing("anthropic", "claude-haiku-5-5");
     expect(pricing.long_context).toMatchObject({ threshold: 100000, input: 0.5 });
+  });
+
+  it("chooses each exact publisher ID before a cross-provider name match", async () => {
+    const { getPricingForModel: repoPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
+    const source = {};
+    expect(await repoPricing("example-gateway", "vendor-a/gpt-4o", source)).toMatchObject({ input: 1 });
+    expect(source.method).toBe("models_dev_catalog");
+    expect(await repoPricing("example-gateway", "vendor-b/gpt-4o")).toMatchObject({ input: 6 });
+    expect(getCatalogPricing("example-gateway", "vendor-c/gpt-4o")).toBeNull();
   });
 });

@@ -95,7 +95,7 @@ describe("native hosted inference", () => {
     expect(estimate.cost).toBeCloseTo(0.675);
     expect(estimate.costSource).toBe("estimate");
     expect(await resolveRequestCost("inference-net", "ergo-1.0", { ...tokens, cost: 0.5 }))
-      .toEqual({ cost: 0.5, costSource: "upstream" });
+      .toEqual({ cost: 0.5, costSource: "upstream", costMethod: "provider_reported" });
   });
 
   it("rejects Flex on foreground requests and computes different prices for each tier", () => {

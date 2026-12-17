@@ -48,19 +48,31 @@ export async function getPricing() {
   return merged;
 }
 
-export async function getPricingForModel(provider, model) {
+export async function getPricingForModel(provider, model, provenance) {
   if (!model) return null;
+  const using = (rates, method) => {
+    if (provenance && rates) provenance.method = method;
+    return rates;
+  };
   const userPricing = await getUserPricing();
-  if (provider && userPricing[provider]?.[model]) return userPricing[provider][model];
-  if (provider === "nanogpt" || provider === "nanogpt-payg") {
+  const isNanoGpt = provider === "nanogpt" || provider === "nanogpt-payg";
+  const nanoOverrides = isNanoGpt ? userPricing["nanogpt-payg"] : null;
+  const override = userPricing[provider]?.[model] ?? nanoOverrides?.[model];
+  if (override) return using(override, "pricing_override");
+  const { getPricingForModel: resolveConst, PROVIDER_PRICING, isFreeModel, ZERO_PRICING } = await import("open-sse/providers/pricing.js");
+  const staticRates = PROVIDER_PRICING[provider]?.[model];
+  if (provider === "tokenharbor" && model.endsWith(":free")) return using(ZERO_PRICING, "free_model");
+  if (isFreeModel(model)) return using(staticRates ?? ZERO_PRICING, staticRates ? "provider_table" : "free_model");
+  if (isNanoGpt) {
     const { nanoGptPricing } = await import("open-sse/services/nanogptModels.js");
-    return nanoGptPricing(provider, model, userPricing["nanogpt-payg"]);
+    const exact = nanoGptPricing(provider, model, null, { exactOnly: true });
+    if (exact) return using(exact, "provider_catalog");
   }
-  const { getPricingForModel: resolveConst, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
-  // A hand-written gateway price and a free namespace stay authoritative; next
-  // comes the list price synced daily from models.dev, so a price change upstream
-  // needs no code change; the static tables remain the fallback.
-  if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
+  if (provider === "tokenharbor") {
+    const { getTokenHarborPricing } = await import("open-sse/services/tokenHarborPricing.js");
+    const live = await getTokenHarborPricing(model);
+    if (live) return using(live, "provider_catalog");
+  }
   if (provider === "openrouter" && model.includes("/")) {
     try {
       const { resolveOpenRouterCatalog } = await import("open-sse/services/openrouterCatalog.js");
@@ -68,22 +80,25 @@ export async function getPricingForModel(provider, model) {
       const catalogModel = (await resolveOpenRouterCatalog()).find((entry) => entry?.id === model);
       const live = readOpenRouterPricing(catalogModel?.pricing);
       if (live.input !== null && live.output !== null) {
-        return {
+        return using({
           input: live.input,
           output: live.output,
           ...(live.cached !== null ? { cached: live.cached } : {}),
           ...(live.cacheCreation !== null ? { cache_creation: live.cacheCreation } : {}),
           ...(live.reasoning !== null ? { reasoning: live.reasoning } : {}),
-        };
+        }, "provider_catalog");
       }
     } catch { /* retain static pricing when the cached catalog is unavailable */ }
   }
-  if (!isFreeModel(model)) {
-    const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
-    const synced = getCatalogPricing(provider, model);
-    if (synced) return synced;
+  const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
+  const synced = getCatalogPricing(provider, model);
+  if (synced) return using(staticRates?.service_tiers ? { ...synced, service_tiers: staticRates.service_tiers } : synced, "models_dev_catalog");
+  if (staticRates) return using(staticRates, "provider_table");
+  if (isNanoGpt) {
+    const { nanoGptPricing } = await import("open-sse/services/nanogptModels.js");
+    return using(nanoGptPricing(provider, model, nanoOverrides), "model_fallback");
   }
-  return resolveConst(provider, model);
+  return using(resolveConst(provider, model), "model_fallback");
 }
 
 // Atomic merge inside transaction (per-provider read-modify-write)

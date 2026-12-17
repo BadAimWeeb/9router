@@ -1,9 +1,19 @@
 export function getEffectiveCost(detail) {
+  const breakdown = detail?.costBreakdown;
+  if (breakdown) {
+    return getCostSource(detail) === "upstream" && breakdown.billedCurrency === "USD"
+      ? breakdown.billedCost : breakdown.estimatedCost;
+  }
   const cost = detail?.cost ?? detail?.tokens?.cost;
   return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
 }
 
 export function getCostSource(detail) {
+  const breakdown = detail?.costBreakdown;
+  if (breakdown) {
+    if (breakdown.billedCost != null && breakdown.billedCurrency === "USD") return "upstream";
+    return breakdown.estimatedCost != null ? "estimate" : null;
+  }
   const source = detail?.costSource ?? detail?.tokens?.cost_source ?? detail?.tokens?.costSource;
   return source === "upstream" || source === "estimate" || source === "mixed" ? source : null;
 }

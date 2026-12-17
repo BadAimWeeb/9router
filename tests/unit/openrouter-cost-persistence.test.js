@@ -49,6 +49,9 @@ describe("authoritative usage cost persistence", () => {
       { cost: estimated, source: "estimate" },
     ]);
     expect(history[2].tokens).toMatchObject({ cost: estimated, cost_source: "estimate" });
+    expect(history[0].costBreakdown).toEqual({ method: "provider_reported", billedCost: upstreamSmall, billedCurrency: "USD", estimatedCost: estimated, estimateMethod: "model_fallback" });
+    expect(history[1].costBreakdown).toMatchObject({ billedCost: 0, estimatedCost: estimated });
+    expect(history[2].costBreakdown).toMatchObject({ method: "model_fallback", billedCost: null, estimatedCost: estimated });
 
     const expectedTotal = upstreamSmall + estimated;
     const expectedAverage = expectedTotal / 3;
@@ -73,5 +76,18 @@ describe("authoritative usage cost persistence", () => {
     const history = await db.getUsageHistory({ provider: "openrouter", model: "gpt-4o" });
     const selected = history.find((entry) => entry.tokens.cost_source === "estimate" && entry.tokens.prompt_tokens === 5);
     expect(selected).toMatchObject({ cost: 0.00009, costSource: "estimate" });
+  });
+
+  it("keeps foreign charges separate from the USD estimate and distinguishes missing pricing from zero", async () => {
+    const { getRequestCostBreakdown } = await import("@/lib/db/repos/usageRepo.js");
+    const tokens = { prompt_tokens: 100, completion_tokens: 10, cost: 14, currency: "XNO" };
+    const expected = calculateCostFromTokens(tokens, getPricingForModel("example-gateway", "gpt-4o"));
+    await db.saveRequestUsage({ provider: "example-gateway", model: "gpt-4o", tokens });
+    const [entry] = await db.getUsageHistory({ provider: "example-gateway" });
+    expect(entry.cost).toBe(expected);
+    expect(entry.costBreakdown).toEqual({ method: "model_fallback", billedCost: 14, billedCurrency: "XNO", estimatedCost: expected, estimateMethod: "model_fallback" });
+    expect(await getRequestCostBreakdown("example-gateway", "unpriced-unique-fixture", { prompt_tokens: 10 })).toEqual({
+      method: "unavailable", billedCost: null, billedCurrency: null, estimatedCost: null, estimateMethod: "unavailable",
+    });
   });
 });

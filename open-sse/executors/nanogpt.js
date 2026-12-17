@@ -70,7 +70,11 @@ export class NanoGptExecutor extends BaseExecutor {
     // The general endpoint can otherwise draw on the subscription first.
     if (this.provider === "nanogpt-payg") request.billing_mode = "paygo";
     if (responses) request.input = stripMarkers(request.input);
-    else request.messages = stripMarkers(request.messages);
+    else {
+      request.messages = stripMarkers(request.messages);
+      if (stream) request.stream_options = { ...request.stream_options, include_usage: true };
+      else request.include_usage = true;
+    }
     if (request.tools) request.tools = stripMarkers(request.tools);
     return request;
   }

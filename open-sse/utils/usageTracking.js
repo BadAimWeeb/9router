@@ -20,28 +20,37 @@ export const COLORS = {
 // Buffer tokens to prevent context errors
 const BUFFER_TOKENS = 2000;
 
-/** Only genuine upstream numbers are authoritative; numeric strings are not. */
+/** Accept USD charges (or legacy untagged amounts); zero is currency-independent. */
 export function getValidUsageCost(usage) {
   const cost = usage?.cost;
+  if (cost !== 0 && usage?.currency != null && usage.currency !== "USD") return null;
   return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
 }
 
 export function extractUsageCost(usage) {
   const cost = getValidUsageCost(usage);
-  if (cost === null) return {};
-  const costSource = usage.cost_source === "estimate" || usage.costSource === "estimate"
-    ? "estimate"
-    : "upstream";
-  return { cost, cost_source: costSource };
+  const reported = usage?.reported_charge ?? (cost === null && usage);
+  const hasForeignCharge = typeof reported?.currency === "string" && /^[A-Z]{3}$/.test(reported.currency)
+    && reported.currency !== "USD" && Number.isFinite(reported.cost) && reported.cost > 0;
+  const result = hasForeignCharge ? { reported_charge: { cost: reported.cost, currency: reported.currency } } : {};
+  if (cost === null) return result;
+  result.cost = cost;
+  result.cost_source = usage.cost_source === "estimate" || usage.costSource === "estimate" ? "estimate" : "upstream";
+  if (typeof usage.cost_method === "string") result.cost_method = usage.cost_method;
+  return result;
 }
 
 export function applyUsageCost(usage, selection) {
   if (!usage || typeof usage !== "object") return usage;
   const cost = getValidUsageCost(selection);
   if (cost === null) return usage;
+  const { reported_charge } = extractUsageCost(usage);
   return {
     ...usage,
     cost,
+    ...(usage.currency != null && { currency: "USD" }),
+    ...(selection.costMethod && { cost_method: selection.costMethod }),
+    ...(reported_charge && { reported_charge }),
     cost_source: selection.costSource === "upstream" ? "upstream" : "estimate",
   };
 }
@@ -406,9 +415,12 @@ export function mergeUsage(prev, next) {
       else {
         delete merged.cost;
         delete merged.cost_source;
+        delete merged.cost_method;
       }
     } else if (k === "cost_source" && getValidUsageCost(merged) !== null && (v === "upstream" || v === "estimate")) {
       merged.cost_source = v;
+    } else if (k === "cost_method" && getValidUsageCost(merged) !== null) {
+      merged.cost_method = v;
     // typeof NaN === "number" — guard with Number.isFinite so one malformed
     // chunk can't poison the whole accumulation (Math.max(x, NaN) is NaN).
     } else if (typeof v === "number" && Number.isFinite(v)) {

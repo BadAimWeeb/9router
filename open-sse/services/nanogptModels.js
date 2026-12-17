@@ -59,7 +59,7 @@ function priceIndex(snapshot) {
   return index;
 }
 
-export function nanoGptPricing(provider, model, overrides) {
+export function nanoGptPricing(provider, model, overrides, { exactOnly = false } = {}) {
   const id = model.toLowerCase();
   const snapshot = caches["nanogpt-payg"].snapshot;
   const paid = provider === "nanogpt-payg" || snapshot?.syncedAt + ttlMs > Date.now() ? priceIndex(snapshot) : null;
@@ -69,6 +69,7 @@ export function nanoGptPricing(provider, model, overrides) {
   // Pro-only installation doesn't need a second request or a PAYG credential.
   const exact = overrides?.[model] ?? paid?.ids.get(id)?.pricing ?? row?.pricing;
   if (exact) return exact;
+  if (exactOnly) return null;
   const base = id.split("/").pop();
   for (const value of [row?.name, base]) {
     if (!value) continue;

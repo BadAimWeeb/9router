@@ -440,6 +440,31 @@ export default function RequestDetailsTab() {
                   </span>
                 </div>
               )}
+              {selectedDetail.costBreakdown && (
+                <>
+                  <div>
+                    <span className="text-text-muted">Calculation method:</span>{" "}
+                    <span className="text-text-main">{selectedDetail.costBreakdown.method.replaceAll("_", " ")}</span>
+                  </div>
+                  <div>
+                    <span className="text-text-muted">Billed by provider:</span>{" "}
+                    <span className="text-text-main font-mono">
+                      {selectedDetail.costBreakdown.billedCost == null ? "Not reported"
+                        : selectedDetail.costBreakdown.billedCurrency === "USD" ? formatEffectiveCost(selectedDetail.costBreakdown.billedCost)
+                        : `${selectedDetail.costBreakdown.billedCost} ${selectedDetail.costBreakdown.billedCurrency}`}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-text-muted">Estimated cost:</span>{" "}
+                    <span className="text-text-main font-mono">
+                      {selectedDetail.costBreakdown.estimatedCost == null ? "Unavailable" : formatEffectiveCost(selectedDetail.costBreakdown.estimatedCost)}
+                    </span>{" "}
+                    {selectedDetail.costBreakdown.estimatedCost != null && (
+                      <span className="text-xs text-text-muted">({selectedDetail.costBreakdown.estimateMethod.replaceAll("_", " ")})</span>
+                    )}
+                  </div>
+                </>
+              )}
               {selectedDetail.requestedByKey && (
                 <div>
                   <span className="text-text-muted">Requested by key:</span>{" "}
