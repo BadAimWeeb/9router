@@ -3,6 +3,7 @@ import { PROVIDERS } from "../providers/index.js";
 import { resolveNanoGptModels } from "../services/nanogptModels.js";
 import { validateNanoGptKey } from "../services/usage/nanogpt.js";
 import { stripThinkingSuffix } from "../translator/concerns/thinkingUnified.js";
+import { FORMATS } from "../translator/formats.js";
 
 // Allow only ordinary Chat Completions fields. NanoGPT also accepts paid
 // extensions in the body (billing mode, provider selection, fallback models,
@@ -13,6 +14,15 @@ const chatFields = [
   "response_format", "tools", "tool_choice", "parallel_tool_calls", "functions", "function_call",
   "reasoning", "reasoning_effort", "thinking", "n", "user",
 ];
+
+// Responses is used only for native compaction on PAYG (/api/v1/responses).
+// Same rule: ordinary fields only, no NanoGPT paid extensions.
+const responsesFields = [
+  "input", "instructions", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice",
+  "parallel_tool_calls", "reasoning", "text", "include", "store", "context_management", "user",
+];
+
+const isResponses = (credentials) => credentials?.runtimeTransport?.format === FORMATS.OPENAI_RESPONSES;
 
 // Some clients add explicit prompt caching automatically. It forces PAYG;
 // remove markers on message, content-block and tool objects, not JSON schemas.
@@ -46,21 +56,28 @@ export class NanoGptExecutor extends BaseExecutor {
     super(provider, PROVIDERS[provider]);
   }
 
-  transformRequest(model, body, stream) {
+  buildUrl(model, stream, urlIndex = 0, credentials = null) {
+    return isResponses(credentials) ? this.config.responsesUrl : super.buildUrl(model, stream, urlIndex, credentials);
+  }
+
+  transformRequest(model, body, stream, credentials) {
+    const responses = isResponses(credentials);
     const request = { model: stripThinkingSuffix(model), stream };
-    for (const field of chatFields) {
+    for (const field of responses ? responsesFields : chatFields) {
       if (body[field] !== undefined) request[field] = body[field];
     }
     if (!stream) delete request.stream_options;
     // The general endpoint can otherwise draw on the subscription first.
     if (this.provider === "nanogpt-payg") request.billing_mode = "paygo";
-    request.messages = stripMarkers(request.messages);
+    if (responses) request.input = stripMarkers(request.input);
+    else request.messages = stripMarkers(request.messages);
     if (request.tools) request.tools = stripMarkers(request.tools);
     return request;
   }
 
   async execute(args) {
     const { body, credentials, proxyOptions, signal } = args;
+    const responses = isResponses(credentials);
     const model = stripThinkingSuffix(args.model);
     const reject = (status, message) => ({
       response: Response.json({ error: { message } }, { status }),
@@ -68,6 +85,9 @@ export class NanoGptExecutor extends BaseExecutor {
     });
     if (body.tools != null && (!Array.isArray(body.tools) || body.tools.some((tool) => tool?.type !== "function"))) {
       return reject(400, "NanoGPT supports client function tools only, not hosted add-ons.");
+    }
+    if (responses && (this.provider !== "nanogpt-payg" || !this.config.responsesUrl)) {
+      return reject(400, "NanoGPT Pro has no Responses endpoint.");
     }
     try {
       const { models } = await resolveNanoGptModels(this.provider, { proxyOptions });
@@ -82,6 +102,7 @@ export class NanoGptExecutor extends BaseExecutor {
     }
     // Use exactly the credential just verified. Never forward client or custom
     // provider headers (including X-Provider, X-Team-ID and X-Billing-Mode).
-    return super.execute({ ...args, credentials: { apiKey: credentials.apiKey.trim() }, providerOverrides: null });
+    return super.execute({ ...args, providerOverrides: null,
+      credentials: { apiKey: credentials.apiKey.trim(), ...(responses && { runtimeTransport: credentials.runtimeTransport }) } });
   }
 }

@@ -18,6 +18,8 @@ export default {
   },
   transport: {
     baseUrl: `${base}/chat/completions`,
+    // Responses is PAYG-only: /api/subscription/v1/responses returns 404.
+    responsesUrl: `${base}/responses`,
     // /paid/v1/models excludes subscription models that can also be purchased.
     modelsUrl: `${base}/models?detailed=true`,
     validateUrl: `${base}/api-keys/current`,
