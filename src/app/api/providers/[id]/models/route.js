@@ -28,7 +28,7 @@ import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.
 import { nanoGptMediaKinds, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
-import { resolveOpenRouterCatalog, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
+import { resolveOpenRouterCatalog, resolveOpenRouterRerankModels, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
 import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
 import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
@@ -380,6 +380,7 @@ const PROVIDER_MODELS_CONFIG = {
   openrouter: {
     customResolver: async (_connection, kind) => {
       if (kind === "stt") return { models: await resolveOpenRouterTranscriptionModels() };
+      if (kind === "rerank") return { models: await resolveOpenRouterRerankModels() };
       const [catalog, inputMix] = await Promise.all([resolveOpenRouterCatalog(), getOpenRouterInputMix()]);
       return { models: catalog.map((model) => ({
         ...model,
@@ -885,7 +886,8 @@ export async function GET(request, { params }) {
     }
 
     const requested = new URL(request.url).searchParams.get("kind");
-    const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
+    const kind = requested === "stt" || (requested === "rerank" && connection.provider === "openrouter") ||
+      (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
     if (CONNECTION_MODEL_CATALOG_PROVIDERS.includes(connection.provider)) {
       const { models, error, status } = await resolveConnectionModelCatalog(connection, {

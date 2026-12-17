@@ -1855,14 +1855,50 @@ For a provider using prefix `scorer` and a registered model `rank`, send this to
 
 Decision models are listed under `GET /v1/models/systemone`, not the chat catalog. Smart routing requires a model that accepts `choice` questions; selecting one sends prompt context to that provider.
 
-### Parallel Decisions via System One
+### Reranking and document parsing
 
-Select **Media Providers → System One → Parallel** or use `parallel/web-decisions` directly. This built-in model uses the anonymous `web_decisions` MCP tool. No Parallel key or model configuration is required. **Only send public information:** Parallel uses the state and questions for web research. This also applies if you explicitly choose this model for smart routing, which shares prompt context.
+`POST /v1/rerank` accepts `{ "model", "query", "documents", "top_n" }`, with `top_n` optional. Find models in **Media Providers → Rerank** or `GET /v1/models/rerank`:
+
+| Provider | Example model | Documents |
+| --- | --- | --- |
+| [Cohere](https://docs.cohere.com/v2/reference/rerank) | `cohere/rerank-v5.0-pro` | Strings or `{ "text": "..." }`; optional `max_tokens_per_doc` and `relevant_spans` |
+| [OpenRouter](https://openrouter.ai/docs/api/api-reference/rerank/submit-a-rerank-request) | `openrouter/cohere/rerank-v3.5` | Strings or `{ "text": "...", "image": "..." }` as supported by the model |
+| [NVIDIA](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3_5-rerank-8b-infer) | `nvidia/nemotron-3.5-rerank-8b` | Text and/or PNG or JPEG data URLs; optional `truncate: "NONE"` or `"END"` |
+
+Results retain the zero-based index of each original document. NVIDIA returns raw logits in `relevance_score` and marks them with `score_type: "logit"`. Scores are not comparable across providers. Reranking is not streamed.
+
+`POST /v1/parse` accepts a JSON `model` and `document` (for example `{"type":"document_url","document_url":"https://example.com/report.pdf"}`), or a multipart `model` and `file`. Use `image_url` as both the type and field name for images. Find models in **Media Providers → Document Parse** or `GET /v1/models/parse`.
+
+| Provider | Example model | Input |
+| --- | --- | --- |
+| [Cohere Parse](https://docs.cohere.com/reference/parse) | `cohere/parse-v5.1` | Images only; URL, data URL, or upload. Supports `output_format: "blocks"`. |
+| [Mistral OCR](https://docs.mistral.ai/api/endpoint/ocr) | `mistral/mistral-ocr-latest` | Images, PDFs and supported office documents. Supports zero-based `pages` selection and `output_format: "blocks"`. |
+| [Firecrawl Parse](https://docs.firecrawl.dev/api-reference/endpoint/parse) | `firecrawl/parse` | PDF, HTML and supported office documents; multipart upload or public document URL. Markdown only. |
+
+```sh
+curl http://localhost:20127/v1/parse \
+  -H "Authorization: Bearer $ROUTER_KEY" \
+  -F model=mistral/mistral-ocr-latest -F file=@report.pdf
+```
+
+Parsing is synchronous and returns `pages` with zero-based source indices and plain Markdown or provider-specific blocks. If Firecrawl only returns whole-document Markdown, the response has `markdown` instead of invented page boundaries. Files and URLs are sent to the selected provider; 9Router does not download document URLs itself.
+
+For [Open WebUI External Extraction](https://docs.openwebui.com/features/knowledge/external-extraction), set **Settings → Documents → Content Extraction Engine** to **External**:
+
+- **Document Loader URL:** `http://<9router-host>:20127/v1/parse` (use an address reachable from the Open WebUI server; do not add `/process`).
+- **API Key:** a 9Router API key with access to the selected parse model.
+- **Headers:** `{"X-9Router-Model":"mistral/mistral-ocr-latest"}`. Use Mistral for PDFs and images, Cohere for images only, or Firecrawl for supported document uploads.
+
+Open WebUI sends raw bytes to `PUT /v1/parse/process`; 9Router returns one `page_content` entry per non-blank parsed page, or one entry for whole-document Markdown.
+
+### Parallel Decisions Fast via System One
+
+Select **Media Providers → System One → Parallel → Decisions Fast** or use `parallel/decisions-fast` directly. This built-in model uses the anonymous `web_decisions` MCP tool. No Parallel key or model configuration is required. **Only send public information:** Parallel uses the state and questions for web research. This also applies if you explicitly choose this model for smart routing, which shares prompt context.
 
 ```bash
 curl "$NINEROUTER_URL/v1/systemone" \
   -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
-  -d '{"model":"parallel/web-decisions","state":{"website":"example.com"},"questions":{
+  -d '{"model":"parallel/decisions-fast","state":{"website":"example.com"},"questions":{
     "reserved":{"type":"noul","instructions":"Is this domain reserved for documentation?"},
     "owner":{"type":"choice","instructions":"Who maintains the domain?","criteria":{"iana":"IANA","other":"Another organization"}},
     "fit":{"type":"score","instructions":"Rate suitability for documentation.","criteria":["Unsuitable","Intended for examples"]}

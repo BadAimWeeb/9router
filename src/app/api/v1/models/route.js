@@ -37,7 +37,7 @@ import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.
 import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
-import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
+import { resolveOpenRouterCatalog, resolveOpenRouterRerankModels } from "open-sse/services/openrouterCatalog.js";
 import { openRouterPricingForListing } from "@/shared/utils/openrouterPricing.js";
 import { getUserPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getModelDisplayNames } from "@/lib/db/repos/aliasRepo.js";
@@ -285,6 +285,8 @@ const MODEL_TYPE_TO_KIND = {
   imageToText: "imageToText",
   video: "video",
   systemone: "systemone",
+  rerank: "rerank",
+  parse: "parse",
   async: "async",
   decision: "systemone",
   speech: "tts",
@@ -668,12 +670,14 @@ export async function buildModelsList(kindFilter, options = {}) {
       const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
       for (const model of providerModels) {
-        if (!kindFilter.includes(modelKind(model, background))) continue;
+        const kind = modelKind(model, background);
+        if (!kindFilter.includes(kind)) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
         const pricing = staticPricingForListing(configuredPricing[providerId]?.[model.id] || PROVIDER_PRICING[providerId]?.[model.id] || getCatalogPricing(providerId, model.id) || getStaticPricingForModel(providerId, model.id));
         if (pricing) pricingById.set(`${providerId}/${model.id}`, pricing);
         models.push({
           id: `${alias}/${model.id}`,
+          ...((kind === "parse" || kind === "rerank") && { kind, endpoint: `/v1/${kind}` }),
           object: "model",
           owned_by: alias,
           ...listingName(displayNames[`${providerId}/${model.id}`] || displayNames[`${alias}/${model.id}`] || model.name),
@@ -795,10 +799,14 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (studio?.models || (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
         && !(skipDynamicFetch && (providerId === "inference-net" || connectionCatalog || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
         try {
-          const live = studio || await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn));
+          const openRouterRerank = providerId === "openrouter" && kindFilter.includes("rerank") && !skipDynamicFetch;
+          const live = studio || (openRouterRerank
+            ? { models: await resolveOpenRouterRerankModels() }
+            : await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn)));
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
-            if (providerId !== "openrouter") rawModelIds = live.models.map((m) => m.id);
-            if (providerId !== "openrouter") {
+            if (openRouterRerank) rawModelIds = [...rawModelIds, ...live.models.map(model => model.id)];
+            else if (providerId !== "openrouter") rawModelIds = live.models.map((m) => m.id);
+            if (openRouterRerank || providerId !== "openrouter") {
               liveModelKindById = new Map(
                 live.models
                   .filter((m) => m?.id)
@@ -939,6 +947,10 @@ export async function buildModelsList(kindFilter, options = {}) {
         if (providerId === "inference-net" && (kind === "embedding" || kind === "systemone")) {
           model.kind = kind;
           model.endpoint = kind === "embedding" ? "/v1/embeddings" : "/v1/systemone";
+        }
+        if (kind === "rerank" || kind === "parse") {
+          model.kind = kind;
+          model.endpoint = `/v1/${kind}`;
         }
         if (nanoGptCatalog && kind !== LLM_KIND) model.kind = kind;
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return

@@ -52,8 +52,11 @@ export default {
     { id: "nvidia/parakeet-ctc-1.1b-asr", name: "Parakeet CTC 1.1B", params: ["language"], kind: "stt" },
     { id: "fastpitch", name: "FastPitch", kind: "tts" },
     { id: "tacotron2", name: "Tacotron2", kind: "tts" },
+    { id: "nemotron-3.5-rerank-8b", name: "Nemotron 3.5 Rerank 8B", kind: "rerank", upstreamModelId: "nvidia/nemotron-3.5-rerank-8b" },
+    { id: "nemotron-3.5-rerank-1b", name: "Nemotron 3.5 Rerank 1B", kind: "rerank", upstreamModelId: "nvidia/nemotron-3.5-rerank-1b" },
   ],
-  serviceKinds: ["llm","tts","embedding"],
+  serviceKinds: ["llm","tts","embedding","rerank"],
+  rerankConfig: { baseUrl: "https://ai.api.nvidia.com/v1/retrieval", authHeader: "bearer" },
   ttsConfig: {
     baseUrl: "https://integrate.api.nvidia.com/v1/audio/speech",
     authType: "apikey",

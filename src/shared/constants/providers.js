@@ -7,6 +7,7 @@ const MEDIA_ENTRY_KEYS = [
   "serviceKinds", "ttsConfig", "sttConfig", "embeddingConfig",
   "imageConfig", "imageToTextConfig", "videoConfig", "musicConfig",
   "searchViaChat", "searchConfig", "fetchConfig", "credentialFallback", "systemoneConfig",
+  "rerankConfig", "parseConfig",
   "modelsFetcher", "mediaPriority", "hiddenKinds",
 ];
 
@@ -76,6 +77,8 @@ export const WEB_COOKIE_PROVIDERS = byCategory("webCookie");
 // Media provider kinds — each kind maps to a route and endpoint config
 export const MEDIA_PROVIDER_KINDS = [
   { id: "embedding",   label: "Embedding",      icon: "data_array",        endpoint: { method: "POST", path: "/v1/embeddings" } },
+  { id: "rerank",      label: "Rerank",         icon: "tune",              endpoint: { method: "POST", path: "/v1/rerank" }, isNew: true },
+  { id: "parse",       label: "Document Parse", icon: "menu_book",         endpoint: { method: "POST", path: "/v1/parse" }, isNew: true },
   { id: "image",       label: "Text to Image",  icon: "brush",             endpoint: { method: "POST", path: "/v1/images/generations" } },
   { id: "imageToText", label: "Image to Text",  icon: "image_search",      endpoint: { method: "POST", path: "/v1/images/understanding" } },
   { id: "tts",         label: "Text To Speech", icon: "record_voice_over", endpoint: { method: "POST", path: "/v1/audio/speech" } },
