@@ -10,7 +10,7 @@ export function extractRequestConfig(body, stream) {
 export async function resolveUsageCost(provider, model, tokens, costOverride = null) {
   if (costOverride) return applyUsageCost(tokens || {}, costOverride);
   if (!tokens || typeof tokens !== "object") return tokens;
-  const reportedCost = getValidUsageCost(tokens);
+  const reportedCost = provider === "nanogpt" ? null : getValidUsageCost(tokens);
   if (reportedCost !== null) {
     return applyUsageCost(tokens, {
       cost: reportedCost,

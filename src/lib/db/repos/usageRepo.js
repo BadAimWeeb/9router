@@ -166,21 +166,23 @@ async function calculateCost(provider, model, tokens) {
 
 export async function resolveRequestCost(provider, model, tokens) {
   const reportedCost = getValidUsageCost(tokens);
-  if (reportedCost !== null) {
-    const costSource = tokens.cost_source === "estimate" || tokens.costSource === "estimate" ? "estimate" : "upstream";
+  const costSource = tokens?.cost_source === "estimate" || tokens?.costSource === "estimate" ? "estimate" : "upstream";
+  if (reportedCost !== null && (provider !== "nanogpt" || costSource === "estimate")) {
     return { cost: reportedCost, costSource,
       costMethod: typeof tokens.cost_method === "string" ? tokens.cost_method : (costSource === "upstream" ? "provider_reported" : "supplied_estimate") };
   }
 
   const estimate = await calculateCost(provider, model, tokens);
-  return { cost: estimate.cost ?? 0, costSource: "estimate", costMethod: estimate.method };
+  const reportedCharge = reportedCost === null ? null : { cost: reportedCost, currency: tokens.currency ?? "USD" };
+  return { cost: estimate.cost ?? 0, costSource: "estimate", costMethod: estimate.method,
+    ...(reportedCharge && { reportedCharge }) };
 }
 
 export async function getRequestCostBreakdown(provider, model, tokens, selection) {
   selection ??= await resolveRequestCost(provider, model, tokens);
   const { cost, costSource, costMethod } = selection;
   const providerBilled = costSource === "upstream";
-  const reported = providerBilled ? null : extractUsageCost(tokens).reported_charge;
+  const reported = providerBilled ? null : selection.reportedCharge ?? extractUsageCost(tokens).reported_charge;
   const estimate = providerBilled ? await calculateCost(provider, model, tokens)
     : { cost: costMethod === "unavailable" ? null : cost, method: costMethod };
   return {

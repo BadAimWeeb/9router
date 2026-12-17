@@ -250,7 +250,7 @@ describe("NanoGPT Pay-As-You-Go", () => {
     expect(await getPricingForModel("nanogpt", id)).toEqual({ input: 0, output: 0 });
   });
 
-  it("estimates M4 with cached tokens on a Pro-only account and preserves upstream cost", async () => {
+  it("uses cached-token catalog rates for Pro regardless of the reported charge", async () => {
     const model = "minimax/minimax-m4";
     rows = [{ id: model, name: "MiniMax M4", pricing: { currency: "USD", unit: "per_million_tokens",
       prompt: 0.8, completion: 3.1, cacheReadInputPer1kTokens: 0.00005 } }];
@@ -260,7 +260,16 @@ describe("NanoGPT Pay-As-You-Go", () => {
     const result = await resolveRequestCost("nanogpt", model, tokens);
     expect(result.costSource).toBe("estimate");
     expect(result.cost).toBeCloseTo(0.00112, 10);
-    expect(await resolveRequestCost("nanogpt", model, { ...tokens, cost: 0 })).toEqual({ cost: 0, costSource: "upstream", costMethod: "provider_reported" });
+    const { getRequestCostBreakdown } = await import("@/lib/db/repos/usageRepo.js");
+    for (const billedCost of [0, 0.075]) {
+      const usage = { ...tokens, cost: billedCost, currency: "USD" };
+      const breakdown = await getRequestCostBreakdown("nanogpt", model, usage);
+      expect(breakdown).toMatchObject({ method: "provider_catalog", billedCost, billedCurrency: "USD" });
+      expect(breakdown.estimatedCost).toBeCloseTo(0.00112, 10);
+      expect(await resolveRequestCost("nanogpt-payg", model, usage)).toEqual({
+        cost: billedCost, costSource: "upstream", costMethod: "provider_reported",
+      });
+    }
     expect(local.network.mock.calls.every(([url]) => url === modelUrl)).toBe(true);
   });
 
