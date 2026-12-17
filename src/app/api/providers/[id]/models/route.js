@@ -130,6 +130,14 @@ export async function GET(request, { params }) {
     const requested = new URL(request.url).searchParams.get("kind");
     const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
+    if (connection.provider === "tokenharbor") {
+      const { models, error, status } = await resolveTokenHarborModels(connection, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+      });
+      if (error) return NextResponse.json({ error }, { status });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        models: withModelCapabilities(connection.provider, models) });
+    }
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const options = {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

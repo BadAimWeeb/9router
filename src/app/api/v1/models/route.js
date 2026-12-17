@@ -35,6 +35,7 @@ import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
+import { resolveTokenHarborModels } from "@/lib/tokenHarborModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
