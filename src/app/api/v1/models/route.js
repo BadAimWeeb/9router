@@ -36,7 +36,7 @@ import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
-import { nanoGptPricing, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
@@ -947,7 +947,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
         const listedModelId = studio ? formatAlibabaStudioModel(studio.region, modelId) : modelId;
         if (listedModelId !== modelId && isDisabled(outputAlias, listedModelId)) continue;
-        const pricing = staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
+        const pricing = nanoGptCatalog && kind !== LLM_KIND ? null : staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
           || (nanoGptCatalog
             ? staticPricingForListing(nanoGptPricing(providerId, modelId, configuredPricing["nanogpt-payg"]))
             : openRouterPricingForListing(livePricingById.get(modelId)))
@@ -976,6 +976,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           model.kind = kind;
           model.endpoint = kind === "embedding" ? "/v1/embeddings" : "/v1/systemone";
         }
+        if (nanoGptCatalog && kind !== LLM_KIND) model.kind = kind;
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
         // pattern-matched capabilities the dashboard uses (useModelCaps.js) so

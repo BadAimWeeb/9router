@@ -139,7 +139,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
     try {
       const canRefresh = provider === "codex" || (isZen && credentials.refreshToken);
       if (canRefresh) credentials = await checkAndRefreshToken(provider, credentials);
-      const proxyOptions = isZen || ["codex", "pollinations", "xai"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
+      const proxyOptions = isZen || ["codex", "pollinations", "xai", "nanogpt-payg"].includes(provider) ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData) : undefined;
       const args = { provider, model, input: body.input, credentials, responseFormat, upstreamFormat, language, style, options: body, voice, signal, proxyOptions };
       result = await runSpeechInference(handleTtsCore, args, usageContext);
       if (canRefresh && result.status === 401 && credentials.refreshToken && !signal.aborted) {

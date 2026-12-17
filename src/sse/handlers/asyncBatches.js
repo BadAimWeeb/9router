@@ -2,7 +2,10 @@ import sail from "open-sse/providers/registry/sail.js";
 import inferenceNet from "open-sse/providers/registry/inference-net.js";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { getProviderConnections } from "@/lib/db/index.js";
+import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { resolveOpenRouterBatchCatalog } from "open-sse/services/openrouterCatalog.js";
+import { resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { validateNanoGptKey } from "open-sse/services/usage/nanogpt.js";
 import { openAiBatchModels } from "../services/openAiBatchModels.js";
 import { readBatchResults } from "./batchResults.js";
 import {
@@ -15,7 +18,8 @@ const OPENAI = "openai";
 const OPENROUTER = "openrouter";
 const SAIL = sail.id;
 const INFERENCE = inferenceNet.id;
-const PROVIDERS = [OPENAI, OPENROUTER, SAIL, INFERENCE];
+const NANOGPT_PAYG = "nanogpt-payg";
+const PROVIDERS = [OPENAI, OPENROUTER, SAIL, INFERENCE, NANOGPT_PAYG];
 const MAX_BATCH_BYTES = 64 * 1024 * 1024;
 const MAX_ROW_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 50_000;
@@ -24,10 +28,11 @@ const CHAT = "/v1/chat/completions";
 const COMPLETIONS = "/v1/completions";
 const IMAGES = "/v1/images/generations";
 const TRANSCRIPTIONS = "/v1/audio/transcriptions";
+const EMBEDDINGS = "/v1/embeddings";
 const TEXT_ENDPOINTS = [RESPONSES, CHAT];
 const ROUTER_ENDPOINTS = new Map([
   ["text", TEXT_ENDPOINTS],
-  ["embeddings", ["/v1/embeddings"]],
+  ["embeddings", [EMBEDDINGS]],
   ["image", [IMAGES]],
   ["transcription", [TRANSCRIPTIONS]],
 ]);
@@ -38,6 +43,10 @@ const ACCOUNT_REFERENCES = new Set([
   "file_id", "file_ids", "vector_store_id", "vector_store_ids", "previous_response_id", "conversation",
   "conversation_id", "container_id", "skill_id", "connector_id", "item_id", "response_id",
 ]);
+const BILLING_AND_PROVIDER_KEYS = [
+  "provider", "providers", "provider_order", "providerOrder", "billing", "billing_mode", "billingMode",
+  "billing_override", "billingOverride", "payment_source", "paymentSource",
+];
 const MEDIA_URLS = new Set(["image_url", "file_url", "audio_url", "video_url", "mask_url"]);
 const EXTERNAL_TYPES = new Set(["mcp", "item_reference", "file_search", "skill_reference", "code_interpreter", "computer_use_preview"]);
 const SCHEMA_KEYS = new Set(["metadata", "parameters", "schema", "input_schema", "json_schema"]);
@@ -75,12 +84,48 @@ function hostedModels(provider) {
     .map(({ id, name }) => ({ id, name, endpoints: [CHAT, COMPLETIONS] }));
 }
 
+// NanoGPT PAYG batches are balance-only and file-backed. Eligibility comes
+// from each catalog row's supported batch endpoints; Pro has no batch routes.
+async function nanoGptBatchModels(proxyOptions) {
+  const options = { proxyOptions };
+  const [chat, embeddings] = await Promise.allSettled([
+    resolveNanoGptModels(NANOGPT_PAYG, options),
+    resolveNanoGptMediaModels(NANOGPT_PAYG, "embedding", options),
+  ]);
+  if (chat.status === "rejected" && embeddings.status === "rejected") throw chat.reason;
+  const models = new Map();
+  for (const model of chat.status === "fulfilled" ? chat.value?.models ?? [] : []) {
+    const endpoints = (Array.isArray(model.batchEndpoints) ? model.batchEndpoints : [])
+      .filter((endpoint) => endpoint === CHAT || endpoint === RESPONSES);
+    if (!endpoints.length) continue;
+    models.set(model.id, { id: model.id, name: model.name || model.id, endpoints });
+  }
+  for (const model of embeddings.status === "fulfilled" ? embeddings.value?.models ?? [] : []) {
+    if (!(Array.isArray(model.batchEndpoints) && model.batchEndpoints.includes(EMBEDDINGS))) continue;
+    if (models.has(model.id)) continue;
+    models.set(model.id, {
+      id: model.id, name: model.name || model.id, endpoints: [EMBEDDINGS],
+      ...(model.listedPricing ? { listedPricing: model.listedPricing } : {}),
+    });
+  }
+  return [...models.values()];
+}
+
+function nanoGptEmbeddingRate(target) {
+  const price = target?.listedPricing;
+  if (price?.currency !== "USD" || !Number.isFinite(price.per_million_tokens) || price.per_million_tokens < 0) return null;
+  return price.per_million_tokens * 0.5;
+}
+
 async function loadCatalog(request, provider) {
   if (!PROVIDERS.includes(provider)) return null;
   const connection = (await getProviderConnections({ provider, isActive: true }))
     .find((entry) => entry.authType === "apikey" && entry.apiKey);
   if (!connection) return null;
   if (provider === OPENROUTER) return routerModels();
+  if (provider === NANOGPT_PAYG) {
+    return nanoGptBatchModels(await resolveConnectionProxyConfig(connection.providerSpecificData || {}));
+  }
   if (provider !== OPENAI) return hostedModels(provider);
   const response = await requestAsyncUpstream(request, connection, "/models");
   if (!response.ok) return null;
@@ -96,7 +141,15 @@ function catalogEntry(provider, { id, name }) {
 
 export async function loadBatchModelCatalog(request, provider) {
   const models = await loadCatalog(request, provider);
-  return models?.map((model) => ({ ...catalogEntry(provider, model), supportsTextInput: (model.endpoints ?? TEXT_ENDPOINTS).includes(RESPONSES) })) ?? null;
+  return models?.map((model) => {
+    const endpoints = model.endpoints ?? TEXT_ENDPOINTS;
+    const entry = { ...catalogEntry(provider, model), supportsTextInput: endpoints.includes(RESPONSES) };
+    if (provider === NANOGPT_PAYG) {
+      entry.supportsChatInput = endpoints.includes(CHAT);
+      entry.supportsEmbeddingInput = endpoints.includes(EMBEDDINGS);
+    }
+    return entry;
+  }) ?? null;
 }
 
 export async function handleBatchModels(request) {
@@ -155,7 +208,7 @@ function safeMediaUrl(value, provider) {
 // A Batch connection can be shared by multiple gateway keys. Only inline
 // inference is permitted; references to the upstream account aren't portable.
 function safeInferenceBody(body, provider, endpoint) {
-  if (["model", "models", "route", "provider", "preset", "background", "background_options", "store"].some((key) => body[key] != null) ||
+  if (["model", "models", "route", "preset", "background", "background_options", "store", ...BILLING_AND_PROVIDER_KEYS].some((key) => body[key] != null) ||
       body.stream || (endpoint === RESPONSES && (body.prompt != null || body.reasoning?.experimental?.persistent !== undefined))) return false;
   if (endpoint === TRANSCRIPTIONS && !safeMediaUrl(body.input_audio?.url, provider)) return false;
   const pending = [body];
@@ -169,7 +222,7 @@ function safeInferenceBody(body, provider, endpoint) {
     for (const name of Object.keys(item)) {
       const value = item[name];
       if (value == null || SCHEMA_KEYS.has(name)) continue;
-      if (ACCOUNT_REFERENCES.has(name) || name === "server_url" || name === "callback_url") return false;
+      if (ACCOUNT_REFERENCES.has(name) || BILLING_AND_PROVIDER_KEYS.includes(name) || name === "server_url" || name === "callback_url") return false;
       if ((MEDIA_URLS.has(name) || (name === "source" && value.type === "url")) && !safeMediaUrl(value, provider)) return false;
       if (typeof value === "object") pending.push(value);
     }
@@ -183,6 +236,56 @@ function inferenceEndpoint(endpoints, body) {
   if (typeof body.prompt === "string") return endpoints.includes(IMAGES) ? IMAGES : null;
   if (endpoints.includes(RESPONSES)) return RESPONSES;
   return endpoints.length === 1 ? endpoints[0] : null;
+}
+
+const EMBEDDING_ROW_KEYS = new Set(["input", "dimensions", "encoding_format", "user"]);
+const positiveInt = (value) => Number.isInteger(value) && value > 0;
+
+// NanoGPT rejects streaming, missing output caps and non-OpenAI embeddings
+// inputs. Validate before upload so a bad row never consumes staged storage.
+function nanoGptRowError(body, endpoint, modelId) {
+  if (endpoint === CHAT) {
+    if (!Array.isArray(body.messages) || !body.messages.length) return "Chat batch rows require a non-empty messages array.";
+    for (const key of ["max_tokens", "max_completion_tokens"]) {
+      if (body[key] != null && !positiveInt(body[key])) return "Chat batch rows require positive token limits.";
+    }
+    if (!positiveInt(body.max_tokens) && !positiveInt(body.max_completion_tokens)) {
+      return "Chat batch rows require max_tokens or max_completion_tokens.";
+    }
+    return null;
+  }
+  if (endpoint === RESPONSES) {
+    const input = body.input;
+    const nonEmpty = (typeof input === "string" && input.length > 0) ||
+      (Array.isArray(input) && input.length > 0);
+    if (!nonEmpty) return "Responses batch rows require non-empty input.";
+    if (!Number.isInteger(body.max_output_tokens) || body.max_output_tokens < 16) {
+      return "Responses batch rows require an integer max_output_tokens of at least 16.";
+    }
+    return null;
+  }
+  if (endpoint === EMBEDDINGS) {
+    if (Object.keys(body).some((key) => !EMBEDDING_ROW_KEYS.has(key))) {
+      return "Embedding batch rows only accept input, dimensions, encoding_format and user.";
+    }
+    const input = body.input;
+    if (!(typeof input === "string" || (Array.isArray(input) && input.length > 0 && input.length <= 2_048 &&
+        input.every((value) => typeof value === "string")))) {
+      return "Embedding batch rows require input as a string or an array of up to 2048 strings.";
+    }
+    if (body.dimensions != null && (!Number.isInteger(body.dimensions) || body.dimensions <= 0)) {
+      return "Embedding batch rows require a positive integer dimensions value.";
+    }
+    if (body.dimensions != null && !/^text-embedding-3-(small|large)$/i.test(String(modelId).replace(/^openai\//i, ""))) {
+      return "Embedding dimensions are only supported for text-embedding-3-small and text-embedding-3-large.";
+    }
+    if (body.encoding_format != null && !["float", "base64"].includes(body.encoding_format)) {
+      return "Embedding batch rows support only the float or base64 encoding_format.";
+    }
+    if (body.user != null && typeof body.user !== "string") return "Embedding batch user must be a string.";
+    return null;
+  }
+  return "NanoGPT batch rows support Chat Completions, Responses and Embeddings only.";
 }
 
 function encodeRows(requests, provider, target) {
@@ -199,16 +302,26 @@ function encodeRows(requests, provider, target) {
     if (!next || (endpoint && endpoint !== next) || !safeInferenceBody(row.body, provider, next)) {
       return badRequest("Batch rows must use one supported inference format, without per-row routing or stored resources.");
     }
+    if (provider === NANOGPT_PAYG) {
+      const invalid = nanoGptRowError(row.body, next, target.id);
+      if (invalid) return badRequest(invalid);
+    }
     endpoint = next;
     seen.add(row.custom_id);
     if (provider === SAIL) {
       if (row.body.input == null || (row.body.service_tier != null && row.body.service_tier !== "flex") ||
           row.custom_id === "." || row.custom_id === "..") return badRequest("Sail Batch requires Responses input and the Flex tier.");
     }
-    const body = endpoint === RESPONSES && provider !== SAIL ? { ...row.body, store: false } : row.body;
+    let body = endpoint === RESPONSES && provider !== SAIL ? { ...row.body, store: false } : row.body;
+    if (provider === NANOGPT_PAYG) {
+      if (Object.hasOwn(body, "stream")) {
+        const { stream, ...clean } = body;
+        body = clean;
+      }
+    }
     const native = provider === SAIL
       ? { custom_id: row.custom_id, params: { ...body, model: target.id } }
-      : provider === OPENAI || provider === INFERENCE
+      : provider === OPENAI || provider === INFERENCE || provider === NANOGPT_PAYG
       ? { custom_id: row.custom_id, method: "POST", url: endpoint, body: { ...body, model: target.id } }
       : { custom_id: row.custom_id, body };
     let line;
@@ -285,9 +398,17 @@ export async function handleBatchSubmit(request) {
   if (split < 1 || !PROVIDERS.includes(provider) || !id) return badRequest("Use a provider-qualified model ID from /v1/batches/models.");
   const access = await authorizeAsyncSubmission(auth, provider, id);
   if (access) return access;
+  let connection;
+  let proxyOptions;
+  if (provider === NANOGPT_PAYG) {
+    connection = await selectAsyncConnection(auth, provider, id);
+    if (connection instanceof Response) return connection;
+    proxyOptions = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+  }
   let target;
   try {
     target = provider === OPENAI ? openAiTarget(id)
+      : provider === NANOGPT_PAYG ? (await nanoGptBatchModels(proxyOptions)).find(model => model.id === id)
       : (provider === OPENROUTER ? await routerModels() : hostedModels(provider)).find(model => model.id === id);
   } catch {
     return asyncError(503, "The upstream Batch model catalog is unavailable.");
@@ -295,13 +416,32 @@ export async function handleBatchSubmit(request) {
   if (!target) return badRequest("This model does not support Batch through the selected provider.");
   const rows = encodeRows(body.requests, provider, target);
   if (rows instanceof Response) return rows;
-  const connection = await selectAsyncConnection(auth, provider, id);
-  if (connection instanceof Response) return connection;
-  const response = provider === OPENAI || provider === INFERENCE
+  if (!connection) {
+    connection = await selectAsyncConnection(auth, provider, id);
+    if (connection instanceof Response) return connection;
+  }
+  if (provider === NANOGPT_PAYG) {
+    try {
+      await validateNanoGptKey(provider, connection.apiKey, proxyOptions, { signal: request.signal, model: id });
+    } catch (error) {
+      if (request.signal?.aborted) throw error;
+      return asyncError(error.status || 503,
+        error.status ? error.message : "Could not verify NanoGPT billing or model availability. No file upload was sent.");
+    }
+  }
+  const response = provider === OPENAI || provider === INFERENCE || provider === NANOGPT_PAYG
     ? await createFileBatch(request, connection, rows) : await createInlineBatch(request, connection, id, rows);
   const value = await upstreamObject(response);
   if (value instanceof Response) return value;
-  const resource = await saveAsyncResource(auth, "batch", connection, value.id, { model: body.model });
+  const metadata = { model: body.model };
+  if (provider === NANOGPT_PAYG) {
+    metadata.endpoint = rows.endpoint;
+    if (rows.endpoint === EMBEDDINGS) {
+      const rate = nanoGptEmbeddingRate(target);
+      if (rate !== null) metadata.embeddingRate = rate;
+    }
+  }
+  const resource = await saveAsyncResource(auth, "batch", connection, value.id, metadata);
   return asyncJson(publicBatch(resource, value), 202);
 }
 
@@ -320,7 +460,9 @@ export async function handleBatchResource(request, id, action = "get") {
   if (resource instanceof Response) return resource;
   const connection = await asyncResourceConnection(resource);
   if (connection instanceof Response) return connection;
-  if (action === "delete" && resource.provider !== OPENROUTER) return asyncError(405, "This provider does not support deleting Batch jobs.");
+  if (action === "delete" && resource.provider !== OPENROUTER && resource.provider !== NANOGPT_PAYG) {
+    return asyncError(405, "This provider does not support deleting Batch jobs.");
+  }
   if (action === "cancel" && resource.provider === SAIL) return asyncError(405, "Sail does not support cancelling batches.");
   if (action === "results" && resource.provider === OPENROUTER) return readBatchResults(request, connection, resource, null, auth.key);
   const value = await getNativeBatch(request, connection, resource, action);

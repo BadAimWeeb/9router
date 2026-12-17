@@ -61,6 +61,36 @@ export async function handleEmbeddingsCore({
     );
   }
 
+  // Executor-delegating adapters validate the key/catalog and dispatch with
+  // their own allowlisted body (NanoGPT media is balance-billed).
+  if (adapter.useExecutor && adapter.executeViaExecutor) {
+    let responseBody;
+    try {
+      responseBody = await adapter.executeViaExecutor(model, body, credentials, log, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const status = Number.isInteger(error.status) ? error.status : HTTP_STATUS.BAD_GATEWAY;
+      const errMsg = formatProviderError(error, provider, model, status);
+      log?.debug?.("EMBEDDINGS", `Executor error: ${errMsg}`);
+      return createErrorResult(status, errMsg);
+    }
+    let normalized;
+    try {
+      normalized = adapter.normalize(responseBody, model, { input });
+    } catch (error) {
+      return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid embedding response from ${provider}: ${error.message}`);
+    }
+    if (onRequestSuccess) await onRequestSuccess();
+    log?.debug?.("EMBEDDINGS", `Success | usage=${JSON.stringify(normalized.usage || {})}`);
+    return {
+      success: true,
+      usage: normalized.usage || null,
+      response: new Response(JSON.stringify(normalized), {
+        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+      }),
+    };
+  }
+
   const ctx = { input };
   // Models that declare extra request params (e.g. NVIDIA's asymmetric embedding
   // models need `input_type`) — resolved once here so the 401/403 retry below

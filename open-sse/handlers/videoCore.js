@@ -123,6 +123,14 @@ function buildHeaders({ token, contentType, idempotencyKey }) {
   return headers;
 }
 
+function planErrorResult(provider, planError) {
+  const status = planError && typeof planError === "object" && Number.isInteger(planError.status)
+    ? planError.status
+    : HTTP_STATUS.BAD_REQUEST;
+  const message = planError && typeof planError === "object" ? planError.error || planError.message : planError;
+  return createErrorResult(status, `[${provider}] ${message}`);
+}
+
 function combineSignals(signal, timeoutMs) {
   const timeoutSignal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : null;
   if (signal && timeoutSignal && typeof AbortSignal.any === "function") {
@@ -215,9 +223,10 @@ export async function handleVideoProxyCore({
       ? await adapter.buildRequest({
           config, action, requestId, job, rawBody, contentType, idempotencyKey, credentials, log,
           token: credentials?.accessToken || credentials?.apiKey,
+          signal: fetchSignal,
         })
       : defaultPlan();
-    if (plan.error) return { planError: plan.error };
+    if (plan.error) return { planError: plan };
     const init = { method: plan.method, headers: plan.headers, body: plan.body, signal: fetchSignal };
     return { response: plan.fetch ? await plan.fetch(plan.url, init) : await fetch(plan.url, init) };
   };
@@ -226,7 +235,7 @@ export async function handleVideoProxyCore({
   let upstream;
   try {
     const first = await doFetch();
-    if (first.planError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, `[${provider}] ${first.planError}`);
+    if (first.planError) return planErrorResult(provider, first.planError);
     upstream = first.response;
   } catch (error) {
     if (error?.name === "AbortError" || error?.name === "TimeoutError") {
@@ -256,7 +265,7 @@ export async function handleVideoProxyCore({
       } catch { /* noop */ }
       try {
         const retry = await doFetch();
-        if (retry.planError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, `[${provider}] ${retry.planError}`);
+        if (retry.planError) return planErrorResult(provider, retry.planError);
         upstream = retry.response;
       } catch (error) {
         return createErrorResult(HTTP_STATUS.BAD_GATEWAY, sanitizeSecrets(`[${provider}] video retry after refresh failed: ${error.message}`, credentials));

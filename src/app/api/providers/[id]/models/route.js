@@ -131,10 +131,19 @@ export async function GET(request, { params }) {
     const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
-      const catalog = await resolveNanoGptModels(connection.provider, {
+      const options = {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
         proxyOptions: await resolveConnectionProxyConfig(connection.providerSpecificData || {}),
-      });
+      };
+      if (requested && requested !== "llm") {
+        if (!nanoGptMediaKinds(connection.provider).includes(requested)) {
+          return NextResponse.json({ provider: connection.provider, connectionId: connection.id, models: [] });
+        }
+        const { models } = await resolveNanoGptMediaModels(connection.provider, requested, options);
+        return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+          models: models.map(({ listedPricing, perImage, ...model }) => model) });
+      }
+      const catalog = await resolveNanoGptModels(connection.provider, options);
       return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
         ...catalog, models: withModelCapabilities(connection.provider, catalog.models) });
     }

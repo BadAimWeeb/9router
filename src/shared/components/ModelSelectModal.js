@@ -10,6 +10,7 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { translate } from "@/i18n/runtime";
 import { buildModelGroups, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 export default function ModelSelectModal({
   isOpen,
