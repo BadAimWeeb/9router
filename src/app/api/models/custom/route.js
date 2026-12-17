@@ -6,6 +6,7 @@ import { TTS_UPSTREAM_FORMATS } from "open-sse/config/ttsCodecs.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { getModelType } from "open-sse/config/providerModels.js";
+import { deepRelayModelId } from "open-sse/config/connectionModelCatalog.js";
 
 export const dynamic = "force-dynamic";
 
@@ -70,8 +71,11 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { providerAlias, id, type, name, caps, transport, upstreamModelId, upstreamFormat } = body;
-    if (!providerAlias || !id) {
+    const { providerAlias: alias, id: rawId, type, name, caps, transport, upstreamModelId, upstreamFormat } = body;
+    const deepRelay = ["deeprelay", "dr", "relay"].includes(alias);
+    const providerAlias = deepRelay ? "dr" : alias;
+    const id = deepRelay && typeof rawId === "string" ? deepRelayModelId(rawId.trim()) : rawId;
+    if (!providerAlias || !id || (deepRelay && typeof id !== "string")) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
     }
     if (NANO_GPT_PROVIDERS.includes(providerAlias)) {

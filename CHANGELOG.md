@@ -4,6 +4,8 @@
 - NanoGPT Pro now supports its included text-to-image and System One decision models. The quota view shows daily images separately from weekly input tokens.
 - NanoGPT Pay-As-You-Go now supports image and video generation, speech synthesis and transcription, embeddings, System One decisions, and batches. Poll video, pending transcription, and batch jobs with the same 9Router key used to submit them.
 - Fixed TokenHarbor model auto-update. The provider page, model pickers, and `/v1/models` now read the catalog using the saved connection. Use **Refresh models** to reload it immediately.
+- DeepRelay now discovers chat models from the saved connection. Add custom models using bare IDs; 9Router applies the upstream `deeprelay/` prefix automatically.
+- Enabled automatic model discovery for Agnes AI, B.AI, BazaarLink, Dahl, LLM7, OpenDesign Go, Perplexity Agent, Synthetic, TokenRouter, Venice, and Vercel AI Gateway. Fixed routing for Perplexity Agent's `pa/` alias.
 
 # v0.6.4-beta.4 (2026-12-16)
 

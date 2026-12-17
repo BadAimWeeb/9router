@@ -25,6 +25,5 @@ export default {
   },
   // No ids hardcoded: the catalogue is large and rotates, so the live endpoint
   // is the source of truth and any id is accepted via passthroughModels.
-  modelsFetcher: { url: "https://api.b.ai/v1/models", type: "openai" },
   passthroughModels: true,
 };

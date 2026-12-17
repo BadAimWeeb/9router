@@ -31,7 +31,8 @@ import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
-import { resolveTokenHarborModels } from "@/lib/tokenHarborModels.js";
+import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
+import { resolveConnectionModelCatalog } from "@/lib/connectionModelCatalog.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
@@ -94,7 +95,7 @@ function comboSeatCapabilities(seat, customCapabilities = null) {
 // Adding a provider here makes /v1/models prefer the live catalog for it.
 const LIVE_MODEL_RESOLVERS = {
   "inference-net": resolveInferenceNetModels,
-  tokenharbor: resolveTokenHarborModels,
+  ...Object.fromEntries(CONNECTION_MODEL_CATALOG_PROVIDERS.map(id => [id, resolveConnectionModelCatalog])),
   minimax: (conn) => resolveMiniMaxModels(conn),
   ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn, kindFilter = []) => {
     const proxyOptions = await resolveConnectionProxyConfig(conn.providerSpecificData || {});
@@ -789,9 +790,10 @@ export async function buildModelsList(kindFilter, options = {}) {
       // Config-driven live catalog override (e.g. Kiro returns dynamic
       // -thinking/-agentic variants per account). On failure, fall back to
       // whatever rawModelIds already holds.
+      const connectionCatalog = CONNECTION_MODEL_CATALOG_PROVIDERS.includes(providerId);
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
       if (studio?.models || (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
-        && !(skipDynamicFetch && (["inference-net", "tokenharbor"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
+        && !(skipDynamicFetch && (providerId === "inference-net" || connectionCatalog || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
         try {
           const live = studio || await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn));
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
@@ -947,7 +949,7 @@ export async function buildModelsList(kindFilter, options = {}) {
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
         const staticCaps = kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider)
           : kind === "systemone" ? providerModels.find(entry => entry.id === modelId)?.capabilities : null;
-        const caps = (nanoGptCatalog || providerId === "openrouter" || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && liveCaps
+        const caps = (nanoGptCatalog || connectionCatalog || providerId === "openrouter" || ALIBABA_CATALOG_PROVIDERS.includes(providerId)) && liveCaps
           ? { ...staticCaps, ...liveCaps }
           : liveCaps || serviceCaps || staticCaps;
         if (caps) model.capabilities = caps;

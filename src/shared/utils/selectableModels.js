@@ -1,5 +1,6 @@
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
+import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
 import { applyQoderModelNames, getCustomSystemoneModels } from "@/shared/utils/providerCustomModels";
 // Shared dashboard catalog for the model picker and CLI model actions.
 import { getModelsByProviderId, getModelKind, isNonChatModel } from "@/shared/constants/models";
@@ -31,7 +32,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 
 // Providers with per-account live catalogs via /api/providers/[id]/models.
 // The static registry remains the fallback when discovery fails or is empty.
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", "tokenharbor", ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS];
+export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", ...CONNECTION_MODEL_CATALOG_PROVIDERS, ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS];
 
 /**
  * Capabilities carried by a live catalog row, when the provider reports any.

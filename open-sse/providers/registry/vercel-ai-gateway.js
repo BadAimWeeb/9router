@@ -20,6 +20,7 @@ export default {
   category: "apikey",
   transport: {
     baseUrl: "https://ai-gateway.vercel.sh/v1/chat/completions",
+    modelsUrl: "https://ai-gateway.vercel.sh/v1/models",
     responsesUrl: "https://ai-gateway.vercel.sh/v1/responses",
     thinkingFormat: "openai",
     retry: {
@@ -33,7 +34,6 @@ export default {
   embeddingConfig: { baseUrl: "https://ai-gateway.vercel.sh/v1/embeddings" },
   imageConfig: { baseUrl: "https://ai-gateway.vercel.sh/v1/images/generations" },
   searchViaChat: { defaultModel: "openai/gpt-4o-mini", pricingUrl: "https://vercel.com/docs/ai-gateway/pricing" },
-  modelsFetcher: { url: "https://ai-gateway.vercel.sh/v1/models", type: "openai" },
   passthroughModels: true,
   features: {
     usage: true,

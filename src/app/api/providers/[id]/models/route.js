@@ -34,7 +34,8 @@ import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
-import { resolveTokenHarborModels } from "@/lib/tokenHarborModels.js";
+import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
+import { resolveConnectionModelCatalog } from "@/lib/connectionModelCatalog.js";
 import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 /**
@@ -428,7 +429,6 @@ const PROVIDER_MODELS_CONFIG = {
   xai: createOpenAIModelsConfig("https://api.x.ai/v1/models"),
   mistral: createOpenAIModelsConfig("https://api.mistral.ai/v1/models"),
   perplexity: createOpenAIModelsConfig("https://api.perplexity.ai/v1/models"),
-  "perplexity-agent": createOpenAIModelsConfig("https://api.perplexity.ai/v1/models"),
   together: createOpenAIModelsConfig("https://api.together.xyz/v1/models"),
   fireworks: createOpenAIModelsConfig("https://api.fireworks.ai/inference/v1/models"),
   cerebras: createOpenAIModelsConfig("https://api.cerebras.ai/v1/models"),
@@ -450,14 +450,8 @@ const PROVIDER_MODELS_CONFIG = {
   nanobanana: createOpenAIModelsConfig("https://api.nanobananaapi.ai/v1/models"),
   chutes: createOpenAIModelsConfig("https://llm.chutes.ai/v1/models"),
   nvidia: createOpenAIModelsConfig("https://integrate.api.nvidia.com/v1/models"),
-  synthetic: createOpenAIModelsConfig("https://api.synthetic.new/openai/v1/models"),
   assemblyai: createOpenAIModelsConfig("https://api.assemblyai.com/v1/models"),
-  "vercel-ai-gateway": createOpenAIModelsConfig("https://ai-gateway.vercel.sh/v1/models"),
-  // OpenAI-compatible aggregators.
-  dahl: createOpenAIModelsConfig("https://inference.dahl.global/v1/models"),
   atria: createOpenAIModelsConfig("https://api.atria-asi.ai/v1/models"),
-  agnes: createOpenAIModelsConfig("https://apihub.agnes-ai.com/v1/models"),
-  bai: createOpenAIModelsConfig("https://api.b.ai/v1/models"),
   kimchi: {
     customResolver: async (connection) => {
       const result = await resolveKimchiModels({
@@ -893,8 +887,8 @@ export async function GET(request, { params }) {
     const requested = new URL(request.url).searchParams.get("kind");
     const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
-    if (connection.provider === "tokenharbor") {
-      const { models, error, status } = await resolveTokenHarborModels(connection, {
+    if (CONNECTION_MODEL_CATALOG_PROVIDERS.includes(connection.provider)) {
+      const { models, error, status } = await resolveConnectionModelCatalog(connection, {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
       });
       if (error) return NextResponse.json({ error }, { status });
