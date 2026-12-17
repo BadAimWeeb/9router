@@ -94,7 +94,7 @@ it.each([
   ["xai/grok-4.7", "https://api.x.ai/v1/responses", "grok-4.7"],
   ["vercel-ai-gateway/openai/gpt-5.4", "https://ai-gateway.vercel.sh/v1/responses", "openai/gpt-5.4"],
   ["custom-responses/team/model", "https://custom.example/v1/responses", "team/model"],
-  ["dr/gpt-5.4", "https://api.deeprelay.ai/v1/responses", "gpt-5.4"],
+  ["dr/gpt-5.4", "https://api.deeprelay.ai/v1/responses", "deeprelay/gpt-5.4"],
   ["openai/gpt-5.4", "https://api.openai.com/v1/responses", "gpt-5.4"],
 ])("compacts and replays %s without pivoting via Chat Completions", async (model, endpoint, upstreamModel) => {
   const response = await compact.POST(request({ model, input }));
