@@ -1,3 +1,9 @@
+# v0.6.4-beta.9 (2026-12-17)
+
+- DeepRelay now supports image generation, asynchronous video generation, and embeddings, with automatic model discovery.
+- DeepRelay quota tracking now shows subscription token and search allowances alongside the prepaid wallet balance.
+
+
 # v0.6.4-beta.8 (2026-12-17)
 
 ## Pricing and usage
