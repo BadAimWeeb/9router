@@ -30,9 +30,9 @@ export function getValidUsageCost(usage) {
 export function extractUsageCost(usage) {
   const cost = getValidUsageCost(usage);
   const reported = usage?.reported_charge ?? (cost === null && usage);
-  const hasForeignCharge = typeof reported?.currency === "string" && /^[A-Z]{3}$/.test(reported.currency)
-    && reported.currency !== "USD" && Number.isFinite(reported.cost) && reported.cost > 0;
-  const result = hasForeignCharge ? { reported_charge: { cost: reported.cost, currency: reported.currency } } : {};
+  const hasReportedCharge = typeof reported?.currency === "string" && /^[A-Z]{3}$/.test(reported.currency)
+    && Number.isFinite(reported.cost) && reported.cost >= 0;
+  const result = hasReportedCharge ? { reported_charge: { cost: reported.cost, currency: reported.currency } } : {};
   if (cost === null) return result;
   result.cost = cost;
   result.cost_source = usage.cost_source === "estimate" || usage.costSource === "estimate" ? "estimate" : "upstream";
@@ -44,13 +44,13 @@ export function applyUsageCost(usage, selection) {
   if (!usage || typeof usage !== "object") return usage;
   const cost = getValidUsageCost(selection);
   if (cost === null) return usage;
-  const { reported_charge } = extractUsageCost(usage);
+  const reportedCharge = selection.reportedCharge ?? extractUsageCost(usage).reported_charge;
   return {
     ...usage,
     cost,
     ...(usage.currency != null && { currency: "USD" }),
     ...(selection.costMethod && { cost_method: selection.costMethod }),
-    ...(reported_charge && { reported_charge }),
+    ...(reportedCharge && { reported_charge: reportedCharge }),
     cost_source: selection.costSource === "upstream" ? "upstream" : "estimate",
   };
 }

@@ -22,7 +22,7 @@ const { handleForcedSSEToJson } = await import("../../open-sse/handlers/chatCore
 const { createStreamController } = await import("../../open-sse/utils/streamHandler.js");
 const { createPassthroughStreamWithLogger, createSSETransformStreamWithLogger } = await import("../../open-sse/utils/stream.js");
 const { FORMATS } = await import("../../open-sse/translator/formats.js");
-const { formatEffectiveCost, getCostSourceLabel, getEffectiveCost } = await import("../../src/app/(dashboard)/dashboard/usage/components/costDisplay.js");
+const { formatEffectiveCost, getCostSource, getCostSourceLabel, getEffectiveCost } = await import("../../src/app/(dashboard)/dashboard/usage/components/costDisplay.js");
 
 function callNonStreaming(usage, sourceFormat = FORMATS.OPENAI, provider = "openrouter") {
   return handleNonStreamingResponse({
@@ -188,6 +188,7 @@ describe("OpenRouter streaming response cost", () => {
 
   it.each([
     ["openrouter", undefined, 0.00009, "upstream"],
+    ["nanogpt", "USD", 0.00123456, "estimate"],
     ["nanogpt-payg", "USD", 0.00009, "upstream"],
     ["nanogpt-payg", "XNO", 0.00123456, "estimate"],
   ])("settles %s Responses terminal usage with currency %s", async (provider, currency, cost, source) => {
@@ -222,7 +223,8 @@ describe("NanoGPT Chat Completions billing", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it.each([
-    ["nanogpt", "USD", 0, 0, "upstream"],
+    ["nanogpt", "USD", 0, 0.00123456, "estimate"],
+    ["nanogpt", "USD", 0.075, 0.00123456, "estimate"],
     ["nanogpt-payg", "USD", 0.075, 0.075, "upstream"],
     ["nanogpt-payg", "XNO", 0.075, 0.00123456, "estimate"],
     ["nanogpt-payg", undefined, undefined, 0.00123456, "estimate"],
@@ -241,6 +243,12 @@ describe("NanoGPT Chat Completions billing", () => {
       expect(mock).toHaveBeenCalledTimes(2);
       for (const [entry] of mock.mock.calls) expect(entry.tokens).toMatchObject(billed);
     }
+  });
+
+  it("displays the selected estimate even with a valid USD charge in the breakdown", () => {
+    const detail = { costSource: "estimate", costBreakdown: { billedCost: 0, billedCurrency: "USD", estimatedCost: 0.003 } };
+    expect(getEffectiveCost(detail)).toBe(0.003);
+    expect(getCostSourceLabel(getCostSource(detail))).toBe("Estimated");
   });
 });
 

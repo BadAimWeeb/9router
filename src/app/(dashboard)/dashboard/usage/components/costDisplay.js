@@ -11,6 +11,9 @@ export function getEffectiveCost(detail) {
 export function getCostSource(detail) {
   const breakdown = detail?.costBreakdown;
   if (breakdown) {
+    if (detail.costSource === "estimate" || detail.tokens?.cost_source === "estimate") {
+      return breakdown.estimatedCost != null ? "estimate" : null;
+    }
     if (breakdown.billedCost != null && breakdown.billedCurrency === "USD") return "upstream";
     return breakdown.estimatedCost != null ? "estimate" : null;
   }
