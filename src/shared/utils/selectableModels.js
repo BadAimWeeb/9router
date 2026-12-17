@@ -31,7 +31,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 
 // Providers with per-account live catalogs via /api/providers/[id]/models.
 // The static registry remains the fallback when discovery fails or is empty.
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS];
+export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode", "cohere", "pollinations", "tokenharbor", ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS];
 
 /**
  * Capabilities carried by a live catalog row, when the provider reports any.

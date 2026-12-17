@@ -39,7 +39,7 @@ const ONE_BY_ONE_DELAY_MS = 1000;
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
-const HOSTED_CATALOG_PROVIDERS = ["sail", "inference-net"];
+const HOSTED_CATALOG_PROVIDERS = ["sail", "inference-net", "tokenharbor"];
 const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations", ...HOSTED_CATALOG_PROVIDERS, ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS]);
 
 const AUTO_PING_SETTINGS_KEYS = {
@@ -195,7 +195,9 @@ export default function ProviderDetailPage() {
   const isAlibabaStudio = providerId === ALIBABA_STUDIO_PROVIDER;
   const studioCatalogConnection = isAlibabaStudio
     ? (connections.find((item) => item.id === studioCatalogConnectionId && item.isActive !== false) || connections.find((item) => item.isActive !== false)) : null;
-  const activeConnectionId = (studioCatalogConnection || connections.find((item) => item.isActive !== false))?.id;
+  const activeCatalogConnection = studioCatalogConnection || connections.find((item) => item.isActive !== false);
+  const activeConnectionId = activeCatalogConnection?.id;
+  const tokenHarborConnectionVersion = providerId === "tokenharbor" ? activeCatalogConnection?.updatedAt : null;
   const studioCatalogRegion = studioCatalogConnection && getAlibabaStudioRegion(studioCatalogConnection.providerSpecificData?.region);
   const regionalStudioCatalog = studioCatalogRegion && studioCatalogRegion.id !== ALIBABA_STUDIO_DEFAULT_REGION;
   const studioRouteModel = (id) => studioCatalogRegion ? formatAlibabaStudioModel(studioCatalogRegion.id, id) : id;
@@ -607,13 +609,16 @@ export default function ProviderDetailPage() {
       .finally(() => { if (!controller.signal.aborted) setRefreshingCatalog(false); });
 
     return () => controller.abort();
-  }, [providerId, activeConnectionId, catalogRefresh, studioCatalogKey, isAlibabaStudio, isNanoGpt]);
+  }, [providerId, activeConnectionId, catalogRefresh, studioCatalogKey, isAlibabaStudio, isNanoGpt, tokenHarborConnectionVersion]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
     const fetcher = (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId])?.modelsFetcher;
+    setSuggestedModels([]);
     if (!fetcher) return;
-    fetchSuggestedModels(fetcher).then(setSuggestedModels);
+    let cancelled = false;
+    fetchSuggestedModels(fetcher).then((models) => { if (!cancelled) setSuggestedModels(models); });
+    return () => { cancelled = true; };
   }, [providerId]);
 
   const handleSetAlias = async (modelId, alias, providerAliasOverride = providerAlias) => {

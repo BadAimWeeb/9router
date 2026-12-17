@@ -31,12 +31,9 @@ describe("Token Harbor provider", () => {
     expect(PROVIDERS.tokenharbor.thinkingFormat).toBeUndefined();
   });
 
-  it("enables dynamic model discovery and passthrough", () => {
+  it("supports passthrough without advertising a public model catalog", () => {
     expect(entry.passthroughModels).toBe(true);
-    expect(entry.modelsFetcher).toMatchObject({
-      url: "https://tokenharbor.ai/v1/models",
-      type: "openai",
-    });
+    expect(entry.modelsFetcher).toBeUndefined();
   });
 
   it("exposes a small seed of bare (unprefixed) model ids", () => {

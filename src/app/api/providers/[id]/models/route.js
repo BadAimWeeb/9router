@@ -34,6 +34,7 @@ import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
+import { resolveTokenHarborModels } from "@/lib/tokenHarborModels.js";
 import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
 
 /**
@@ -453,7 +454,6 @@ const PROVIDER_MODELS_CONFIG = {
   assemblyai: createOpenAIModelsConfig("https://api.assemblyai.com/v1/models"),
   "vercel-ai-gateway": createOpenAIModelsConfig("https://ai-gateway.vercel.sh/v1/models"),
   // OpenAI-compatible aggregators.
-  tokenharbor: createOpenAIModelsConfig("https://tokenharbor.ai/v1/models"),
   dahl: createOpenAIModelsConfig("https://inference.dahl.global/v1/models"),
   atria: createOpenAIModelsConfig("https://api.atria-asi.ai/v1/models"),
   agnes: createOpenAIModelsConfig("https://apihub.agnes-ai.com/v1/models"),
@@ -893,6 +893,14 @@ export async function GET(request, { params }) {
     const requested = new URL(request.url).searchParams.get("kind");
     const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
+    if (connection.provider === "tokenharbor") {
+      const { models, error, status } = await resolveTokenHarborModels(connection, {
+        forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",
+      });
+      if (error) return NextResponse.json({ error }, { status });
+      return NextResponse.json({ provider: connection.provider, connectionId: connection.id,
+        models: withModelCapabilities(connection.provider, models) });
+    }
     if (NANO_GPT_PROVIDERS.includes(connection.provider)) {
       const options = {
         forceRefresh: new URL(request.url).searchParams.get("refresh") === "1",

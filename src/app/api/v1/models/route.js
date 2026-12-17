@@ -31,6 +31,7 @@ import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
+import { resolveTokenHarborModels } from "@/lib/tokenHarborModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
 import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
@@ -93,6 +94,7 @@ function comboSeatCapabilities(seat, customCapabilities = null) {
 // Adding a provider here makes /v1/models prefer the live catalog for it.
 const LIVE_MODEL_RESOLVERS = {
   "inference-net": resolveInferenceNetModels,
+  tokenharbor: resolveTokenHarborModels,
   minimax: (conn) => resolveMiniMaxModels(conn),
   ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn, kindFilter = []) => {
     const proxyOptions = await resolveConnectionProxyConfig(conn.providerSpecificData || {});
@@ -789,7 +791,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       // whatever rawModelIds already holds.
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
       if (studio?.models || (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
-        && !(skipDynamicFetch && (providerId === "inference-net" || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
+        && !(skipDynamicFetch && (["inference-net", "tokenharbor"].includes(providerId) || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
         try {
           const live = studio || await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn));
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
