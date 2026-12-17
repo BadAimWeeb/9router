@@ -1,3 +1,9 @@
+# v0.6.4-beta.4 (2026-12-16)
+
+## Context compaction
+- Added server-side compaction for OpenAI models on NanoGPT Pay-As-You-Go. Set `context_management` on `/v1/responses`. NanoGPT has no standalone `/v1/responses/compact` endpoint, and NanoGPT Pro has no Responses API.
+- Custom OpenAI-compatible Responses providers no longer advertise `/v1/responses/compact` by default. Many gateways, including Sail Research, implement `/v1/responses` without it. Turn it on per model under **Providers → Available Models** after confirming support.
+
 # v0.6.4-beta.3 (2026-12-16)
 
 ## Sail Research and Inference.net
