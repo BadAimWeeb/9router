@@ -1,3 +1,10 @@
+# v0.6.4-beta.7 (2026-12-17)
+
+## Reranking and document parsing
+- Added `/v1/rerank` for Cohere, OpenRouter, and NVIDIA. Discover models at `/v1/models/rerank`.
+- Added `/v1/parse` for Cohere Parse, Mistral OCR, and Firecrawl, with an Open WebUI External Extraction endpoint at `/v1/parse/process`.
+- Renamed Parallel's System One model to Decisions Fast. Replace `parallel/web-decisions` with `parallel/decisions-fast` in saved configurations.
+
 # v0.6.4-beta.6 (2026-12-17)
 
 ## Pricing and usage
