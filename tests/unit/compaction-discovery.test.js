@@ -61,7 +61,7 @@ it("retains key visibility, aliases and nested ids, without giving combos a comp
   expect(caps("cx/gpt-6.2-sol[1m]")).toMatchObject({ trigger: true, streaming: true, automatic: false, endpoint: "/v1/responses/compact" });
   expect(caps("openai/gpt-5.4")).toMatchObject({ trigger: true, automatic: true });
   expect(caps("mix")).toMatchObject({ supported: false, endpoint: null });
-  expect(caps("custom/team/model")).toMatchObject({ supported: true, trigger: false });
+  expect(caps("custom/team/model")).toMatchObject({ supported: false, endpoint: null });
   expect(caps("anthropic/claude-sonnet-4-6")).toMatchObject({ protocol: "anthropic-messages", endpoint: "/v1/messages" });
   expect(caps("openai/gpt-4o")).toBeUndefined();
   expect(await lookupCaps("openai/gpt-4o")).toBeUndefined();
@@ -75,11 +75,13 @@ it("validates overrides, scopes them to the canonical provider and resets one at
   expect((await change("openai", "gpt-4o", true)).status).toBe(200);
   expect((await change(custom.id, "team/model", false)).status).toBe(200);
   expect(await lookupCaps("custom/team/model")).toMatchObject({ supported: false });
+  expect((await change(custom.id, "team/model", true)).status).toBe(200);
+  expect(await lookupCaps("custom/team/model")).toMatchObject({ supported: true, trigger: false, endpoint: "/v1/responses/compact" });
   const { GET } = await import("@/app/api/models/route.js");
   const models = (await (await GET()).json()).models;
   expect(models.find(m => m.fullModel === "openai/gpt-4o").caps.compaction.supported).toBe(true);
   await change(custom.id, "team/model", null);
-  expect(await lookupCaps("custom/team/model")).toMatchObject({ supported: true });
+  expect(await lookupCaps("custom/team/model")).toMatchObject({ supported: false });
   expect(await (await admin.GET()).json()).toEqual({ overrides: { "openai/gpt-4o": true } });
   await change("openai", "gpt-4o", null);
 });

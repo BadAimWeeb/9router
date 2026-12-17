@@ -6,7 +6,7 @@ const OPENAI = Object.freeze({ ...CODEX, automatic: true });
 const AZURE = Object.freeze({ ...STANDALONE, automatic: true });
 const ROUTED = Object.freeze({ ...AZURE, endpoint: null });
 const MESSAGES = Object.freeze({ ...NONE, supported: true, protocol: "anthropic-messages", endpoint: "/v1/messages", streaming: true, automatic: true });
-const responsesProviders = new Set(["openai", "codex", "azure", "xai", "openrouter", "vercel-ai-gateway", "deeprelay"]);
+const responsesProviders = new Set(["openai", "codex", "azure", "xai", "openrouter", "vercel-ai-gateway", "deeprelay", "nanogpt-payg"]);
 const messagesProviders = new Set(["claude", "anthropic", "bedrock"]);
 
 export function canConfigureCompaction(provider, { apiType } = {}) {
@@ -26,7 +26,8 @@ export function getCompactionCapability(provider, model, { apiType, override } =
     return enabled || claude ? MESSAGES : NONE;
   }
   if (provider === "xai") return enabled || /^grok-4\.7(?:-|$)/.test(model) ? STANDALONE : NONE;
-  if (provider.startsWith("openai-compatible-")) return STANDALONE;
+  // Generic gateways (e.g. Sail) often mirror /v1/responses without /responses/compact.
+  if (provider.startsWith("openai-compatible-")) return enabled ? STANDALONE : NONE;
   const gpt = /^(?:openai\/)?gpt-(?:5\.[2-9]|6(?:\.\d+)?)(?:-|$)/.test(model);
   if (!gpt && !enabled) return NONE;
   switch (provider) {
@@ -35,6 +36,8 @@ export function getCompactionCapability(provider, model, { apiType, override } =
     case "azure": return AZURE;
     case "openrouter": return model.startsWith("openai/") ? ROUTED : NONE;
     case "vercel-ai-gateway": return model.startsWith("openai/") ? STANDALONE : NONE;
+    // NanoGPT forwards context_management to native OpenAI models only and has no /responses/compact.
+    case "nanogpt-payg": return model.startsWith("openai/") ? ROUTED : NONE;
     default: return STANDALONE;
   }
 }

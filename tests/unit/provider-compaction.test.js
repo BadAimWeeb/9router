@@ -35,11 +35,12 @@ beforeAll(async () => {
   await db.createProviderConnection({ provider: "codex", authType: "oauth", name: "codex", accessToken: "oauth-codex",
     providerSpecificData: { chatgptAccountId: "workspace" } });
   await connect("azure", { azureEndpoint: "https://tenant.openai.azure.com/", deployment: "custom-gpt" });
-  for (const provider of ["anthropic", "xai", "vercel-ai-gateway", "openrouter", "deeprelay"]) await connect(provider);
+  for (const provider of ["anthropic", "xai", "vercel-ai-gateway", "openrouter", "deeprelay", "nanogpt-payg", "nanogpt"]) await connect(provider);
   for (const apiType of ["responses", "chat"]) {
     const node = await db.createProviderNode({ id: `openai-compatible-${apiType}-test`, type: "openai-compatible", prefix: `custom-${apiType}`, apiType, name: apiType, baseUrl: "https://custom.example/v1/" });
     await connect(node.id, { apiType, baseUrl: node.baseUrl });
   }
+  await db.updateSettings({ compactionOverrides: { "openai-compatible-responses-test/team/model": true } });
 });
 beforeEach(() => { upstream.mockReset().mockImplementation(async () => Response.json(result)); });
 afterAll(() => {
@@ -109,14 +110,26 @@ it.each([
   expect(sent(1)).toMatchObject({ model: upstreamModel, input: replay });
 });
 
-it.each(["openai/gpt-5.4", "openrouter/openai/gpt-5.4[azure]"])("keeps %s threshold compaction on Responses", async model => {
+it.each(["openai/gpt-5.4", "openrouter/openai/gpt-5.4[azure]", "nanogpt-payg/openai/gpt-5.4"])("keeps %s threshold compaction on Responses", async model => {
   const context_management = [{ type: "compaction", compact_threshold: 200000 }];
   upstream.mockResolvedValueOnce(Response.json({ object: "response", output: [checkpoint], usage }));
+  if (model.startsWith("nanogpt-payg/")) upstream.mockReset().mockImplementation(async url => {
+    if (url.endsWith("/models?detailed=true")) return Response.json({ data: [{ id: "openai/gpt-5.4" }] });
+    if (url.endsWith("/api-keys/current")) return Response.json({ status: "active", budget_diagnostics: { effective_billing_mode: "payg_only" } });
+    return Response.json({ object: "response", output: [checkpoint], usage });
+  });
   const response = await responses.POST(request({ model, input, context_management }, owner.key, "responses"));
+  const nano = model.startsWith("nanogpt-payg/");
+  const call = nano ? upstream.mock.calls.findIndex(c => c[0].endsWith("/responses")) : 0;
   expect((await response.json()).output).toEqual([checkpoint]);
-  expect(upstream.mock.calls[0][0]).toMatch(/\/v1\/responses$/);
-  expect(sent(0)).toMatchObject({ context_management, input, stream: false, store: false });
+  expect(upstream.mock.calls[call][0]).toMatch(/\/v1\/responses$/);
+  expect(sent(call)).toMatchObject({ context_management, input, stream: false, store: false });
   if (model.startsWith("openrouter/")) expect(sent(0).provider).toEqual({ only: ["azure"], allow_fallbacks: false });
+  if (nano) {
+    expect(upstream.mock.calls[call][0]).toBe("https://api.nano-gpt.com/api/v1/responses");
+    expect(sent(call)).toMatchObject({ model: "openai/gpt-5.4", billing_mode: "paygo" });
+    expect(sent(call)).not.toHaveProperty("messages");
+  }
 });
 
 it("keeps stored history bound to its original owner and account", async () => {
@@ -218,6 +231,7 @@ it("does not dispatch unsupported modes or change providers for opaque checkpoin
   const post = body => responses.POST(request(body, owner.key, "responses"));
   expect((await post({ model: "switching", input: [checkpoint, ...input] })).status).toBe(400);
   expect((await post({ model: "xai/grok-4.7", input: [...input, { type: "compaction_trigger" }] })).status).toBe(400);
-  expect((await compact.POST(request({ ...api, model: "openrouter/openai/gpt-5.4" }))).status).toBe(400);
+  for (const model of ["openrouter/openai/gpt-5.4", "nanogpt-payg/openai/gpt-5.4"]) expect((await compact.POST(request({ ...api, model }))).status).toBe(400);
+  expect((await post({ model: "nanogpt/openai/gpt-5.4", input, context_management: [{ type: "compaction", compact_threshold: 200000 }] })).status).toBe(400);
   expect(upstream).not.toHaveBeenCalled();
 });
