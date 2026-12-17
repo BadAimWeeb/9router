@@ -32,7 +32,7 @@ import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
-import { nanoGptPricing, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { nanoGptMediaKinds, nanoGptPricing, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
 import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
 import { resolveOpenRouterCatalog } from "open-sse/services/openrouterCatalog.js";
@@ -94,9 +94,17 @@ function comboSeatCapabilities(seat, customCapabilities = null) {
 const LIVE_MODEL_RESOLVERS = {
   "inference-net": resolveInferenceNetModels,
   minimax: (conn) => resolveMiniMaxModels(conn),
-  ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn) => resolveNanoGptModels(id, {
-    proxyOptions: await resolveConnectionProxyConfig(conn.providerSpecificData || {}),
-  })])),
+  ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn, kindFilter = []) => {
+    const proxyOptions = await resolveConnectionProxyConfig(conn.providerSpecificData || {});
+    // Media rows carry their kind, so they appear only in matching listings.
+    // Fetch only the catalogs the listing asks for; a failed one is omitted.
+    const media = nanoGptMediaKinds(id).filter((kind) => kindFilter.includes(kind));
+    const catalogs = await Promise.all([
+      ...(kindFilter.includes("llm") || kindFilter.includes("imageToText") ? [resolveNanoGptModels(id, { proxyOptions })] : []),
+      ...media.map((kind) => resolveNanoGptMediaModels(id, kind, { proxyOptions }).catch(() => ({ models: [] }))),
+    ]);
+    return { models: catalogs.flatMap(({ models }) => models) };
+  }])),
   ...Object.fromEntries(ALIBABA_CATALOG_PROVIDERS.filter((id) => id !== ALIBABA_STUDIO_PROVIDER).map((id) => [id, resolveAlibabaModels])),
   openrouter: async () => ({
     models: (await resolveOpenRouterCatalog()).map((model) => {
@@ -783,7 +791,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (studio?.models || (liveResolver && (providerId === "openrouter" || (!hasExplicitEnabledModels && !guiOnly
         && !(skipDynamicFetch && (providerId === "inference-net" || ALIBABA_CATALOG_PROVIDERS.includes(providerId))))))) {
         try {
-          const live = studio || await liveResolver(conn);
+          const live = studio || await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn));
           if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
             if (providerId !== "openrouter") rawModelIds = live.models.map((m) => m.id);
             if (providerId !== "openrouter") {
@@ -899,7 +907,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
         const listedModelId = studio ? formatAlibabaStudioModel(studio.region, modelId) : modelId;
         if (listedModelId !== modelId && isDisabled(outputAlias, listedModelId)) continue;
-        const pricing = staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
+        const pricing = nanoGptCatalog && kind !== LLM_KIND ? null : staticPricingForListing(configuredPricing[providerId]?.[listedModelId] ?? configuredPricing[outputAlias]?.[listedModelId])
           || (nanoGptCatalog
             ? staticPricingForListing(nanoGptPricing(providerId, modelId, configuredPricing["nanogpt-payg"]))
             : openRouterPricingForListing(livePricingById.get(modelId)))
@@ -928,6 +936,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           model.kind = kind;
           model.endpoint = kind === "embedding" ? "/v1/embeddings" : "/v1/systemone";
         }
+        if (nanoGptCatalog && kind !== LLM_KIND) model.kind = kind;
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
         // pattern-matched capabilities the dashboard uses (useModelCaps.js) so

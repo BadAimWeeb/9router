@@ -30,12 +30,20 @@ export function BatchModelPool({ providerId, endpoint }) {
 
   const models = catalog?.models;
   const selected = models?.find((model) => model.id === modelId) ?? models?.find((model) => model.supportsTextInput) ?? models?.[0];
+  const embedding = selected?.supportsEmbeddingInput === true;
+  const chat = selected?.supportsChatInput === true || providerId === "inference-net";
   let curl = "";
-  if (selected && (selected.supportsTextInput || providerId === "inference-net")) {
-    const prompt = "Summarize what a batch job does.";
+  if (selected && (selected.supportsTextInput || embedding || chat)) {
+    const prompt = embedding ? "Embed this batch input." : "Summarize what a batch job does.";
+    const rowBody = embedding || selected.supportsTextInput
+      ? { input: prompt }
+      : { messages: [{ role: "user", content: prompt }] };
+    if (providerId === "nanogpt-payg" && !embedding) {
+      rowBody[selected.supportsTextInput ? "max_output_tokens" : "max_completion_tokens"] = 256;
+    }
     const body = {
       model: selected.id,
-      requests: [{ custom_id: "request-1", body: selected.supportsTextInput ? { input: prompt } : { messages: [{ role: "user", content: prompt }] } }],
+      requests: [{ custom_id: "request-1", body: rowBody }],
     };
     curl = [
       `curl -X ${endpoint.method} "${catalog.origin}${endpoint.path}"`,
@@ -73,7 +81,7 @@ export function BatchModelPool({ providerId, endpoint }) {
             <p className="text-sm text-text-muted">No models are currently available for Batch.</p>
           ) : (
             <div className="flex flex-col gap-3">
-              <p className="text-sm text-text-muted">The curl example is available for models that support text requests.</p>
+              <p className="text-sm text-text-muted">The curl example is available for models that support text or embedding requests.</p>
               <Row label="Model">
                 <select className={MEDIA_FIELD_CLASS} value={selected.id} onChange={(event) => setModelId(event.target.value)}>
                   {models.map(({ id, name }) => <option key={id} value={id}>{name === id ? id : `${name} (${id})`}</option>)}

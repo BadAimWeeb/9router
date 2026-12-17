@@ -17,6 +17,7 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { handleComboChat } from "open-sse/services/combo.js";
 import * as log from "../utils/logger.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { extractUsageCost } from "open-sse/utils/usageTracking.js";
 
 // Providers that don't require credentials (noAuth)
 const NO_AUTH_PROVIDERS = new Set(["sdwebui", "comfyui", "veoaifree-web"]);
@@ -44,6 +45,8 @@ async function runImageGeneration(options, { provider, model, connectionId, apiK
         for (const key of ["prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
           if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) tokens[key] = usage[key];
         }
+        // Per-image providers (NanoGPT) report a charge instead of tokens.
+        Object.assign(tokens, extractUsageCost(usage));
       },
       onRequestComplete: complete,
     });
@@ -190,6 +193,8 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
     }, { provider, model, connectionId: credentials.connectionId, apiKey, endpoint });
 
     if (result.success) return result.response;
+    // A transport error may follow a successful, billable NanoGPT request.
+    if ((provider === "nanogpt" || provider === "nanogpt-payg") && result.status >= 500) return result.response;
 
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
 

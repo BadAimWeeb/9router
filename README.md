@@ -1815,6 +1815,30 @@ To use Balanced, set `"service_tier":"balanced"` in the request body. To queue a
 
 Poll `GET /v1/responses/{id}` with the same 9Router key and the gateway ID returned on submission. Save the completed output when you receive it: [Sail may expire it after 10 minutes](https://docs.sailresearch.com/api-reference/responses-api/retrieve-a-response). Sail background jobs do not support streaming, cancellation, deletion or stored continuations through this endpoint.
 
+### NanoGPT media, decisions and batches
+
+NanoGPT has two providers with separate keys. **NanoGPT Pro** uses a subscription key whose billing mode is **Subscription only**, so a request can't spend your balance. **NanoGPT Pay-As-You-Go** bills your balance and needs a key that isn't Subscription only.
+
+| Service | NanoGPT Pro | NanoGPT Pay-As-You-Go | 9Router endpoint |
+|---|---|---|---|
+| Text-to-image | Included models, daily image allowance | Balance-billed generation models | `POST /v1/images/generations` |
+| System One decisions | Included decision models, weekly input allowance | Balance-billed decision models | `POST /v1/systemone` |
+| Embeddings | Not included | All embedding models | `POST /v1/embeddings` |
+| Text to speech | Not included | Speech models | `POST /v1/audio/speech` |
+| Speech to text | Not included | Transcription models | `POST /v1/audio/transcriptions` |
+| Video generation | Not included | Balance-billed generation models | `POST /v1/videos/generations` |
+| Batch | Not included | Chat Completions, Responses and OpenAI embeddings | `POST /v1/batches` |
+
+Each service lists its own catalog, for example `GET /v1/models/image` or `GET /v1/models/systemone`. Use the full model ID: `nanogpt/hidream` or `nanogpt-payg/flux-pro`. Pro lists only included models. Before each request, the gateway checks the model against that list and the key's billing mode and remaining allowance. Nothing is sent if a check fails.
+
+Video submissions return a job ID. Poll `GET /v1/videos/{id}` with the same 9Router key to retrieve the result and settle usage. Batch submissions and results also require the same key. Keys with quotas must opt in to async jobs.
+
+For NanoGPT Batch, include `max_completion_tokens` (or `max_tokens`) on chat rows and `max_output_tokens` on Responses rows. Embedding rows need no output limit.
+
+If NanoGPT transcription is still pending after two minutes, 9Router returns HTTP 202 and a `run_id`. Poll `GET /v1/audio/transcriptions/{run_id}` with the same 9Router key. Resubmitting the audio starts a separate paid job.
+
+Usage uses the provider's reported USD charge where available, or a listed-price estimate when possible. The Pro quota view shows the weekly input allowance and daily images.
+
 ### Custom System One endpoints
 
 Under **Media Providers → System One**, add a custom provider, choose a unique prefix and enter its API root (for example `https://host.example/v1`) or full `/systemone` endpoint. Add a Bearer key and your provider's decision model ID. The optional key test checks `/models`; if the provider does not list models, save the key and test the model itself. For [Inference.net System One](https://inference.net/docs/api/system-one), use the built-in provider and add a decision ID available to your account. Regular chat model IDs cannot answer decision requests.

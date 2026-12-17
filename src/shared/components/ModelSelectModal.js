@@ -10,6 +10,7 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { translate } from "@/i18n/runtime";
 import { buildModelGroups, LIVE_CATALOG_PROVIDERS } from "@/shared/utils/selectableModels";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 const EMPTY_LIST = [];
 const EMPTY_MAP = {};
@@ -30,7 +31,7 @@ async function loadPickerData(path, signal) {
 // same provider produce the same picker value (`alias/id`), so keeping the first
 // avoids duplicate rows. There is no per-connection metadata to preserve beyond
 // {id,name}. Empty array means "nothing live" so callers keep the static fallback.
-function useLiveProviderModels(isOpen, connectionIdsByProvider) {
+function useLiveProviderModels(isOpen, connectionIdsByProvider, kindFilter) {
   const [models, setModels] = useState({});
 
   useEffect(() => {
@@ -38,8 +39,10 @@ function useLiveProviderModels(isOpen, connectionIdsByProvider) {
     const controller = new AbortController();
     const { signal } = controller;
     Promise.all(Object.entries(connectionIdsByProvider).filter(([, ids]) => ids.length).map(async ([providerId, ids]) => {
+      const query = kindFilter && kindFilter !== "llm" && NANO_GPT_PROVIDERS.includes(providerId)
+        ? `?kind=${encodeURIComponent(kindFilter)}` : "";
       const lists = await Promise.all(ids.map(async (id) => {
-        const data = await loadPickerData(`/api/providers/${id}/models`, signal);
+        const data = await loadPickerData(`/api/providers/${id}/models${query}`, signal);
         return Array.isArray(data?.models) ? data.models : EMPTY_LIST;
       }));
       const unique = new Map();
@@ -49,7 +52,7 @@ function useLiveProviderModels(isOpen, connectionIdsByProvider) {
       return [providerId, [...unique.values()]];
     })).then((entries) => { if (!signal.aborted) setModels(Object.fromEntries(entries)); });
     return () => controller.abort();
-  }, [isOpen, connectionIdsByProvider]);
+  }, [isOpen, connectionIdsByProvider, kindFilter]);
 
   return models;
 }
@@ -100,7 +103,7 @@ export default function ModelSelectModal({
     }
     return map;
   }, [activeConnections]);
-  const liveModelsByProvider = useLiveProviderModels(isOpen, liveConnectionIdsByProvider);
+  const liveModelsByProvider = useLiveProviderModels(isOpen, liveConnectionIdsByProvider, kindFilter);
 
   useEffect(() => {
     if (!isOpen) return;

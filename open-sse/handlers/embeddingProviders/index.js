@@ -8,6 +8,7 @@ import ollamaLocal from "./ollamaLocal.js";
 import cohere from "./cohere.js";
 import pollinations from "./pollinations.js";
 import inferenceNet from "./inferenceNet.js";
+import createNanoGptEmbeddingAdapter from "./nanogpt.js";
 
 const OPENAI_COMPAT_PROVIDERS = [
   "openai", "openrouter", "mistral", "voyage-ai", "fireworks",
@@ -22,6 +23,8 @@ const ADAPTERS = {
   ...Object.fromEntries(OPENAI_COMPAT_PROVIDERS.map((id) => [id, createOpenAIEmbeddingAdapter(id)])),
   gemini,
   google_ai_studio: gemini,
+  nanogpt: createNanoGptEmbeddingAdapter("nanogpt"),
+  "nanogpt-payg": createNanoGptEmbeddingAdapter("nanogpt-payg"),
   github,
   // Self-hosted reads creds.providerSpecificData.baseUrl (one provider, many
   // servers) — but via its OWN adapter, not openaiCompatNode: that one falls back

@@ -16,6 +16,7 @@ const ROOTS = new Map([
   ["openrouter", "https://openrouter.ai/api/v1"],
   ["sail", "https://api.sailresearch.com/v1"],
   ["inference-net", "https://batch.inference.net/v1"],
+  ["nanogpt-payg", "https://api.nano-gpt.com/api/v1"],
 ]);
 const CORS = { "Access-Control-Allow-Origin": "*" };
 

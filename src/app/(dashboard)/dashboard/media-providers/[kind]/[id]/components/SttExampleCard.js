@@ -111,6 +111,26 @@ export function SttExampleCard({ providerId, catalogModels }) {
     }
   };
 
+  const pendingId = providerId === "nanogpt-payg" && result?.status === "pending" && result.run_id;
+  const checkStatus = async () => {
+    setRunning(true);
+    setError("");
+    const start = Date.now();
+    try {
+      const res = await fetch(`/api/v1/audio/transcriptions/${encodeURIComponent(pendingId)}`, {
+        headers: { Authorization: `Bearer ${apiKey}` }, redirect: "error", cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+      setLatency(Date.now() - start);
+      setResult(data);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const resultStr = typeof result === "string" ? result : (result ? JSON.stringify(result, null, 2) : `{\n  "text": "Hello world..."\n}`);
 
   return (
@@ -299,7 +319,8 @@ export function SttExampleCard({ providerId, catalogModels }) {
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!audioFile || !modelFull} className="w-full sm:w-auto">
+              {pendingId && <Button size="sm" onClick={checkStatus} loading={running} disabled={!apiKey}>Check status</Button>}
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!audioFile || !modelFull || !!pendingId || (providerId === "nanogpt-payg" && !apiKey)} className="w-full sm:w-auto">
                 {running ? "Transcribing..." : "Run"}
               </Button>
             </div>

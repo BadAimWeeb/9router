@@ -358,7 +358,7 @@ export function buildModelGroups({
 
       // Provider-as-model fallback: providers that support the kind but have no hardcoded models
       // can still be picked (value = providerAlias). Skips embedding (always needs model).
-      if (allModels.length === 0 && kindFilter && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
+      if (!nanoGptCatalog && allModels.length === 0 && kindFilter && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
         const supports = (providerInfo.serviceKinds || ["llm"]).includes(kindFilter);
         if (supports) {
           allModels = [{ id: providerId, name: providerInfo.name, value: alias }];

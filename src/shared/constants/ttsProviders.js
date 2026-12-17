@@ -3,6 +3,13 @@
  * Centralized config for TTS provider UI behavior
  */
 export const TTS_PROVIDER_CONFIG = {
+  "nanogpt-payg": {
+    hasModelSelector: true,
+    hasVoiceIdInput: true,
+    hasStyleInput: true,
+    voicesPerModel: true,
+    voiceSource: "catalog",
+  },
   "opencode-zen": {
     hasModelSelector: true,
     hasVoiceIdInput: true,

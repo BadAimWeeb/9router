@@ -14,6 +14,7 @@ import ollamaLocal from "./ollamaLocal.js";
 import { FORMAT_HANDLERS } from "./genericFormats.js";
 import { parseModelVoice } from "./_base.js";
 import pollinations, { fetchPollinationsVoices } from "./pollinations.js";
+import nanoGpt from "./nanogpt.js";
 
 // Special providers with custom synthesize() logic
 const SPECIAL_ADAPTERS = {
@@ -30,6 +31,7 @@ const SPECIAL_ADAPTERS = {
   "xiaomi-mimo": xiaomiMimo,
   "selfhosted-tts": selfhostedTts,
   "ollama-local": ollamaLocal,
+  "nanogpt-payg": nanoGpt,
 };
 
 export function getTtsAdapter(provider) {

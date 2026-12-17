@@ -7,8 +7,145 @@ import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
 import { generateSessionId } from "../executors/opencode-zen.js";
 import { parallelDecisions, validateParallelQuestions } from "./parallelDecisions.js";
 import { inferenceNetError, inferenceNetHeaders } from "./inferenceNet.js";
+import { resolveNanoGptMediaModels } from "../services/nanogptModels.js";
+import { validateNanoGptKey } from "../services/usage/nanogpt.js";
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"]);
+const NANO_GPT_PROVIDERS = new Set(["nanogpt", "nanogpt-payg"]);
+const NANO_GPT_DECISION_TYPES = new Set(["choice", "score", "noul"]);
+const NANO_GPT_ACCOUNT_FIELDS = [
+  "remainingBalance", "remaining_balance", "paymentSource", "payment_source",
+  "balance", "usd_balance", "usd_spendable_balance", "nano_balance",
+];
+
+function validateNanoGptDecisionPayload(body, model) {
+  if (typeof model !== "string" || !model.trim()) return "Missing decision model ID";
+  if (body.stream) return "NanoGPT decisions do not stream";
+  const state = body.state;
+  if (!(typeof state === "string" || isPlainObject(state) || Array.isArray(state))) {
+    return "state must be a string, object or array";
+  }
+  if (!isPlainObject(body.questions) || !Object.keys(body.questions).length) return "Provide at least one question";
+  for (const question of Object.values(body.questions)) {
+    if (!isPlainObject(question) || !NANO_GPT_DECISION_TYPES.has(question.type)) {
+      return "NanoGPT questions require type choice, score or noul";
+    }
+    if (question.instructions !== undefined && typeof question.instructions !== "string") {
+      return "Question instructions must be a string";
+    }
+  }
+  if (body.session_id !== undefined && typeof body.session_id !== "string") return "session_id must be a string";
+  if (body.user !== undefined && typeof body.user !== "string") return "user must be a string";
+  return null;
+}
+
+function nanoGptDecisionRate(listed) {
+  if (listed?.currency !== "USD") return null;
+  if (listed.unit !== undefined && listed.unit !== "per_million_tokens") return null;
+  return Number.isFinite(listed.prompt) && listed.prompt >= 0 ? listed.prompt : null;
+}
+
+function validCost(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function nanoGptDecisionUsage(rawUsage, listed) {
+  const usage = getSystemoneUsage(rawUsage);
+  if (!usage) return null;
+  if (validCost(usage.cost)) {
+    return { ...usage, cost: usage.cost, cost_source: usage.cost_source === "estimate" ? "estimate" : "upstream" };
+  }
+  if (validCost(usage.estimated_cost)) {
+    return { ...usage, cost: usage.estimated_cost, cost_source: "estimate", estimated: true };
+  }
+  const rate = nanoGptDecisionRate(listed);
+  const input = usage.input_tokens ?? usage.prompt_tokens;
+  if (rate !== null && Number.isSafeInteger(input) && input >= 0) {
+    return { ...usage, cost: input * rate / 1_000_000, cost_source: "estimate", estimated: true };
+  }
+  return usage;
+}
+
+function stripNanoGptAccountFields(body) {
+  if (!isPlainObject(body)) return body;
+  const clean = { ...body };
+  for (const field of NANO_GPT_ACCOUNT_FIELDS) delete clean[field];
+  return clean;
+}
+
+async function executeNanoGptDecision({ provider, model, body, credentials, log, signal, onRequestSuccess }) {
+  const paid = provider === "nanogpt-payg";
+  const apiKey = typeof credentials?.apiKey === "string" ? credentials.apiKey.trim() : "";
+  if (!apiKey) return createErrorResult(HTTP_STATUS.UNAUTHORIZED, "NanoGPT API key required.");
+  const proxy = credentials?.providerSpecificData || null;
+
+  let entry;
+  try {
+    const { models } = await resolveNanoGptMediaModels(provider, "systemone", { proxyOptions: proxy });
+    entry = models.find((item) => item.id === model);
+  } catch {
+    return createErrorResult(HTTP_STATUS.SERVICE_UNAVAILABLE, "Could not verify NanoGPT decision model availability. No decision request was sent.");
+  }
+  if (!entry) {
+    const catalog = paid ? "Pay-As-You-Go" : "Pro subscription";
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, `Model is not in the NanoGPT ${catalog} decision catalog.`);
+  }
+  try {
+    await validateNanoGptKey(provider, apiKey, proxy, { model, signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return createErrorResult(
+      error.status || HTTP_STATUS.SERVICE_UNAVAILABLE,
+      error.status ? error.message : "Could not verify NanoGPT billing or model availability. No decision request was sent."
+    );
+  }
+
+  // Native System One fields only: never forward client provider selection,
+  // billing overrides, headers, or trace/provider extensions.
+  const request = { model, state: body.state, questions: body.questions, include_usage: true };
+  if (body.session_id !== undefined) request.session_id = body.session_id;
+  if (body.user !== undefined) request.user = body.user;
+  // The general decisions route can otherwise draw on the subscription first.
+  if (paid) request.billing_mode = "paygo";
+
+  log?.debug?.("SYSTEMONE", `${provider.toUpperCase()} | ${model}`);
+  let response;
+  try {
+    const timeout = AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS);
+    response = await proxyAwareFetch(PROVIDER_MEDIA[provider].systemoneConfig.baseUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(request),
+      redirect: "error",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }, proxy);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
+    log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);
+    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
+  }
+  if (!response.ok) {
+    const { statusCode, message } = await parseUpstreamError(response);
+    const errMsg = formatProviderError(new Error(message), provider, model, statusCode);
+    log?.debug?.("SYSTEMONE", `Provider error: ${errMsg}`);
+    return createErrorResult(statusCode, errMsg);
+  }
+  let responseBody;
+  try {
+    responseBody = await response.json();
+  } catch {
+    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid JSON response from ${provider}`);
+  }
+  if (onRequestSuccess) await onRequestSuccess();
+  return {
+    success: true,
+    usage: nanoGptDecisionUsage(responseBody?.usage, entry.listedPricing),
+    response: new Response(JSON.stringify(stripNanoGptAccountFields(responseBody)), {
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    }),
+  };
+}
 
 function isPlainObject(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -25,6 +162,7 @@ export function validateSystemonePayload(body, provider, model, customPayloadSha
     if (meta?.kind !== "systemone" || meta.id !== model) return "Use parallel/web-decisions for Parallel Decisions";
     return validateParallelQuestions(body);
   }
+  if (NANO_GPT_PROVIDERS.has(provider)) return validateNanoGptDecisionPayload(body, model);
   if (provider === "inference-net") {
     if (typeof model !== "string" || !model.trim()) return "Missing decision model ID";
     if (body.stream) return "Inference.net System One does not stream";
@@ -108,6 +246,11 @@ export async function handleSystemoneCore({
       usage: { ...getSystemoneUsage(result.data.usage), cost: 0 },
       response: Response.json({ ...result.data, model }, { headers: { "Access-Control-Allow-Origin": "*" } }),
     };
+  }
+  if (NANO_GPT_PROVIDERS.has(provider)) {
+    const payloadError = validateSystemonePayload(body, provider, model);
+    if (payloadError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, payloadError);
+    return executeNanoGptDecision({ provider, model, body, credentials, log, signal, onRequestSuccess });
   }
   const base = credentials?.providerSpecificData?.baseUrl;
   const override = custom ? systemoneApiRoot(base) : provider === "inference-net" ? null : base;
