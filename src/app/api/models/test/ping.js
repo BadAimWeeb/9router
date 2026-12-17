@@ -72,6 +72,36 @@ export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:$
   const headers = await getInternalHeaders(accessModel);
   const start = Date.now();
 
+  if (kind === "rerank" || kind === "parse") {
+    let body;
+    if (kind === "rerank") {
+      body = JSON.stringify({ model, query: "Which document mentions apples?", documents: ["Bananas", "Green apples"], top_n: 1 });
+    } else {
+      const form = new FormData();
+      form.set("model", model);
+      const sample = "9Router document test";
+      if (resolveProviderId(model.split("/", 1)[0]) === "firecrawl") {
+        form.set("file", new Blob([`<!doctype html><html><body><p>${sample}</p></body></html>`], { type: "text/html" }), "test.html");
+      } else {
+        const { default: sharp } = await import("sharp");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="440" height="100"><rect width="100%" height="100%" fill="white"/><text x="20" y="62" font-family="sans-serif" font-size="28">${sample}</text></svg>`;
+        const image = await sharp(Buffer.from(svg)).png().toBuffer();
+        form.set("file", new Blob([image], { type: "image/png" }), "test.png");
+      }
+      delete headers["Content-Type"];
+      body = form;
+    }
+    const res = await fetch(`${baseUrl}/api/v1/${kind}`, {
+      method: "POST", headers, body, signal: AbortSignal.timeout(kind === "parse" ? 125000 : 65000),
+    });
+    const latencyMs = Date.now() - start;
+    const parsed = await res.json().catch(() => null);
+    const hasResult = kind === "rerank" ? parsed?.results?.length > 0 : parsed?.pages?.length > 0 || typeof parsed?.markdown === "string";
+    const error = !res.ok ? `HTTP ${res.status}: ${parsed?.error?.message || res.statusText}`
+      : !hasResult ? `Provider returned no ${kind} result` : null;
+    return { ok: error === null, latencyMs, error, status: res.status };
+  }
+
   if (kind === "embedding") {
     const res = await fetch(`${baseUrl}/api/v1/embeddings`, {
       method: "POST",

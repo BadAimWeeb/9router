@@ -50,28 +50,31 @@ describe("OpenRouter catalog modalities", () => {
   });
 });
 
-describe("dedicated transcription discovery", () => {
-  it("uses separate general and STT catalogs without leaking chat rows", async () => {
+describe("dedicated non-chat discovery", () => {
+  it("uses dedicated STT and rerank catalogs without mixing them into chat", async () => {
     const route = await import("@/app/api/providers/[id]/models/route.js");
     route.clearProviderModelListCache();
     const connection = { id: "or-transcription", provider: "openrouter", apiKey: "test", updatedAt: "1" };
     const connectionSpy = vi.spyOn(db, "getProviderConnectionById").mockResolvedValue(connection);
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => Response.json({
-      data: [String(url).includes("/audio/transcriptions/models")
-        ? { id: "vendor/transcriber", name: "Readable Transcriber" }
-        : { id: "vendor/chat", name: "Chat Model" }],
+      data: String(url).includes("/audio/transcriptions/models") ? [{ id: "vendor/transcriber", name: "Readable Transcriber" }]
+        : String(url).includes("/rerank/models") ? [{ id: "vendor/ranker", name: "Readable Reranker" }]
+          : [{ id: "vendor/chat", name: "Chat Model" }, { id: "vendor/ranker", endpoints: ["/api/v1/rerank"] }],
     }));
     try {
       const params = Promise.resolve({ id: connection.id });
       const general = await (await route.GET(new Request(`http://localhost/api/providers/${connection.id}/models`), { params })).json();
       const stt = await (await route.GET(new Request(`http://localhost/api/providers/${connection.id}/models?kind=stt`), { params })).json();
+      const rerank = await (await route.GET(new Request(`http://localhost/api/providers/${connection.id}/models?kind=rerank`), { params })).json();
       expect(general.models.map((model) => model.id)).toEqual(["vendor/chat"]);
       expect(stt.models).toEqual([
         expect.objectContaining({ id: "vendor/transcriber", name: "Readable Transcriber", kind: "stt" }),
       ]);
+      expect(rerank.models).toEqual([expect.objectContaining({ id: "vendor/ranker", name: "Readable Reranker", kind: "rerank" })]);
       expect(fetchSpy.mock.calls.map(([url]) => String(url))).toEqual([
         "https://openrouter.ai/api/v1/models?output_modalities=all",
         "https://openrouter.ai/api/v1/audio/transcriptions/models",
+        "https://openrouter.ai/api/v1/rerank/models",
       ]);
     } finally {
       connectionSpy.mockRestore();

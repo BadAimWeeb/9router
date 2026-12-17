@@ -1,3 +1,7 @@
+export function isOpenRouterRerankModel(model) {
+  return model?.architecture?.output_modalities?.includes("rerank") || model?.endpoints?.includes("/api/v1/rerank");
+}
+
 export function readOpenRouterCapabilities(model) {
   const architecture = model?.architecture;
   const input = architecture?.input_modalities;
@@ -6,7 +10,7 @@ export function readOpenRouterCapabilities(model) {
   const reasoning = Array.isArray(model?.supported_parameters)
     ? model.supported_parameters.includes("reasoning")
     : undefined;
-  const kind = Array.isArray(output)
+  const kind = isOpenRouterRerankModel(model) ? "rerank" : Array.isArray(output)
     ? output.includes("transcription") ? "stt" : output.includes("text") ? "llm" : null
     : null;
   return { vision, reasoning, kind };

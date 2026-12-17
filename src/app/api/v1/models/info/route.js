@@ -10,6 +10,8 @@ const KIND_ENDPOINT = {
   tts: "/v1/audio/speech",
   stt: "/v1/audio/transcriptions",
   embedding: "/v1/embeddings",
+  rerank: "/v1/rerank",
+  parse: "/v1/parse",
   systemone: "/v1/systemone",
   video: "/v1/videos/generations",
   imageToText: "/v1/chat/completions",
@@ -104,7 +106,8 @@ export async function GET(request) {
   let info = lookup(id, kind);
   const provider = id.split("/", 1)[0];
   const nano = NANO_GPT_PROVIDERS.includes(provider);
-  if (!info && (nano || (provider === "inference-net" && (!kind || kind === "systemone" || kind === "embedding")))) {
+  const documentKind = (kind === "parse" || kind === "rerank") && AI_PROVIDERS[provider]?.serviceKinds?.includes(kind);
+  if (!info && (nano || documentKind || (provider === "inference-net" && (!kind || kind === "systemone" || kind === "embedding")))) {
     const { buildModelsList } = await import("../route.js");
     const { getKeyAccessContext, filterModelsListForKey } = await import("@/sse/services/keyAccess.js");
     const kinds = kind ? [kind] : nano ? AI_PROVIDERS[provider].serviceKinds.filter(value => value !== "batch") : ["systemone", "embedding"];

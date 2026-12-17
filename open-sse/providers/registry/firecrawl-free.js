@@ -12,7 +12,7 @@ const free = {
   category: "freeTier",
   authType: "none",
   noAuth: true,
-  serviceKinds: firecrawl.serviceKinds,
+  serviceKinds: ["webSearch", "webFetch"],
   searchConfig: {
     ...anonymous,
     baseUrl: firecrawl.searchConfig.baseUrl,

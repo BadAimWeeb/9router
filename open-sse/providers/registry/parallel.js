@@ -24,7 +24,7 @@ const parallel = {
   authType: "none",
   noAuth: true,
   serviceKinds: ["webSearch", "webFetch", "systemone"],
-  models: [{ id: "web-decisions", name: "Parallel Web Decisions", kind: "systemone", payloadShape: "questions",
+  models: [{ id: "decisions-fast", name: "Decisions Fast", kind: "systemone", payloadShape: "questions",
     capabilities: { search: true, citations: true, tools: false, contextWindow: 32000 },
     params: ["state", "questions", "advanced_settings"] }],
   systemoneConfig: { ...mcp, timeoutMs: 60000 },

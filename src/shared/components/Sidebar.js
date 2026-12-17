@@ -13,7 +13,7 @@ import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
-const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "realtime", "batch", "systemone"];
+const VISIBLE_MEDIA_KINDS = ["embedding", "rerank", "parse", "image", "video", "tts", "stt", "realtime", "batch", "systemone"];
 // Combined entry: webSearch + webFetch share one page at /dashboard/media-providers/web
 const COMBINED_WEB_ITEM = { id: "web", label: "Web Fetch & Search", icon: "travel_explore", href: "/dashboard/media-providers/web" };
 

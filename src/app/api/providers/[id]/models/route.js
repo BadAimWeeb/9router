@@ -128,7 +128,8 @@ export async function GET(request, { params }) {
     }
 
     const requested = new URL(request.url).searchParams.get("kind");
-    const kind = requested === "stt" || (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
+    const kind = requested === "stt" || (requested === "rerank" && connection.provider === "openrouter") ||
+      (connection.provider === "inference-net" && ["embedding", "systemone"].includes(requested)) ||
       (requested === "async" && connection.provider === "sail") ? requested : null;
     if (CONNECTION_MODEL_CATALOG_PROVIDERS.includes(connection.provider)) {
       const { models, error, status } = await resolveConnectionModelCatalog(connection, {

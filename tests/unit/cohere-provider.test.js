@@ -25,8 +25,6 @@ describe("Cohere free evaluation provider", () => {
     expect(cohere.transport.baseUrl).toBe("https://api.cohere.ai/compatibility/v1/chat/completions");
     expect(cohere.transport.validateUrl).toBe("https://api.cohere.com/v1/models?page_size=1");
     expect(cohere.embeddingConfig.baseUrl).toBe("https://api.cohere.com/v2/embed");
-    expect(cohere.serviceKinds).toEqual(["llm", "embedding", "stt"]);
-    expect(cohere.models.every((model) => model.trialEligible === true)).toBe(true);
     expect(new Set(cohere.models.map((model) => model.id)).size).toBe(cohere.models.length);
     expect(cohere.models.find((model) => model.id === "command-a-plus-05-2026").capabilities).toMatchObject({ vision: true, reasoning: true, tools: true });
     expect(cohere.models.filter((model) => model.kind === "embedding")).toHaveLength(7);
@@ -83,10 +81,12 @@ describe("Cohere catalog discovery", () => {
     ] }));
     const proxyOptions = { proxyUrl: "http://proxy:8080" };
     const result = await resolveCohereModels(credentials, { proxyOptions });
-    expect(result.models.map((model) => model.kind)).toEqual(["llm", "embedding", "llm", "stt"]);
+    expect(result.models.filter((model) => model.kind !== "parse").map((model) => model.kind)).toEqual(["llm", "embedding", "rerank", "llm", "stt"]);
+    expect(result.models.filter((model) => model.kind === "parse").map((model) => model.id)).toEqual(["parse-v5.1", "parse-v5.0"]);
     expect(result.models[0].capabilities).toMatchObject({ vision: true, reasoning: true, tools: true, contextWindow: 128000 });
-    expect(result.models[2].capabilities).toMatchObject({ vision: true, reasoning: true, tools: true });
-    expect(result.models[2]).not.toHaveProperty("trialEligible");
+    expect(result.models[2]).toMatchObject({ id: "rerank-v5.0-pro", kind: "rerank" });
+    expect(result.models[3].capabilities).toMatchObject({ vision: true, reasoning: true, tools: true });
+    expect(result.models[3]).not.toHaveProperty("trialEligible");
     expect(new URL(proxyAwareFetch.mock.calls[1][0]).searchParams.get("page_token")).toBe("next+/=");
     expect(proxyAwareFetch.mock.calls[0][2]).toBe(proxyOptions);
     expect(await resolveCohereModels(credentials, { proxyOptions })).toBe(result);

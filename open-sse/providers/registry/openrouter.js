@@ -50,7 +50,12 @@ export default {
     { id: "bytedance/seedance-2.0", name: "Seedance 2.0 (via OpenRouter)", params: ["duration","aspect_ratio","resolution"], kind: "video" },
     { id: "typesafe/jev-1.13", name: "Jev 1.13", kind: "systemone" },
   ],
-  serviceKinds: ["llm","embedding","tts","stt","imageToText","video","systemone","batch"],
+  serviceKinds: ["llm","embedding","tts","stt","imageToText","video","systemone","batch","rerank"],
+  rerankConfig: {
+    baseUrl: "https://openrouter.ai/api/v1/rerank",
+    authHeader: "bearer",
+    headers: { "HTTP-Referer": "https://endpoint-proxy.local", "X-Title": "Endpoint Proxy" },
+  },
   sttConfig: {
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     transcriptionUrl: "https://openrouter.ai/api/v1/audio/transcriptions",

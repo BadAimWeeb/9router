@@ -16,8 +16,11 @@ export default {
   authType: "apikey",
   serviceKinds: [
     "webSearch",
-    "webFetch"
+    "webFetch",
+    "parse"
   ],
+  models: [{ id: "parse", name: "Firecrawl Parse", kind: "parse" }],
+  parseConfig: { baseUrl: "https://api.firecrawl.dev/v2/parse", urlEndpoint: "https://api.firecrawl.dev/v2/scrape", authHeader: "bearer", timeoutMs: 120000 },
   searchConfig: {
     baseUrl: "https://api.firecrawl.dev/v2/search",
     method: "POST",

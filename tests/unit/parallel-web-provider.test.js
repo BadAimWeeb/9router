@@ -36,7 +36,7 @@ vi.mock("@/lib/db/repos/pricingRepo.js", () => ({ getUserPricing: async () => ({
 vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
 vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({
   getApiKeyByKey: async key => ({ key, quotaSetIds: ["web"], access: { restricted: true,
-    allow: key === "paid" ? ["parallel-api"] : key === "allowed" ? ["parallel"] : key === "decisions" ? ["parallel/web-decisions"] : [] } }),
+    allow: key === "paid" ? ["parallel-api"] : key === "allowed" ? ["parallel"] : key === "decisions" ? ["parallel/decisions-fast"] : [] } }),
 }));
 vi.mock("@/lib/db/repos/quotaUsageRepo.js", () => ({ checkModelBudget: fx.budget }));
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: fx.usage }));
@@ -336,7 +336,7 @@ describe("Parallel anonymous web tools", () => {
 });
 
 describe("Parallel Decisions", () => {
-  const model = "parallel/web-decisions";
+  const model = "parallel/decisions-fast";
   const predicate = { type: "noul", instructions: "Is this reserved?" };
   const body = { model, state: { domain: "example.com" }, questions: { reserved: predicate } };
   const run = (extra = {}, key = "decisions", signal) => decide(post("systemone", { ...body, ...extra }, key, signal));
@@ -344,7 +344,7 @@ describe("Parallel Decisions", () => {
   it("lists the built-in model only for permitted System One callers with or without connections", async () => {
     const list = async key => (await (await models(new Request("http://localhost/v1/models/systemone", { headers: headers(key) }),
       { params: Promise.resolve({ model: ["systemone"] }) })).json()).data;
-    const expected = [{ id: model, capabilities: { search: true, citations: true, tools: false } }];
+    const expected = [{ id: model, name: "Decisions Fast", capabilities: { search: true, citations: true, tools: false } }];
     expect(await list("decisions")).toMatchObject(expected);
     fx.connections.mockResolvedValue([{ id: "local", provider: "ollama-local", isActive: true }]);
     expect(await list("decisions")).toMatchObject(expected);
@@ -369,14 +369,14 @@ describe("Parallel Decisions", () => {
       } };
     fx.fetch.mockResolvedValueOnce(structured(data));
     const response = await run({ questions, advanced_settings, apiKey: "private", mode: "fast" });
-    expect(await response.json()).toEqual({ ...data, model: "web-decisions" });
+    expect(await response.json()).toEqual({ ...data, model: "decisions-fast" });
     const [endpoint, init] = fx.fetch.mock.calls[0];
     expect(endpoint).toBe("https://mcp.parallel.ai/mcp");
     expect(init.dispatcher.uri).toBe("http://office.example:8080");
     expect(new Headers(init.headers).has("authorization")).toBe(false);
     expect(JSON.parse(init.body).params.arguments).toEqual({ state: body.state, questions, advanced_settings });
     expect(JSON.parse(init.body).params.name).toBe("web_decisions");
-    expect(fx.usage.mock.calls[0][0]).toMatchObject({ provider: "parallel", model: "web-decisions", status: "success",
+    expect(fx.usage.mock.calls[0][0]).toMatchObject({ provider: "parallel", model: "decisions-fast", status: "success",
       tokens: { prompt_tokens: 35, completion_tokens: 0, cost: 0 } });
   });
 
@@ -393,7 +393,7 @@ describe("Parallel Decisions", () => {
     const map = (count, value) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`q${n}`, value]));
     const choice = n => ({ type: "choice", instructions: "Pick", criteria: map(n, "candidate") });
     const score = n => ({ type: "score", instructions: "Rate", criteria: Array(n).fill("level") });
-    const validate = questions => validateSystemonePayload({ ...body, questions }, "parallel", "web-decisions");
+    const validate = questions => validateSystemonePayload({ ...body, questions }, "parallel", "decisions-fast");
     expect(validate(map(100, predicate))).toBeNull();
     expect(validate({ a: choice(255), b: score(10), c: { ...predicate, criteria: { true: "yes", false: "no" } } })).toBeNull();
     for (const questions of [{}, map(101, predicate), { "bad name": predicate }, { a: choice(1) }, { a: choice(256) },

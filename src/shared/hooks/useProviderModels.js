@@ -42,7 +42,8 @@ export function useProviderModels(providerId, kind, customAlias) {
     const inferenceMedia = providerId === "inference-net" && (kind === "embedding" || kind === "systemone");
     // NanoGPT media lists are per kind (chat uses the default list).
     const nanoGptMedia = (providerId === "nanogpt" || providerId === "nanogpt-payg") && kind !== "llm" && kind !== "batch";
-    if (!inferenceMedia && !nanoGptMedia && !["cohere", "pollinations"].includes(providerId)) return;
+    const openRouterRerank = providerId === "openrouter" && kind === "rerank";
+    if (!inferenceMedia && !nanoGptMedia && !openRouterRerank && !["cohere", "pollinations"].includes(providerId)) return;
     let cancelled = false;
     (async () => {
       try {
@@ -51,7 +52,7 @@ export function useProviderModels(providerId, kind, customAlias) {
         const { connections = [] } = await response.json();
         const connection = connections.find((item) => item.provider === providerId && item.isActive !== false);
         if (!connection && providerId !== "pollinations") return;
-        const query = inferenceMedia || nanoGptMedia ? `?kind=${kind}` : "";
+        const query = inferenceMedia || nanoGptMedia || openRouterRerank ? `?kind=${kind}` : "";
         const responseModels = await fetch(`/api/providers/${connection?.id || providerId}/models${query}`, { cache: "no-store" });
         const data = await responseModels.json();
         if (!responseModels.ok || !Array.isArray(data.models)) throw new Error(data.error || "Failed to load model catalog");

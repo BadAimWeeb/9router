@@ -14,7 +14,9 @@ export function normalizeCohereModel(item) {
   const endpoints = Array.isArray(item.endpoints) ? item.endpoints : [];
   const kind = endpoints.includes("embed") ? "embedding"
     : endpoints.includes("chat") ? "llm"
-      : endpoints.some((endpoint) => ["transcribe", "audio.transcriptions", "audio/transcriptions"].includes(endpoint)) || id.startsWith("cohere-transcribe-") ? "stt" : null;
+      : endpoints.includes("rerank") ? "rerank"
+        : endpoints.includes("parse") || seed?.kind === "parse" ? "parse"
+          : endpoints.some((endpoint) => ["transcribe", "audio.transcriptions", "audio/transcriptions"].includes(endpoint)) || id.startsWith("cohere-transcribe-") ? "stt" : null;
   if (!kind) return null;
   const features = Array.isArray(item.features) ? item.features : [];
   const capabilities = { tools: false, vision: false, reasoning: false, ...seed?.capabilities };
@@ -47,7 +49,8 @@ export async function resolveCohereModels(credentials, { proxyOptions = {}, forc
   if (!forceRefresh && cached?.expiresAt > Date.now()) return cached;
   const models = new Map();
   const pageTokens = new Set();
-  let hasTranscriptionMetadata = false;
+  const reported = new Set();
+  const reportedKinds = new Set();
   let pageToken;
   do {
     const url = new URL(CATALOG_URL);
@@ -66,7 +69,8 @@ export async function resolveCohereModels(credentials, { proxyOptions = {}, forc
     if (!Array.isArray(data?.models)) throw new Error("Invalid Cohere model catalog response");
     for (const item of data.models) {
       const model = normalizeCohereModel(item);
-      if (model?.kind === "stt") hasTranscriptionMetadata = true;
+      if (typeof item?.name === "string") reported.add(item.name.trim());
+      if (model) reportedKinds.add(model.kind);
       if (model && model.trialEligible !== false) models.set(model.id, model);
     }
     pageToken = data.next_page_token;
@@ -75,10 +79,13 @@ export async function resolveCohereModels(credentials, { proxyOptions = {}, forc
     }
     if (pageToken) pageTokens.add(pageToken);
   } while (pageToken);
-  // ponytail: List Models' endpoint enum omits transcription; remove seeds when the catalog exposes STT.
-  if (models.size && !hasTranscriptionMetadata) {
+  // List Models has historically omitted service endpoints. Keep documented
+  // seeds for omitted kinds, but never restore a row the catalog explicitly excluded.
+  if (models.size) {
     for (const seed of cohere.models) {
+      if (reportedKinds.has(seed.kind) || reported.has(seed.id)) continue;
       if (seed.kind === "stt") models.set(seed.id, { ...seed, type: "stt", capabilities: { audioInput: true, tools: false } });
+      if (seed.kind === "parse") models.set(seed.id, { ...seed, type: "parse" });
     }
   }
   const entry = { models: [...models.values()], expiresAt: Date.now() + 5 * 60_000 };
