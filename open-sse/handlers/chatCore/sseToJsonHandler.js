@@ -12,6 +12,7 @@ import { responsesToolCalls } from "../../translator/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
 import { isResponsesPolicyError } from "../../utils/responsesStreamHelpers.js";
+import { upstreamCostOverride } from "../../utils/upstreamHeaders.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
@@ -176,6 +177,7 @@ export async function handleForcedSSEToJson(options) {
 }
 
 async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, appendLog, reqTag, log, promptRetentionContext }) {
+  const costOverride = upstreamCostOverride(provider, providerResponse.headers);
   const ctx = {
     provider, model, connectionId, promptRetentionContext, apiKey,
     request: extractRequestConfig(body, stream),
@@ -192,10 +194,10 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
       const jsonResponse = await convertResponsesStreamToJson(providerResponse.body);
       if (onRequestSuccess) await onRequestSuccess();
 
-      const usage = Object.keys(jsonResponse.usage || {}).length > 0
-        ? await resolveUsageCost(provider, model, jsonResponse.usage)
+      const usage = costOverride || Object.keys(jsonResponse.usage || {}).length > 0
+        ? await resolveUsageCost(provider, model, jsonResponse.usage, costOverride)
         : (jsonResponse.usage || {});
-      if (jsonResponse.usage) jsonResponse.usage = usage;
+      if (jsonResponse.usage || costOverride) jsonResponse.usage = usage;
       appendLog({ tokens: usage, status: "200 OK" });
       saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
@@ -325,8 +327,8 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
 
     if (onRequestSuccess) await onRequestSuccess();
 
-    const usage = Object.keys(parsed.usage || {}).length > 0
-      ? await resolveUsageCost(provider, model, parsed.usage)
+    const usage = costOverride || Object.keys(parsed.usage || {}).length > 0
+      ? await resolveUsageCost(provider, model, parsed.usage, costOverride)
       : (parsed.usage || {});
     appendLog({ tokens: usage, status: "200 OK" });
     saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });

@@ -6,7 +6,7 @@ import { toOpenAIUsage } from "../../translator/concerns/usage.js";
 import { ollamaBodyToOpenAI } from "../../translator/response/ollama-to-openai.js";
 import { addBufferToUsage, applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
 import { createErrorResult } from "../../utils/error.js";
-import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
+import { upstreamCostOverride, upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import { parseSSEToOpenAIResponse } from "./sseToJsonHandler.js";
 import { unwrapClineEnvelope } from "../../shared/clineEnvelope.js";
@@ -251,7 +251,8 @@ async function readNonStreamingResponse({ providerResponse, provider, model, sou
 
   const tokens = extractUsageFromResponse(responseBody);
   if (provider === "sail" && tokens) tokens.service_tier = responseBody.service_tier || sailForegroundTier(body);
-  const usage = await resolveUsageCost(provider, model, tokens);
+  const costOverride = upstreamCostOverride(provider, providerResponse.headers);
+  const usage = await resolveUsageCost(provider, model, tokens, costOverride);
   appendLog({ tokens: usage, status: "200 OK" });
   saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true });
   if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));

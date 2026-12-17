@@ -144,16 +144,16 @@ export function build(catalog, entries) {
         };
         if (Object.keys(limits).length) (providers[providerId] ||= {})[modelId] = limits;
       }
+      const pricing = toPricing(model?.cost);
+      if (pricing) {
+        for (const local of locals) prices[`${local}:${modelId}`] = pricing;
+        if (!locals.includes(providerId)) prices[`${providerId}:${modelId}`] = pricing;
+      }
       // One entry per provider+model: several upstream ids can normalize to the
       // same model (claude-opus-4-thinking:1024, :8192, :32768 …) and must not
       // stack their modalities.
       if (seen.has(id)) continue;
       seen.add(id);
-      const pricing = toPricing(model?.cost);
-      if (pricing) {
-        for (const local of locals) prices[`${local}:${id}`] = pricing;
-        if (!locals.includes(providerId)) prices[`${providerId}:${id}`] = pricing;
-      }
       const declared = {};
       for (const input of model?.modalities?.input || []) {
         const key = MODALITY_BY_INPUT[input];
