@@ -1,5 +1,6 @@
 // Embeddings provider adapter registry
 import createOpenAIEmbeddingAdapter from "./openai.js";
+import { deepRelayUpstreamId } from "../../config/connectionModelCatalog.js";
 import gemini from "./gemini.js";
 import github from "./github.js";
 import openaiCompatNode from "./openaiCompatNode.js";
@@ -16,7 +17,13 @@ const OPENAI_COMPAT_PROVIDERS = [
   "vercel-ai-gateway", "opencode-go", "opencode-zen",
 ];
 
+const deepRelay = createOpenAIEmbeddingAdapter("deeprelay");
+
 const ADAPTERS = {
+  deeprelay: {
+    ...deepRelay,
+    buildBody: (model, options) => deepRelay.buildBody(deepRelayUpstreamId(model), options),
+  },
   cohere,
   "inference-net": inferenceNet,
   pollinations,

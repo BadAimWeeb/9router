@@ -11,8 +11,7 @@
 // previous registry entry (pointed at that host) failed while a manual Anthropic-compatible
 // provider on api.deeprelay.ai worked with the same key.
 //
-// The live catalogue mixes chat, image, video and embedding models; only chat-capable ids are
-// seeded below (image/video/embedding ids return non-chat payloads on /chat/completions).
+// Media and embedding models come from the live catalog, not the offline chat seed.
 
 export default {
   id: "deeprelay",
@@ -72,6 +71,10 @@ export default {
     { id: "muse-glimmer-30b", name: "Muse Glimmer 30B" },
     { id: "gpt-oss-120b", name: "GPT-OSS 120B" },
   ],
+  serviceKinds: ["llm", "image", "video", "embedding"],
+  imageConfig: { baseUrl: "https://api.deeprelay.ai/v1/images/generations" },
+  videoConfig: { baseUrl: "https://api.deeprelay.ai/v1/videos" },
+  embeddingConfig: { baseUrl: "https://api.deeprelay.ai/v1/embeddings" },
   passthroughModels: true,
   features: {
     usage: true,

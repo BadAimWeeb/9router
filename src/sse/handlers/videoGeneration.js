@@ -15,11 +15,14 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
 import { extractUsageCost } from "open-sse/utils/usageTracking.js";
-import { ZEN, NANO_VIDEO, authorizeZenVideo, loadOwnedVideoJob, newNanoVideoJob, newZenVideoJob } from "./zenVideoJobs.js";
+import { ZEN, NANO_VIDEO, DEEPRELAY_VIDEO, authorizeZenVideo, loadOwnedVideoJob, newNanoVideoJob, newZenVideoJob, newDeepRelayVideoJob } from "./zenVideoJobs.js";
 import { asyncError, authenticateAsync, authorizeAsyncModel } from "../services/asyncProvider.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
+const OWNED_VIDEO_JOBS = new Map([
+  [ZEN, newZenVideoJob], [NANO_VIDEO, newNanoVideoJob], [DEEPRELAY_VIDEO, newDeepRelayVideoJob],
+]);
 
 // Bare models and unparsed multipart requests retain the original xAI default.
 const DEFAULT_VIDEO_PROVIDER = "xai";
@@ -159,11 +162,12 @@ export async function handleVideoCreate(request, action) {
 
   // Per-key access control: the routed provider/model must be listed. A body
   // we cannot read a model from (multipart) is denied for restricted keys.
+  const createOwnedJob = OWNED_VIDEO_JOBS.get(provider);
   const owner = provider === ZEN ? await authorizeZenVideo(request, action, model)
-    : provider === NANO_VIDEO ? await authenticateAsync(request) : null;
+    : createOwnedJob ? await authenticateAsync(request) : null;
   if (owner instanceof Response) return owner;
-  if (provider === NANO_VIDEO) {
-    if (action !== "generations") return asyncError(400, "NanoGPT supports video generations only.");
+  if (owner && provider !== ZEN) {
+    if (action !== "generations") return asyncError(400, `${provider === NANO_VIDEO ? "NanoGPT" : "DeepRelay"} supports video generations only.`);
     const denied = await authorizeAsyncModel(owner, provider, model);
     if (denied) return denied;
   }
@@ -232,7 +236,7 @@ export async function handleVideoCreate(request, action) {
     const result = await runVideoCreation({
       provider,
       action,
-      job: owner ? (provider === NANO_VIDEO ? newNanoVideoJob : newZenVideoJob)(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
+      job: owner ? createOwnedJob(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
       rawBody: forwardBody,
       contentType: bodyInfo.contentType || null,
       idempotencyKey,
@@ -289,7 +293,7 @@ export async function handleVideoGet(request, requestId, { content = false } = {
   const resource = owned ? await loadOwnedVideoJob(request, requestId, content) : null;
   if (resource instanceof Response) return resource;
   const provider = resource?.provider ?? await resolveGetProvider(request, preferredConnectionId);
-  if (!owned && (provider === ZEN || provider === NANO_VIDEO)) return errorResponse(404, "Video job not found.");
+  if (!owned && OWNED_VIDEO_JOBS.has(provider)) return errorResponse(404, "Video job not found.");
   const credentials = resource?.credentials || await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);
