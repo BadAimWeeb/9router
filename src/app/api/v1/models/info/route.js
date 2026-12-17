@@ -2,6 +2,7 @@ import { sailTierInfo } from "open-sse/config/sail.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 const KIND_ENDPOINT = {
   llm: "/v1/chat/completions",
@@ -101,12 +102,18 @@ export async function GET(request) {
     );
   }
   let info = lookup(id, kind);
-  if (!info && id.startsWith("inference-net/") && (!kind || kind === "systemone" || kind === "embedding")) {
+  const provider = id.split("/", 1)[0];
+  const nano = NANO_GPT_PROVIDERS.includes(provider);
+  if (!info && (nano || (provider === "inference-net" && (!kind || kind === "systemone" || kind === "embedding")))) {
     const { buildModelsList } = await import("../route.js");
     const { getKeyAccessContext, filterModelsListForKey } = await import("@/sse/services/keyAccess.js");
-    const models = await buildModelsList(kind ? [kind] : ["systemone", "embedding"]);
+    const kinds = kind ? [kind] : nano ? AI_PROVIDERS[provider].serviceKinds.filter(value => value !== "batch") : ["systemone", "embedding"];
+    const models = await buildModelsList(kinds);
     const match = models.find(model => model.id === id);
-    if (match) [info] = await filterModelsListForKey(await getKeyAccessContext(request), [match]);
+    if (match) {
+      [info] = await filterModelsListForKey(await getKeyAccessContext(request), [match]);
+      if (nano && info) info.endpoint = KIND_ENDPOINT[info.kind || "llm"];
+    }
   }
   if (!info) {
     return Response.json(

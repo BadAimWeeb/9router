@@ -124,7 +124,7 @@ it("offers only eligible, authorized provider-qualified IDs without upstream end
   owner = key("alice", { access: { restricted: true, allow: [OA_MODEL, OR_MODEL] } });
   fx.fetch.mockResolvedValueOnce(Response.json({ data: [{ id: ASTRA }, { id: "gpt-realtime" }, { id: "gpt-5.4" }] }));
   const response = await models(request("/batches/models"));
-  expect(await response.json()).toEqual({ object: "list", unavailable: ["sail", "inference-net"], data: [
+  expect(await response.json()).toEqual({ object: "list", unavailable: ["sail", "inference-net", "nanogpt-payg"], data: [
     { id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" },
     { id: OR_MODEL, name: HAIKU, provider: "openrouter" },
   ] });
@@ -134,7 +134,7 @@ it("offers only eligible, authorized provider-qualified IDs without upstream end
 it("keeps the available model pool when the other catalog fails", async () => {
   fx.fetch.mockResolvedValueOnce(Response.json({ data: [{ id: ASTRA }, { id: "gpt-realtime" }] }));
   fx.catalog.mockRejectedValueOnce(new Error("synthetic failure"));
-  expect(await (await models(request("/batches/models"))).json()).toEqual({ object: "list", unavailable: ["openrouter", "sail", "inference-net"], data: [{ id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" }] });
+  expect(await (await models(request("/batches/models"))).json()).toEqual({ object: "list", unavailable: ["openrouter", "sail", "inference-net", "nanogpt-payg"], data: [{ id: OA_MODEL, name: "GPT-6.3 Astra", provider: "openai" }] });
 });
 
 it.each([[OA_MODEL, OPENAI], [OR_MODEL, ROUTER]])("maps each input row to one provider row and creates exactly one upstream job for %s", async (model, root) => {

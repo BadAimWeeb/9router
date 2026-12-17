@@ -135,16 +135,18 @@ export function TtsExampleCard({ providerId, catalogModels }) {
     // use ttsConfig.models for model selector; voice is empty by default (backend uses provider default)
   }, [providerId]);
 
-  // Update voices when model changes (voicesPerModel providers)
+  const catalogVoices = config.voiceSource === "catalog" ? providerModels.find((row) => row.id === selectedModel)?.voices : null;
+  // Update voices when model changes (voicesPerModel providers).
   useEffect(() => {
     if (!config.voicesPerModel || !selectedModel) return;
-    const voices = getTtsVoicesForModel(providerId, selectedModel) || [];
+    const voices = config.voiceSource === "catalog" ? (catalogVoices || []).map(id => ({ id, name: id }))
+      : getTtsVoicesForModel(providerId, selectedModel) || [];
     setCountryVoices(voices);
     const defaultVoice = voices[0]?.id || config.defaultVoiceId || "";
     setSelectedVoice(defaultVoice);
     setSelectedVoiceName(voices[0]?.name || defaultVoice);
     if (config.hasVoiceIdInput) setVoiceId(defaultVoice);
-  }, [config, providerId, selectedModel]);
+  }, [catalogVoices, config, providerId, selectedModel]);
 
   useEffect(() => () => {
     if (audioUrl?.startsWith("blob:")) URL.revokeObjectURL(audioUrl);
@@ -221,7 +223,7 @@ export function TtsExampleCard({ providerId, catalogModels }) {
       const voice = activeVoiceId.trim();
       return `${providerAlias}/${model}${voice && voice !== "default" ? `/${voice}` : ""}`;
     }
-    if (["openrouter", "codex", "pollinations", "opencode-zen"].includes(providerId) && selectedModel) return `${providerAlias}/${selectedModel}`;
+    if (["openrouter", "codex", "pollinations", "opencode-zen", "nanogpt-payg"].includes(providerId) && selectedModel) return `${providerAlias}/${selectedModel}`;
     if (config.hasModelSelector && selectedModel && activeVoiceId) return `${providerAlias}/${selectedModel}/${activeVoiceId}`;
     if (config.hasModelSelector && selectedModel) return `${providerAlias}/${selectedModel}`;
     if (activeVoiceId) return `${providerAlias}/${activeVoiceId}`;
@@ -231,9 +233,9 @@ export function TtsExampleCard({ providerId, catalogModels }) {
   const ttsBody = (() => {
     const b = { model: modelFull, input };
     if (providerId === "openrouter") b.voice = activeVoiceId || "alloy";
-    if (["codex", "pollinations", "opencode-zen"].includes(providerId) && activeVoiceId) b.voice = activeVoiceId;
+    if (["codex", "pollinations", "opencode-zen", "nanogpt-payg"].includes(providerId) && activeVoiceId) b.voice = activeVoiceId;
     if (config.hasLanguageHint && languageHint) b.language = languageHint;
-    if (config.hasStyleInput && style.trim()) b[providerId === "opencode-zen" ? "instructions" : "style"] = style.trim();
+    if (config.hasStyleInput && style.trim()) b[["opencode-zen", "nanogpt-payg"].includes(providerId) ? "instructions" : "style"] = style.trim();
     if (responseFormat && responseFormat !== "json" && responseFormat !== "mp3") {
       b.response_format = responseFormat;
     }

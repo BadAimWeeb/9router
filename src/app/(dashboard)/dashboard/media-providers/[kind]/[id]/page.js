@@ -211,13 +211,14 @@ export default function MediaProviderDetailPage() {
             <dt className="text-text-muted">Endpoint</dt><dd><code className="break-all">{realtimeEndpoint || kindConfig.endpoint.path}</code></dd>
           </dl>
         </Card>
-      ) : kind !== "batch" && !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.systemoneConfig || provider.videoConfig || provider.searchViaChat) && (
+      ) : kind !== "batch" && !isCustom && (provider.searchConfig || provider.fetchConfig || provider.ttsConfig || provider.sttConfig || provider.embeddingConfig || provider.imageConfig || provider.systemoneConfig || provider.videoConfig || provider.searchViaChat) && (
         <ProviderInfoCard
           config={
             kind === "webFetch" ? provider.fetchConfig
               : kind === "tts" ? provider.ttsConfig
               : kind === "stt" ? provider.sttConfig
               : kind === "embedding" ? provider.embeddingConfig
+              : kind === "image" ? provider.imageConfig
               : kind === "systemone" ? provider.systemoneConfig
               : kind === "video" ? provider.videoConfig
               : provider.searchConfig || { mode: "chat-completions", defaultModel: provider.searchViaChat?.defaultModel, pricingUrl: provider.searchViaChat?.pricingUrl, freeTier: provider.searchViaChat?.freeTier }

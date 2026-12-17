@@ -25,6 +25,24 @@ export async function GET(request) {
     const provider = searchParams.get("provider");
     const lang = searchParams.get("lang");
 
+    if (provider === "nanogpt-payg") {
+      const { resolveNanoGptMediaModels } = await import("open-sse/services/nanogptModels.js");
+      let catalog;
+      try {
+        catalog = await resolveNanoGptMediaModels(provider, "tts");
+      } catch {
+        return Response.json(
+          { error: { message: "Could not load the NanoGPT speech catalog", type: "server_error" } },
+          { status: 502, headers: { "Access-Control-Allow-Origin": "*" } },
+        );
+      }
+      const alias = AI_PROVIDERS[provider]?.alias || provider;
+      const data = catalog.models.flatMap((m) => (m.voices || []).map((voiceId) => ({
+        id: voiceId, name: voiceId, lang: "", gender: "", model: `${alias}/${m.id}`,
+      })));
+      return Response.json({ object: "list", data }, { headers: { "Access-Control-Allow-Origin": "*" } });
+    }
+
     if (!provider || !PROVIDER_API[provider]) {
       return Response.json(
         { error: { message: `provider must be one of: ${Object.keys(PROVIDER_API).join(", ")}`, type: "invalid_request_error" } },

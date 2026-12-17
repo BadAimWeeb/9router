@@ -19,12 +19,15 @@ import grokWeb from "./grok-web.js";
 import veoAiFreeWeb from "./veoaifree-web.js";
 import ucWeb from "./uc-web.js";
 import pollinations from "./pollinations.js";
+import createNanoGptImageAdapter from "./nanogpt.js";
 
 const ADAPTERS = {
   pollinations,
   openai: createOpenAIAdapter("openai"),
   minimax: createOpenAIAdapter("minimax"),
   openrouter: createOpenAIAdapter("openrouter"),
+  nanogpt: createNanoGptImageAdapter("nanogpt"),
+  "nanogpt-payg": createNanoGptImageAdapter("nanogpt-payg"),
   recraft: createOpenAIAdapter("recraft"),
   "vercel-ai-gateway": createOpenAIAdapter("vercel-ai-gateway"),
   xai: createOpenAIAdapter("xai"),

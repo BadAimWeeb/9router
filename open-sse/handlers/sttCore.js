@@ -366,14 +366,213 @@ async function transcribeOpenAICompatible(cfg, file, model, token, formData, onU
   return { success: true, response: new Response(txt, { status: 200, headers: { "Content-Type": ct, "Access-Control-Allow-Origin": "*" } }) };
 }
 
-function jsonResponse(obj) {
+function jsonResponse(obj, status = 200) {
   return {
     success: true,
     response: new Response(JSON.stringify(obj), {
-      status: 200,
+      status,
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
     }),
   };
+}
+
+// ── NanoGPT Pay-As-You-Go transcription ────────────────────────
+// Sync responses carry {text, language, duration}; async models answer 202
+// with {status:"pending", run_id} and are polled through POST statusUrl.
+const NANOGPT_STT_MAX_WAIT_MS = 120_000;
+const NANOGPT_STT_MIN_DELAY_MS = 3_000;
+const NANOGPT_STT_MAX_DELAY_MS = 30_000;
+
+const finiteNumber = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(Object.assign(new Error("Transcription cancelled"), { status: 504 }));
+    const timer = setTimeout(() => { cleanup(); resolve(); }, ms);
+    const onAbort = () => { cleanup(); reject(Object.assign(new Error("Transcription cancelled"), { status: 504 })); };
+    const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function secondsToMs(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : null;
+}
+
+function nanoSttResult(text, language, duration) {
+  const body = { text };
+  if (typeof language === "string" && language) body.language = language;
+  if (finiteNumber(duration) !== undefined) body.duration = duration;
+  return jsonResponse(body);
+}
+
+function nanoPendingResult(runId, requestId) {
+  const body = { status: "pending", run_id: runId };
+  if (requestId) body.request_id = requestId;
+  return jsonResponse(body, 202);
+}
+
+// Upstream cost wins when present; otherwise use the catalog's per-minute
+// price and the duration the response reports.
+function emitNanoSttUsage(onUsage, entry, data, duration) {
+  if (!onUsage) return;
+  const meta = data?.metadata;
+  const cost = meta && finiteNumber(meta.cost) !== undefined && (!meta.currency || meta.currency === "USD")
+    ? finiteNumber(meta.cost) : null;
+  if (cost !== null) {
+    onUsage({ cost, cost_source: "upstream" });
+    return;
+  }
+  const pricing = entry?.listedPricing;
+  if (pricing?.currency !== "USD" || finiteNumber(pricing.per_minute) === undefined) return;
+  if (finiteNumber(duration) === undefined) return;
+  onUsage({ cost: pricing.per_minute * duration / 60, cost_source: "estimate" });
+}
+
+async function pollNanoGptStatus(cfg, { runId, requestId, auth, entry, language, initialDelayMs, onUsage, signal, proxyOptions }) {
+  if (!cfg.statusUrl) return nanoPendingResult(runId, requestId);
+  const deadline = Date.now() + NANOGPT_STT_MAX_WAIT_MS;
+  const timeout = AbortSignal.timeout(NANOGPT_STT_MAX_WAIT_MS);
+  const pollSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let delayMs = initialDelayMs ?? NANOGPT_STT_MIN_DELAY_MS;
+  while (delayMs < deadline - Date.now()) {
+    try {
+      await wait(delayMs, pollSignal);
+    } catch {
+      if (signal?.aborted) return createErrorResult(504, "Transcription cancelled");
+      break;
+    }
+
+    let response;
+    try {
+      response = await proxyAwareFetch(cfg.statusUrl, {
+        method: "POST",
+        headers: {
+          ...auth,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ runId }),
+        cache: "no-store", redirect: "error", signal: pollSignal,
+      }, proxyOptions);
+    } catch {
+      if (signal?.aborted) return createErrorResult(504, "Transcription cancelled");
+      if (timeout.aborted) break;
+      delayMs = Math.min(NANOGPT_STT_MAX_DELAY_MS, delayMs * 2);
+      continue;
+    }
+
+    if (response.status === 503) {
+      await response.body?.cancel();
+      const retry = secondsToMs(response.headers.get("retry-after"));
+      delayMs = retry ?? delayMs;
+      continue;
+    }
+    if (!response.ok) return await upstreamError(response);
+
+    let body;
+    try { body = await response.json(); } catch { return createErrorResult(502, "NanoGPT returned an invalid transcription status response."); }
+    const state = String(body?.data?.status ?? body?.status ?? "").toLowerCase();
+    const metadata = body?.metadata || body?.data?.metadata || {};
+
+    if (["completed", "complete", "succeeded", "success"].includes(state)) {
+      const text = body?.transcription ?? body?.data?.transcription ?? body?.text ?? body?.data?.text;
+      if (typeof text !== "string") return createErrorResult(502, "NanoGPT returned a completed transcription without text.");
+      const lang = typeof metadata.language === "string" ? metadata.language
+        : typeof body?.language === "string" ? body.language : language;
+      const duration = finiteNumber(metadata.actualDuration) ?? finiteNumber(metadata.chargedDuration)
+        ?? finiteNumber(metadata.duration) ?? finiteNumber(body?.duration);
+      emitNanoSttUsage(onUsage, entry, { metadata }, duration);
+      return nanoSttResult(text, lang, duration);
+    }
+    if (["failed", "error", "cancelled", "canceled"].includes(state)) {
+      const message = body?.data?.error || body?.error || metadata.error || `NanoGPT transcription ${state}.`;
+      return createErrorResult(502, typeof message === "string" ? message : JSON.stringify(message));
+    }
+
+    const pollAfter = secondsToMs(response.headers.get("x-poll-after"));
+    delayMs = Math.min(NANOGPT_STT_MAX_DELAY_MS, Math.max(NANOGPT_STT_MIN_DELAY_MS, pollAfter ?? delayMs * 2));
+  }
+  return nanoPendingResult(runId, requestId);
+}
+
+export function pollNanoGptTranscription({ sttConfig, runId, credentials, entry, language, signal, proxyOptions, onUsage }) {
+  const auth = { Authorization: `Bearer ${credentials.apiKey}`, "X-Billing-Mode": "paygo" };
+  return pollNanoGptStatus(sttConfig, { runId, auth, entry, language, signal, proxyOptions, onUsage, initialDelayMs: 0 });
+}
+
+async function transcribeNanoGpt(cfg, file, model, token, formData, onUsage, signal, proxyOptions, registerPending) {
+  if (typeof file.arrayBuffer !== "function" || !file.size) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Expected a non-empty audio file");
+  }
+  const [{ resolveNanoGptMediaModels }, { validateNanoGptKey }] = await Promise.all([
+    import("../services/nanogptModels.js"),
+    import("../services/usage/nanogpt.js"),
+  ]);
+
+  let catalog;
+  try {
+    catalog = await resolveNanoGptMediaModels("nanogpt-payg", "stt", { proxyOptions });
+  } catch {
+    return createErrorResult(HTTP_STATUS.SERVICE_UNAVAILABLE, "Could not verify NanoGPT transcription model availability. No transcription request was sent.");
+  }
+  const entry = catalog.models.find((item) => item.id === model);
+  if (!entry) {
+    return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Model is not in the NanoGPT Pay-As-You-Go transcription catalog.");
+  }
+  await validateNanoGptKey("nanogpt-payg", token, proxyOptions, { model, signal });
+
+  const auth = { Authorization: `Bearer ${token}`, "X-Billing-Mode": "paygo" };
+  const languageRaw = formData.get("language");
+  const language = typeof languageRaw === "string" && languageRaw.trim() ? languageRaw.trim() : undefined;
+
+  const fd = new FormData();
+  fd.append("model", model);
+  if (language) fd.append("language", language);
+  fd.append("file", file, file.name || "audio.wav");
+
+  let response;
+  try {
+    response = await proxyAwareFetch(cfg.baseUrl, {
+      method: "POST",
+      headers: { ...auth, Accept: "application/json" },
+      body: fd,
+      redirect: "error",
+      noReplay: true,
+      signal,
+    }, proxyOptions);
+  } catch {
+    if (signal?.aborted) return createErrorResult(504, "Transcription cancelled");
+    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "NanoGPT transcription endpoint unavailable");
+  }
+  if (!response.ok) return await upstreamError(response);
+
+  const raw = await response.text();
+  let data;
+  try { data = JSON.parse(raw); } catch { data = null; }
+
+  if (response.status === 202) {
+    const runId = data?.run_id ?? data?.runId;
+    if (typeof runId !== "string" || !runId) {
+      return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "NanoGPT returned an async transcription without a run_id.");
+    }
+    const requestId = typeof data?.request_id === "string" ? data.request_id : undefined;
+    const pollAfter = secondsToMs(response.headers.get("x-poll-after"));
+    const initialDelayMs = pollAfter === null ? undefined
+      : Math.min(NANOGPT_STT_MAX_DELAY_MS, Math.max(NANOGPT_STT_MIN_DELAY_MS, pollAfter));
+    const result = await pollNanoGptStatus(cfg, { runId, requestId, auth, entry, language, initialDelayMs, onUsage, signal, proxyOptions });
+    if (result.response.status !== 202 || !registerPending) return result;
+    const id = await registerPending(runId, { model, language, listedPricing: entry.listedPricing });
+    return { ...nanoPendingResult(id, id), usagePending: true };
+  }
+  if (typeof data?.text !== "string") {
+    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "NanoGPT returned an invalid transcription response.");
+  }
+
+  const duration = finiteNumber(data.duration) ?? finiteNumber(data.metadata?.actualDuration);
+  emitNanoSttUsage(onUsage, entry, data, duration);
+  return nanoSttResult(data.text, typeof data.language === "string" ? data.language : language, duration);
 }
 
 // Model-level transport marker (registry models[].transport, e.g. the Gemini
@@ -395,7 +594,7 @@ function resolveModelTransport(provider, model) {
  * it in the app layer; built-ins fall back to the registry entry marker).
  * @returns {Promise<{success, response, status?, error?}>}
  */
-export async function handleSttCore({ provider, model, formData, credentials, sttConfig, transport, signal, proxyOptions, onUsage }) {
+export async function handleSttCore({ provider, model, formData, credentials, sttConfig, transport, signal, proxyOptions, onUsage, registerPending }) {
   const file = formData.get("file");
   if (!file) return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: file");
 
@@ -417,7 +616,7 @@ export async function handleSttCore({ provider, model, formData, credentials, st
   // sets it, so cloud providers are untouched. Mirrors the custom embedding
   // providers, which already resolve baseUrl the same way.
   const overrideUrl = credentials?.providerSpecificData?.baseUrl;
-  if (overrideUrl && provider !== "openrouter" && provider !== "opencode-zen") cfg = { ...cfg, baseUrl: String(overrideUrl).replace(/\/+$/, "") };
+  if (overrideUrl && !["openrouter", "opencode-zen", "nanogpt-payg"].includes(provider)) cfg = { ...cfg, baseUrl: String(overrideUrl).replace(/\/+$/, "") };
 
   const token = cfg.authType === "none" ? null : (credentials?.apiKey || credentials?.accessToken);
   if (cfg.authType !== "none" && !token) {
@@ -429,6 +628,9 @@ export async function handleSttCore({ provider, model, formData, credentials, st
   const marker = (typeof transport === "string" && transport.trim()) ? transport.trim() : resolveModelTransport(provider, model);
 
   try {
+    if (provider === "nanogpt-payg") {
+      return await transcribeNanoGpt(cfg, file, model, token, formData, onUsage, signal, proxyOptions, registerPending);
+    }
     if (provider === "opencode-zen") {
       return await transcribeOpenAICompatible(cfg, file, model, token, formData, onUsage, signal, proxyOptions);
     }

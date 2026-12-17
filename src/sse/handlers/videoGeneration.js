@@ -14,7 +14,9 @@ import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
-import { ZEN, authorizeZenVideo, loadZenVideoJob, newZenVideoJob } from "./zenVideoJobs.js";
+import { extractUsageCost } from "open-sse/utils/usageTracking.js";
+import { ZEN, NANO_VIDEO, authorizeZenVideo, loadOwnedVideoJob, newNanoVideoJob, newZenVideoJob } from "./zenVideoJobs.js";
+import { asyncError, authenticateAsync, authorizeAsyncModel } from "../services/asyncProvider.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
@@ -121,12 +123,14 @@ async function runVideoCreation(options, { model, connectionId, apiKey, endpoint
         for (const key of ["prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
           if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) tokens[key] = usage[key];
         }
+        // Per-video providers (NanoGPT) report a charge instead of tokens.
+        Object.assign(tokens, extractUsageCost(usage));
       },
     });
     success = result.success;
     return result;
   } finally {
-    // Console only reports the bill on a settled poll. Record submission
+    // Owned jobs report their cost on a settled poll. Record submission
     // errors here, but never double-count accepted jobs as zero-cost calls.
     if (!options.job || !success) {
       await saveRequestUsage({
@@ -155,8 +159,14 @@ export async function handleVideoCreate(request, action) {
 
   // Per-key access control: the routed provider/model must be listed. A body
   // we cannot read a model from (multipart) is denied for restricted keys.
-  const owner = provider === ZEN ? await authorizeZenVideo(request, action, model) : null;
+  const owner = provider === ZEN ? await authorizeZenVideo(request, action, model)
+    : provider === NANO_VIDEO ? await authenticateAsync(request) : null;
   if (owner instanceof Response) return owner;
+  if (provider === NANO_VIDEO) {
+    if (action !== "generations") return asyncError(400, "NanoGPT supports video generations only.");
+    const denied = await authorizeAsyncModel(owner, provider, model);
+    if (denied) return denied;
+  }
   if (!owner) {
     const keyAccessDenied = await enforceKeyAccessResolved(
       await getKeyAccessContext(request), bodyInfo.parsed?.model ? String(bodyInfo.parsed.model) : "", provider, model
@@ -222,7 +232,7 @@ export async function handleVideoCreate(request, action) {
     const result = await runVideoCreation({
       provider,
       action,
-      job: owner ? newZenVideoJob(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
+      job: owner ? (provider === NANO_VIDEO ? newNanoVideoJob : newZenVideoJob)(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
       rawBody: forwardBody,
       contentType: bodyInfo.contentType || null,
       idempotencyKey,
@@ -276,10 +286,10 @@ export async function handleVideoGet(request, requestId, { content = false } = {
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const provider = owned ? ZEN : await resolveGetProvider(request, preferredConnectionId);
-  if (provider === ZEN && !owned) return errorResponse(404, "Video job not found.");
-  const resource = owned ? await loadZenVideoJob(request, requestId, content) : null;
+  const resource = owned ? await loadOwnedVideoJob(request, requestId, content) : null;
   if (resource instanceof Response) return resource;
+  const provider = resource?.provider ?? await resolveGetProvider(request, preferredConnectionId);
+  if (!owned && (provider === ZEN || provider === NANO_VIDEO)) return errorResponse(404, "Video job not found.");
   const credentials = resource?.credentials || await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);

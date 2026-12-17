@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
-const PREFIX = { response: "resp_9r_", batch: "batch_9r_", file: "file-9r-", video: "video_9r_" };
+const PREFIX = { response: "resp_9r_", batch: "batch_9r_", file: "file-9r-", video: "video_9r_", transcription: "stt_9r_" };
 
 function decode(row) {
   return row && { ...row, metadata: parseJson(row.metadata, {}) };

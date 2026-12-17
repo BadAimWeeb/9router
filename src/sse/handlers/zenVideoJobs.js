@@ -7,6 +7,7 @@ import { canonicalizeUsage } from "open-sse/utils/usageTracking.js";
 import { videoConfig } from "open-sse/providers/zenVideo.js";
 
 export const ZEN = "opencode-zen";
+export const NANO_VIDEO = "nanogpt-payg";
 
 export async function authorizeZenVideo(request, action, model) {
   const auth = await authenticateAsync(request);
@@ -30,6 +31,18 @@ export function newZenVideoJob(auth, credentials, body) {
   };
 }
 
+export function newNanoVideoJob(auth, credentials, body) {
+  const { model } = body;
+  return {
+    body, model,
+    async register(upstreamId, usage) {
+      const connection = { ...credentials, provider: NANO_VIDEO, id: credentials.connectionId };
+      const row = await saveAsyncResource(auth, "video", connection, upstreamId, { model, usage });
+      return row.id;
+    },
+  };
+}
+
 function billedTokens(usage) {
   // Omni excludes thoughts from total_output_tokens. The Console-level
   // usage.opencode.tokens block is always zero for video jobs.
@@ -45,14 +58,15 @@ function billedTokens(usage) {
   return canonicalizeUsage(usage) || {};
 }
 
-export async function loadZenVideoJob(request, id, content) {
+export async function loadOwnedVideoJob(request, id, content) {
   const auth = await authenticateAsync(request);
   if (auth instanceof Response) return auth;
   const row = await loadAsyncResource(auth, "video", id);
   if (row instanceof Response) return row;
   const { model } = row.metadata;
-  if (row.provider !== ZEN || !Object.hasOwn(videoConfig.families, model)) return asyncError(404, "Video job not found.");
-  const denied = await enforceKeyAccessResolved(auth.access, null, ZEN, model, { quiet: true });
+  const { provider } = row;
+  if (provider !== NANO_VIDEO && (provider !== ZEN || !Object.hasOwn(videoConfig.families, model))) return asyncError(404, "Video job not found.");
+  const denied = await enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
   if (denied) return denied;
   const pin = request.headers.get("x-connection-id");
   if (pin && pin !== row.connectionId) return asyncError(409, "Video job belongs to another connection.");
@@ -77,11 +91,11 @@ export async function loadZenVideoJob(request, id, content) {
     async settle(result) {
       const success = result.status === "completed";
       await saveRequestUsage({
-        apiKey: auth.key.key, provider: ZEN, model, connectionId: row.connectionId, endpoint: "/v1/videos/generations",
-        tokens: success ? billedTokens(result.usage) : {}, status: success ? "success" : "error",
+        apiKey: auth.key.key, provider, model, connectionId: row.connectionId, endpoint: "/v1/videos/generations",
+        tokens: success ? billedTokens(result.usage ?? row.metadata.usage) : {}, status: success ? "success" : "error",
         requestId: `async:${id}`, asyncReceipt: success ? id : `${id}:failed`,
       });
     },
   };
-  return { credentials, job };
+  return { provider, credentials, job };
 }

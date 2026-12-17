@@ -46,7 +46,7 @@ function meterAudioEvents(response, onUsage, save) {
 }
 
 // One row per routed core invocation, including account/credential retries.
-export async function runSpeechInference(core, options, { apiKey, endpoint }) {
+export async function runSpeechInference(core, options, { apiKey, endpoint, asyncReceipt }) {
   const startedAt = Date.now();
   const requestId = randomUUID();
   const tokens = {};
@@ -54,7 +54,7 @@ export async function runSpeechInference(core, options, { apiKey, endpoint }) {
     if (!usage || usage.estimated === true) return;
     if (usage.cost !== undefined) {
       const cost = extractUsageCost(usage);
-      if (cost.cost_source === "upstream" && usage.opencode?.estimated !== true) Object.assign(tokens, cost);
+      if (usage.opencode?.estimated !== true) Object.assign(tokens, cost);
     }
     for (const key of ["prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
       if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) tokens[key] = usage[key];
@@ -76,7 +76,8 @@ export async function runSpeechInference(core, options, { apiKey, endpoint }) {
     connectionId: options.credentials?.connectionId || undefined,
     apiKey: apiKey || undefined,
     endpoint,
-    requestId,
+    requestId: asyncReceipt ? `async:${asyncReceipt}` : requestId,
+    ...(asyncReceipt && { asyncReceipt }),
     timestamp: new Date(startedAt).toISOString(),
     latencyMs: Date.now() - startedAt,
     tokens,
@@ -93,6 +94,6 @@ export async function runSpeechInference(core, options, { apiKey, endpoint }) {
     }
     return result;
   } finally {
-    if (!deferred) await save(result?.success);
+    if (!deferred && !result?.usagePending && (!asyncReceipt || result?.success)) await save(result?.success);
   }
 }

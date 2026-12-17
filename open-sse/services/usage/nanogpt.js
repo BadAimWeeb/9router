@@ -25,34 +25,34 @@ async function readAccount(url, apiKey, proxyOptions, signal, method = "GET") {
   return response.json();
 }
 
+function usageWindow(limit, window, unit) {
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  if (window?.degraded || !Number.isFinite(window?.used) || window.used < 0) return { degraded: true };
+  const available = Math.max(0, limit - window.used);
+  const remaining = Number.isFinite(window.remaining) ? Math.max(0, Math.min(available, window.remaining)) : available;
+  return {
+    used: window.used, total: limit, remaining,
+    remainingPercentage: Math.round(remaining / limit * 100),
+    resetAt: parseResetTime(window.resetAt),
+    unit, unlimited: false,
+  };
+}
+
 async function subscription(apiKey, proxyOptions, signal) {
   const data = await readAccount(config.usage.url, apiKey, proxyOptions, signal);
   if (data?.active !== true || data.state === "inactive") fail("An active NanoGPT subscription is required.", 403);
-  // The API reports a limit, not a plan identifier. Never substitute a presumed
-  // 60M balance for a missing limit, or count raw chat tokens (some cost 2x).
-  const total = data.limits?.weeklyInputTokens;
-  if (!Number.isFinite(total) || total <= 0) fail("NanoGPT did not report a weekly input-token allowance.");
-  const weekly = data.weeklyInputTokens;
-  if (weekly?.degraded || !Number.isFinite(weekly?.used) || weekly.used < 0) {
-    fail("NanoGPT weekly input-token usage is temporarily unavailable.");
-  }
-  const available = Math.max(0, total - weekly.used);
-  const remaining = Number.isFinite(weekly.remaining) ? Math.max(0, Math.min(available, weekly.remaining)) : available;
   return {
     routing: data.routing,
-    quota: {
-      used: weekly.used, total, remaining,
-      remainingPercentage: Math.round(remaining / total * 100),
-      resetAt: parseResetTime(weekly.resetAt),
-      unit: "input-token units", unlimited: false,
-    },
+    images: usageWindow(data.limits?.dailyImages, data.dailyImages, "images"),
+    quota: usageWindow(data.limits?.weeklyInputTokens, data.weeklyInputTokens, "input-token units"),
   };
 }
 
 // The subscription URL filters models but doesn't enforce billing. Verify the
 // key's server-side billing restriction on each dispatch, including saved keys
 // edited outside the dashboard. A routing recommendation alone isn't proof.
-export async function validateNanoGptKey(provider, apiKey, proxyOptions = null, { signal, model } = {}) {
+// `media: "image"` checks the daily image allowance instead of weekly tokens.
+export async function validateNanoGptKey(provider, apiKey, proxyOptions = null, { signal, model, media, count = 1 } = {}) {
   const paid = provider === "nanogpt-payg";
   const [key, coverage] = await Promise.all([
     readAccount(PROVIDERS[provider].validateUrl, apiKey, proxyOptions, signal),
@@ -69,12 +69,19 @@ export async function validateNanoGptKey(provider, apiKey, proxyOptions = null, 
   } else if (billing?.effective_billing_mode !== "subscription_only") {
     fail("Set this NanoGPT API key’s Billing mode to Subscription only. For balance billing, use NanoGPT Pay-As-You-Go instead.", 403);
   }
+  if (!paid && media !== "image") checkWeeklyUsage(coverage.quota);
   if (!model) return;
   if (key.allowedModelsMode === "custom" && key.allowedModels?.[model] !== true) {
     fail("This model is not enabled for the NanoGPT API key.", 403);
   }
   if (paid) return;
-  const { quota, routing } = coverage;
+  const { quota, routing, images } = coverage;
+  if (media === "image") {
+    if (!images) fail("This NanoGPT Pro plan has no daily image allowance. Use NanoGPT Pay-As-You-Go for images.", 403);
+    if (images.degraded) fail("NanoGPT daily image usage is temporarily unavailable.");
+    if (images.remaining < count) fail("NanoGPT daily image allowance exhausted. Balance fallback is disabled.", 429);
+    return;
+  }
   if (!quota.remaining || routing?.subscriptionQuotaAvailable === false) {
     fail("NanoGPT subscription quota exhausted. Balance fallback is disabled.", 429);
   }
@@ -83,10 +90,19 @@ export async function validateNanoGptKey(provider, apiKey, proxyOptions = null, 
   }
 }
 
+function checkWeeklyUsage(quota) {
+  if (!quota) fail("NanoGPT did not report a weekly input-token allowance.");
+  if (quota.degraded) fail("NanoGPT weekly input-token usage is temporarily unavailable.");
+}
+
 export async function getNanoGptUsage(apiKey, proxyOptions) {
   try {
-    const { quota } = await subscription(apiKey, proxyOptions);
-    return { plan, quotas: { Weekly: quota } };
+    const { quota, images } = await subscription(apiKey, proxyOptions);
+    const quotas = {};
+    if (quota && !quota.degraded) quotas.Weekly = quota;
+    if (images && !images.degraded) quotas["Daily images"] = images;
+    if (!Object.keys(quotas).length) checkWeeklyUsage(quota);
+    return { plan, quotas };
   } catch (error) {
     return { plan, message: error.status ? error.message : "Unable to retrieve NanoGPT subscription usage." };
   }

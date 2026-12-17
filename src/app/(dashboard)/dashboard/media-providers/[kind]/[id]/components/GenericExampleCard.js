@@ -58,7 +58,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
     ...KIND_EXAMPLE_CONFIG.systemone,
     defaultResponse: "Run the request to see your model's answers and input token usage. Decisions generate no output tokens.",
   } : KIND_EXAMPLE_CONFIG[kind];
-  const zenVideo = providerId === "opencode-zen" && kind === "video";
+  const asyncVideo = kind === "video" && ["opencode-zen", "nanogpt-payg"].includes(providerId);
   const safeExConfig = exConfig || {};
   const formats = kind === "webFetch" ? AI_PROVIDERS[providerId]?.fetchConfig?.formats : null;
   const hasFormats = Array.isArray(formats) && formats.length > 0;
@@ -143,11 +143,14 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
   const refImagePreviewSrc = toImagePreviewSrc(effectiveRefImage);
   const maskImagePreviewSrc = toImagePreviewSrc(effectiveMaskImage);
 
-  const supportedFields = !needsModel || allowManualModel ? extraFields : extraFields.filter((field) => selectedModelObj?.params?.includes(field.key));
+  const supportedFields = (!needsModel || allowManualModel ? extraFields : extraFields.filter((field) => selectedModelObj?.params?.includes(field.key)))
+    .map(field => kind === "image" && field.key === "size" && selectedModelObj?.sizes?.length
+      ? { ...field, options: ["", ...selectedModelObj.sizes], default: "" } : field);
   const extraBodyFromFields = {};
   for (const field of supportedFields) {
     let value = extraValues[field.key];
     if (field.key === "format" && hasFormats && !formats.includes(value)) value = field.default;
+    if (field.key === "size" && selectedModelObj?.sizes?.length && !field.options.includes(value)) value = field.default;
     if (value !== "" && value != null && !Number.isNaN(value)) extraBodyFromFields[field.key] = value;
   }
   const isFieldsShape = selectedModelObj?.payloadShape === "fields";
@@ -165,7 +168,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
     questions: { is_urgent: { type: "noul", instructions: question.trim() || "Does this request require urgent attention?" } },
   }) : {};
   const parallelRequest = parallelSearch ? parallelSearchRequest(search, extraValues, input) : null;
-  const canRun = modelFull && !parallelRequest?.error && (parallelRequest?.body?.search_type === "vertical" || input.trim());
+  const canRun = modelFull && !parallelRequest?.error && (!selectedModelObj?.requiresImage || extraBodyFromFields.image) && (parallelRequest?.body?.search_type === "vertical" || input.trim());
   const changeSearch = (patch) => {
     if (patch.search_type && patch.search_type !== extraValues.search_type) {
       setResult(null);
@@ -188,7 +191,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
   const useStreaming = kind === "image" && providerId === "codex" && !wantBinary;
   const apiPathWithQuery = `${apiPath}${wantBinary ? "?response_format=binary" : ""}`;
   const headersPreview = `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${curlKey}"${pinnedConnectionId ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId}"` : ""}${useStreaming ? ` \\\n  -H "Accept: text/event-stream"` : ""}`;
-  const curlSnippet = `curl${zenVideo ? " -i" : ""} -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
+  const curlSnippet = `curl${asyncVideo ? " -i" : ""} -X ${kindConfig.endpoint.method} ${endpoint}${apiPathWithQuery} \\
   ${headersPreview.replace(/\\\n  /g, "\\\n  ")} \\
   -d '${JSON.stringify(requestBody).replaceAll("'", "'\\''")}'${wantBinary ? " \\\n  --output image.png" : ""}`;
 
@@ -273,7 +276,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
     }
   };
 
-  const jobId = zenVideo && result?.data?.request_id;
+  const jobId = asyncVideo && result?.data?.request_id;
   const jobPath = jobId ? `/v1/videos/${encodeURIComponent(jobId)}` : null;
   const status = result?.data?.status;
   const canPoll = jobPath && !["completed", "failed", "cancelled", "expired"].includes(status);
@@ -602,8 +605,8 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
           </Row>
         )}
 
-        {zenVideo && <p className="text-xs text-amber-700 dark:text-amber-400">
-          Each submission creates a paid OpenCode Zen job. Select an API key to run it here. Keep the same key to check status and download the video.
+        {asyncVideo && <p className="text-xs text-amber-700 dark:text-amber-400">
+          Each submission creates a paid video job. Use the same 9Router API key to submit and check its status.
         </p>}
         {/* Curl + Run */}
         <div className="mt-1">
@@ -618,8 +621,8 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
                 <span className="material-symbols-outlined text-[14px]">{copiedCurl ? "check" : "content_copy"}</span>
                 {copiedCurl ? "Copied" : "Copy"}
               </button>
-              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!canRun || (zenVideo && (!apiKey || canPoll))} className="w-full sm:w-auto">
-                {zenVideo ? "Submit video" : running ? "Running..." : "Run"}
+              <Button size="sm" icon="play_arrow" onClick={handleRun} loading={running} disabled={!canRun || (asyncVideo && (!apiKey || canPoll))} className="w-full sm:w-auto">
+                {asyncVideo ? "Submit video" : running ? "Running..." : "Run"}
               </Button>
             </div>
           </div>
@@ -725,7 +728,7 @@ export function GenericExampleCard({ providerId, customAlias, kind, catalogModel
             </div>
           )}
           <pre className={`bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70 ${parallelSearch ? "max-h-80 overflow-y-auto" : ""}`}>
-            {result ? resultJson : parallelSearch ? "Run the request to preview the response JSON." : zenVideo ? "The server will return a request_id and job status." : exConfig.defaultResponse}
+            {result ? resultJson : parallelSearch ? "Run the request to preview the response JSON." : asyncVideo ? "The server will return a request_id and job status." : exConfig.defaultResponse}
           </pre>
         </div>
       </div>

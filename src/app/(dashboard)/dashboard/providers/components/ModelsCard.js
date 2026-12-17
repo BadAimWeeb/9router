@@ -9,6 +9,7 @@ import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
 import { getProviderAlias, isCustomSystemoneProvider } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { PCM_RATES } from "open-sse/config/ttsCodecs.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 
 // ── ModelRow ───────────────────────────────────────────────────
 function ModelRow({ model, fullModel, copied, onCopy, testStatus, isCustom, isFree, onDeleteAlias, onTest, isTesting, onConfigure }) {
@@ -239,7 +240,7 @@ export default function ModelsCard({ providerId, kindFilter, providerAliasOverri
             />
           ))}
 
-          {providerId !== "parallel" && <button
+          {providerId !== "parallel" && !NANO_GPT_PROVIDERS.includes(providerId) && <button
             onClick={() => setShowAddCustomModel(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-black/15 dark:border-white/15 text-xs text-text-muted hover:text-primary hover:border-primary/40 transition-colors"
           >

@@ -7,8 +7,9 @@ import openrouter from "./openrouter.js";
 import vertex from "./vertex.js";
 import pollinations from "./pollinations.js";
 import zen from "./opencode-zen.js";
+import nanogpt from "./nanogpt.js";
 
-const ADAPTERS = { openrouter, vertex, pollinations, "opencode-zen": zen };
+const ADAPTERS = { openrouter, vertex, pollinations, "opencode-zen": zen, "nanogpt-payg": nanogpt };
 
 export function getVideoAdapter(provider) {
   return ADAPTERS[provider] || null;

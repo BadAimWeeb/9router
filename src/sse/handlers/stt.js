@@ -5,7 +5,7 @@ import {
 import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
-import { handleSttCore } from "open-sse/handlers/sttCore.js";
+import { handleSttCore, pollNanoGptTranscription } from "open-sse/handlers/sttCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
@@ -13,6 +13,9 @@ import * as log from "../utils/logger.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { runSpeechInference } from "./speechUsage.js";
+import { asyncError, asyncJson, authenticateAsync, asyncResourceConnection, loadAsyncResource, saveAsyncResource } from "../services/asyncProvider.js";
+
+const NANO_STT = "nanogpt-payg";
 
 // Providers requiring credentials for STT
 const CREDENTIALED_PROVIDERS = new Set(
@@ -70,6 +73,8 @@ export async function handleStt(request) {
   // Per-key access control: checked before any credential lookup.
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
+  const owner = provider === NANO_STT ? await authenticateAsync(request) : null;
+  if (owner instanceof Response) return owner;
 
   log.info("ROUTING", `Provider: ${provider}, Model: ${model}`);
 
@@ -111,10 +116,14 @@ export async function handleStt(request) {
       const isCodex = provider === "codex";
       const canRefresh = isCodex || (isZen && credentials.refreshToken);
       if (canRefresh) credentials = await checkAndRefreshToken(provider, credentials);
-      const proxyOptions = (isCodex || isXai || isZen || provider === "openrouter")
+      const proxyOptions = (isCodex || isXai || isZen || provider === "openrouter" || provider === "nanogpt-payg")
         ? await resolveConnectionProxyConfig(credentials._connection?.providerSpecificData || credentials.providerSpecificData)
         : undefined;
       const args = { provider, model, formData, credentials, sttConfig: AI_PROVIDERS[provider]?.sttConfig, transport: modelTransport, signal: request.signal, proxyOptions };
+      if (owner) args.registerPending = async (upstreamId, metadata) => {
+        const connection = { ...credentials, id: credentials.connectionId, provider };
+        return (await saveAsyncResource(owner, "transcription", connection, upstreamId, metadata)).id;
+      };
       result = await runSpeechInference(handleSttCore, args, usageContext);
       if (canRefresh && result.status === 401 && credentials.refreshToken && !request.signal.aborted) {
         const previous = credentials.accessToken;
@@ -128,6 +137,10 @@ export async function handleStt(request) {
     } catch {
       return errorResponse(HTTP_STATUS.BAD_GATEWAY, "STT credential or transport failure");
     }
+
+    // A failed upload response or poll can follow a charged NanoGPT job. Do not
+    // submit the audio again on another account.
+    if (provider === "nanogpt-payg") return result.response;
 
     if (request.signal.aborted) return errorResponse(504, "Transcription cancelled");
     // Bad audio / unsupported parameters are client errors, not broken accounts.
@@ -148,4 +161,28 @@ export async function handleStt(request) {
     }
     return result.response || errorResponse(result.status, result.error);
   }
+}
+
+export async function handleSttStatus(request, id) {
+  const owner = await authenticateAsync(request);
+  if (owner instanceof Response) return owner;
+  const row = await loadAsyncResource(owner, "transcription", id);
+  if (row instanceof Response) return row;
+  if (row.provider !== NANO_STT) return asyncError(404, "Transcription not found.");
+  const { model, language, listedPricing } = row.metadata;
+  const denied = await enforceKeyAccessResolved(owner.access, null, row.provider, model, { quiet: true });
+  if (denied) return denied;
+  const connection = await asyncResourceConnection(row);
+  if (connection instanceof Response) return connection;
+  const proxyOptions = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+  const result = await runSpeechInference(async args => {
+    const poll = await pollNanoGptTranscription(args);
+    if (poll.response.status !== 202) return poll;
+    return { success: true, usagePending: true, response: asyncJson({ status: "pending", run_id: id, request_id: id }, 202) };
+  }, {
+    provider: row.provider, model, language, entry: { listedPricing }, runId: row.upstreamId,
+    sttConfig: AI_PROVIDERS[row.provider].sttConfig, proxyOptions,
+    credentials: { ...connection, connectionId: row.connectionId }, signal: request.signal,
+  }, { apiKey: owner.key.key, endpoint: "/v1/audio/transcriptions", asyncReceipt: id });
+  return result.response;
 }

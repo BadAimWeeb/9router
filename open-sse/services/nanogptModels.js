@@ -1,5 +1,5 @@
 import { getPricingForModel, PROVIDER_PRICING } from "../providers/pricing.js";
-import { PROVIDERS } from "../providers/index.js";
+import { PROVIDERS, PROVIDER_MEDIA } from "../providers/index.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { makeKv } from "../../src/lib/db/helpers/kvStore.js";
 import { getSettings } from "../../src/lib/db/repos/settingsRepo.js";
@@ -109,6 +109,10 @@ function normalizeModels(payload, paid) {
       contextLength: capabilities.contextWindow, maxTokens: capabilities.maxOutput,
       isVL: capabilities.vision, isReasoning: capabilities.reasoning,
       pricing: tokenRates(row.pricing),
+      // Batch rows must target an endpoint the model lists (PAYG balance only).
+      ...(caps.batch_api === true && Array.isArray(row.supported_batch_endpoints) && {
+        batchEndpoints: row.supported_batch_endpoints.filter(path => typeof path === "string"),
+      }),
     });
   }
   return [...models.values()];
@@ -159,4 +163,106 @@ async function withSubscriptionPrices(snapshot, proxyOptions) {
     }
   }
   return snapshot;
+}
+
+// Media catalogs are separate lists: /models?detailed=true has text rows only.
+// Each kind reads registry `${kind}Config.modelsUrl`; Pro lists only what its
+// subscription includes (images, decisions). A provider without the config
+// does not offer the kind.
+const mediaCaches = globalThis._nanoGptMediaCatalog ||= new Map();
+const outputs = row => Array.isArray(row?.architecture?.output_modalities) ? row.architecture.output_modalities : [];
+const imageSizeKey = size => String(size ?? "").trim().toLowerCase().replace("*", "x");
+
+// Size keys appear as both 1024x1024 and 1024*1024. Token-billed models
+// ("billing": "actual_usage") list only tiers, so no flat estimate applies.
+function perImageRates(pricing) {
+  if (pricing?.currency !== "USD" || pricing.billing === "actual_usage" || !pricing.per_image || typeof pricing.per_image !== "object") return null;
+  const rates = {};
+  for (const [size, value] of Object.entries(pricing.per_image)) {
+    if (Number.isFinite(value) && value >= 0) rates[imageSizeKey(size)] = value;
+  }
+  return Object.keys(rates).length ? rates : null;
+}
+
+const strings = value => Array.isArray(value) ? value.filter(item => typeof item === "string") : undefined;
+
+// accepts: which catalog rows belong to the kind (the TTS list also carries
+// music and audio-processing models). extra: kind-specific fields.
+const MEDIA_KINDS = {
+  image: {
+    accepts: row => (row.category === "image" || outputs(row).includes("image")) &&
+      (!Array.isArray(row.architecture?.input_modalities) || row.architecture.input_modalities.includes("text")),
+    extra: row => ({ sizes: strings(row.supported_parameters?.resolutions), perImage: perImageRates(row.pricing), params: ["n", "size", "response_format"] }),
+  },
+  systemone: { accepts: row => outputs(row).includes("decisions") },
+  embedding: {
+    accepts: () => true,
+    extra: row => ({ dimensions: row.dimensions, supportsDimensions: row.supports_dimensions === true,
+      inputTypes: strings(row.input_types), batchEndpoints: strings(row.supported_batch_endpoints) }),
+  },
+  tts: {
+    accepts: row => row.capabilities?.text_to_speech === true || row.category === "audio_tts",
+    extra: row => ({ voices: strings(row.supported_parameters?.voices) }),
+  },
+  stt: { accepts: row => row.capabilities?.speech_to_text === true || row.category === "audio_stt", extra: () => ({ params: ["language"] }) },
+  video: {
+    accepts: row => (row.category === "video" || outputs(row).includes("video")) &&
+      (!Array.isArray(row.supported_tasks) || row.supported_tasks.includes("generate")),
+    extra: row => ({ params: row.architecture?.input_modalities?.includes("image") ? ["image"] : [],
+      requiresImage: Array.isArray(row.architecture?.input_modalities) &&
+        !row.architecture.input_modalities.includes("text") && row.architecture.input_modalities.includes("image") }),
+  },
+};
+
+function normalizeMediaModels(kind, payload) {
+  if (!Array.isArray(payload?.data)) throw new Error(`Invalid NanoGPT ${kind} catalog.`);
+  const { accepts, extra } = MEDIA_KINDS[kind];
+  const models = new Map();
+  for (const row of payload.data) {
+    const id = row?.id;
+    if (typeof id !== "string" || !id || /\s/.test(id) || !accepts(row)) continue;
+    const fields = extra ? Object.fromEntries(Object.entries(extra(row)).filter(([, value]) => value !== undefined)) : {};
+    // listedPricing is NanoGPT's raw per-kind price object (per_image,
+    // per_thousand_chars, per_minute, per_million_tokens, video tiers...).
+    models.set(id, { id, name: row.name || id, kind, type: kind, listedPricing: row.pricing ?? null, ...fields });
+  }
+  return [...models.values()];
+}
+
+export function nanoGptMediaKinds(provider) {
+  return Object.keys(MEDIA_KINDS).filter(kind => PROVIDER_MEDIA[provider]?.[`${kind}Config`]?.modelsUrl);
+}
+
+// Returns { models, syncedAt }. Throws (status 400) when the provider doesn't
+// offer the kind, or when the public list can't be read: callers fail closed.
+export async function resolveNanoGptMediaModels(provider, kind, { forceRefresh = false, proxyOptions = null } = {}) {
+  const url = MEDIA_KINDS[kind] && PROVIDER_MEDIA[provider]?.[`${kind}Config`]?.modelsUrl;
+  if (!url) throw Object.assign(new Error(`NanoGPT ${provider === "nanogpt" ? "Pro" : "Pay-As-You-Go"} does not offer ${kind}.`), { status: 400 });
+  const key = `${provider}:${kind}`;
+  if (!mediaCaches.has(key)) mediaCaches.set(key, { snapshot: null, pending: null });
+  const cache = mediaCaches.get(key);
+  if (!forceRefresh && cache.snapshot?.syncedAt + ttlMs > Date.now()) return cache.snapshot;
+  cache.pending ??= (async () => {
+    // Public lists: fetch without credentials, like the chat catalog.
+    const response = await proxyAwareFetch(url, {
+      headers: { Accept: "application/json" }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
+    }, proxyOptions);
+    if (!response.ok) throw new Error(`NanoGPT ${kind} catalog returned HTTP ${response.status}.`);
+    cache.snapshot = { models: normalizeMediaModels(kind, await response.json()), syncedAt: Date.now() };
+    return cache.snapshot;
+  })().finally(() => { cache.pending = null; });
+  return cache.pending;
+}
+
+// Last fetched catalog row, without a request (for cost estimates).
+export function nanoGptMediaModel(provider, kind, model) {
+  return mediaCaches.get(`${provider}:${kind}`)?.snapshot?.models.find(entry => entry.id === model) || null;
+}
+
+export const resolveNanoGptImageModels = (provider, options) => resolveNanoGptMediaModels(provider, "image", options);
+
+// Listed USD price for one image at this size, or null when unknown.
+export function nanoGptImagePrice(provider, model, size) {
+  const price = nanoGptMediaModel(provider, "image", model)?.perImage?.[imageSizeKey(size)];
+  return Number.isFinite(price) ? price : null;
 }
