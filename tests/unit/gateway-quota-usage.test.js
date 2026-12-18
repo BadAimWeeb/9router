@@ -121,6 +121,7 @@ describe("getUsageForProvider(synthetic)", () => {
       total: 100,
       remainingPercentage: 84.23147714285714,
       resetAt: "2026-11-11T18:29:44.000Z",
+      nextReplenishAmount: 2,
       unlimited: false,
     });
   });

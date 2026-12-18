@@ -46,12 +46,19 @@ function appendUpstream(balances, upstream) {
       const suffix = unit && !units.has(type) ? ` (${unit})` : "";
       const balance = q.isCreditBalance === true;
       const reset = q.resetAt || row.resetAt;
+      const refill = q.nextReplenishment;
+      const refillAt = typeof refill?.at === "string" ? Date.parse(refill.at) : NaN;
+      const nextReplenishment = !balance && Number.isFinite(refillAt) && Number.isFinite(refill.amount) && refill.amount > 0
+        ? { at: refillAt, amount: refill.amount, unit }
+        : null;
       balances.push({
         id: `upstream:${JSON.stringify([row.provider, aggregate ? null : row.id, key])}`,
         name: `Upstream · ${account} · ${key}${suffix}`,
         type: units.has(type) ? type : "unknown",
         ...(balance ? { remaining: q.total } : { used: q.used, total: q.total, remaining: q.remaining }),
         ...(reset ? { reset_interval: clean(key), resets_at: reset } : {}),
+        ...(nextReplenishment && { nextReplenishment,
+          ...(refillAt === Date.parse(reset) && refill.amount < q.used && { partialReset: true }) }),
       });
     }
   }
@@ -74,4 +81,13 @@ export function label(row) {
   const name = clean(row.name);
   if (row.mode === "hard") return `${name} · ${row.conditional ? "conditional cap" : "global cap"}`;
   return row.weight === undefined ? name : `${name} · ${row.weight}${row.stop_on_exhaustion ? " · hard stop" : ""}`;
+}
+
+export function replenishmentLabel(row) {
+  const refill = row.nextReplenishment;
+  if (!refill) return null;
+  const value = refill.amount.toLocaleString(undefined, { maximumSignificantDigits: 8 });
+  const amount = row.type === "usd" ? `$${value}` : row.type === "percent" ? `${value} percentage points`
+    : `${value}${refill.unit ? ` ${clean(refill.unit)}` : ""}`;
+  return `Next refill: +${amount} at ${new Date(refill.at).toLocaleString()}`;
 }

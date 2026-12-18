@@ -151,6 +151,17 @@ describe("getUsageForProvider(commandcode)", () => {
     expect(usage.quotas.Credits.used).toBeCloseTo(3.61, 10);
   });
 
+  it("reports exhausted included credits separately from spendable paid credits", async () => {
+    proxyAwareFetch.mockImplementation(async url => {
+      if (url.includes("/alpha/whoami")) return jsonResponse(WHOAMI);
+      if (url.includes("/alpha/billing/credits")) return jsonResponse({ ...CREDITS, credits: { monthlyCredits: 0, purchasedCredits: 4 } });
+      return jsonResponse(SUBS);
+    });
+    const usage = await getUsageForProvider({ provider: "commandcode", apiKey: "user_test" });
+    expect(usage.monthlyAllowance).toEqual({ exhausted: true, resetAt: "2026-10-01T00:00:00.000Z" });
+    expect(usage.quotas.Credits.remaining).toBe(4);
+  });
+
   it("recognizes the API's individual Go v1 plan id", async () => {
     proxyAwareFetch.mockImplementation(async (url) => {
       const u = String(url);

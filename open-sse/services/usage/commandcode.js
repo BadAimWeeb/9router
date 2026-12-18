@@ -69,6 +69,7 @@ function windowQuota(win) {
     percentageIsUsed: true,
     remaining: Math.max(0, total - used),
     unlimited: false,
+    ...(typeof win.exceeded === "boolean" ? { exhausted: win.exceeded } : {}),
     resetAt: parseResetTime(win.resetAt),
     emptyMessage: used === 0 && !win.resetAt ? "No usage in this window" : null,
   };
@@ -145,6 +146,7 @@ export async function getCommandCodeUsage(apiKey, proxyOptions = null) {
       remaining,
       unlimited: cap <= 0,
       resetAt: parseResetTime(subsBody?.data?.currentPeriodEnd),
+      nextReplenishAmount: null,
     };
 
     const fiveHour = windowQuota(creditsBody?.windowLimits?.fiveHour);
@@ -152,7 +154,11 @@ export async function getCommandCodeUsage(apiKey, proxyOptions = null) {
     const weekly = windowQuota(creditsBody?.windowLimits?.weekly);
     if (weekly) quotas.Weekly = { ...weekly, name: "Weekly limit" };
 
-    return { plan, quotas };
+    // Short windows pace included credits only; don't use the combined wallet to gate them.
+    const monthlyAllowance = rawPlanId && typeof c.monthlyCredits === "number" && c.monthlyCredits === 0
+      ? { exhausted: true, resetAt: quotas.Credits.resetAt }
+      : null;
+    return { plan, quotas, ...(monthlyAllowance && { monthlyAllowance }) };
   } catch (error) {
     return { message: `Command Code error: ${error.message}` };
   }
