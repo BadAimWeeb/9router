@@ -986,7 +986,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           model.kind = kind;
           model.endpoint = `/v1/${kind}`;
         }
-        if ((nanoGptCatalog || providerId === "deeprelay") && kind !== LLM_KIND) model.kind = kind;
+        if ((nanoGptCatalog || providerId === "deeprelay" || providerId === "tokenharbor") && kind !== LLM_KIND) model.kind = kind;
         // Live-catalog resolvers (kiro/qoder/github/clinepass) mostly only return
         // { id, name } — no per-model capability data. Fall back to the same
         // pattern-matched capabilities the dashboard uses (useModelCaps.js) so

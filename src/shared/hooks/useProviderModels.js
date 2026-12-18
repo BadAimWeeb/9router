@@ -43,8 +43,9 @@ export function useProviderModels(providerId, kind, customAlias) {
     // NanoGPT media lists are per kind (chat uses the default list).
     const nanoGptMedia = (providerId === "nanogpt" || providerId === "nanogpt-payg") && kind !== "llm" && kind !== "batch";
     const openRouterRerank = providerId === "openrouter" && kind === "rerank";
-    const deepRelayMedia = providerId === "deeprelay" && ["image", "video", "embedding"].includes(kind);
-    if (!deepRelayMedia && !inferenceMedia && !nanoGptMedia && !openRouterRerank && !["cohere", "pollinations"].includes(providerId)) return;
+    const connectionMedia = (providerId === "deeprelay" && ["image", "video", "embedding"].includes(kind)) ||
+      (providerId === "tokenharbor" && kind === "image");
+    if (!connectionMedia && !inferenceMedia && !nanoGptMedia && !openRouterRerank && !["cohere", "pollinations"].includes(providerId)) return;
     let cancelled = false;
     (async () => {
       try {
