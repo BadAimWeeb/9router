@@ -734,7 +734,7 @@ Use `?force=1` to request a refresh where supported. Failed connections appear i
 
 Set `NINEROUTER_API_KEY` in your shell and replace the example host with your 9Router server. Keep the key out of config files. Every active key can read its own balances without a separate permission. **Upstream quota view** controls only provider account information.
 
-The bundled OMP and Pi extensions show the next refill amount and time when the gateway reports it. A partial refill is not a full window reset.
+When the gateway reports a refill, OMP's `/usage` Overview shows the amount and its share of the quota on visible rows, and the countdown uses the next refill time. Details retain a separate window reset time when it differs. Pi's `/9router-usage` shows the refill amount, share, and scheduled time.
 
 Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. The **Default demo key** selector is shared across these examples and the media provider, batch and combo curl examples in this browser. It remembers only the key ID. Selecting a key masks its preview but includes the actual key when you copy a configuration or curl command. Browser tests also use the selected key. Use a limited demo key and a trusted endpoint. Choose **Use NINEROUTER_API_KEY** to clear the selection: curl then reads the shell variable, and browser tests send no key unless you supply a one-time override. The setup prompt for omp never includes the key.
 
