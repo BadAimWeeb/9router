@@ -38,14 +38,14 @@ it("renders independent upstream windows, units, credits and partial failures al
   expect(fetch).toHaveBeenCalledExactlyOnceWith("https://gateway.example/prefix/api/v1/key", expect.objectContaining({ redirect: "error" }));
   expect(report.limits).toMatchObject([
     { label: "Spend", amount: { unit: "usd", used: 2 } },
-    { label: "Upstream · codex (2) · weekly", amount: { unit: "unknown", usedFraction: 0.05 },
-      notes: [expect.stringContaining("Next refill: +4 at")] },
-    { label: "Upstream · openrouter · conn-abc · weekly", amount: { unit: "requests", remaining: 5 },
-      window: { resetsAt: Date.parse(reset) }, notes: [expect.stringContaining("Next refill: +2 requests at")] },
+    { label: "Next refill: +4 (2%) · Upstream · codex (2) · weekly", amount: { unit: "unknown", usedFraction: 0.05 },
+      notes: [expect.stringContaining("Upstream · codex (2) · weekly: Next refill: +4 (2%) at")] },
+    { label: "Next refill: +2 requests (25%) · Upstream · openrouter · conn-abc · weekly", amount: { unit: "requests", remaining: 5 },
+      window: { resetsAt: Date.parse(refill), resetLabel: "replenishes" }, notes: [expect.stringContaining(`window resets ${new Date(reset).toLocaleString()}`)] },
     { label: "Upstream · openrouter · conn-abc · credits", amount: { unit: "usd", remaining: 9 } },
     { label: "Upstream · cloudflare · conn-def · daily (neurons)", amount: { unit: "unknown", used: 30, limit: 500 } },
   ]);
-  expect(report.limits[1].window).toBeUndefined();
+  expect(report.limits[1].window).toMatchObject({ resetsAt: Date.parse(refill), resetLabel: "replenishes" });
   expect(report.limits[3].amount.usedFraction).toBeUndefined();
   expect(report.limits[1].id).not.toBe(report.limits[2].id);
   expect(report.notes[0]).toContain("unavailable");
@@ -67,8 +67,8 @@ it("does not describe provider requests as tokens or a wallet as a spending limi
   expect(message).toContain("weekly: 3 requests / 8 requests");
   expect(message).toContain("credits: $9 remaining");
   expect(message).toContain("daily (neurons): 30 / 500");
-  expect(message).toContain(`Next refill: +4 at ${new Date(refill).toLocaleString()}`);
-  expect(message).toContain(`resets ${new Date(reset).toLocaleString()} · Next refill: +2 requests at ${new Date(refill).toLocaleString()}`);
+  expect(message).toContain(`Next refill: +4 (2%) at ${new Date(refill).toLocaleString()}`);
+  expect(message).toContain(`resets ${new Date(reset).toLocaleString()} · Next refill: +2 requests (25%) at ${new Date(refill).toLocaleString()}`);
   expect(message).not.toMatch(/tokens|test-key/);
 });
 
@@ -84,7 +84,7 @@ it("labels coincident partial refills as replenishment and ignores malformed eve
   const { limits: [, weekly, daily] } = await usage.fetchUsage({ baseUrl, provider: "9router", credential }, { fetch });
   expect(weekly).toMatchObject({
     window: { resetsAt: Date.parse(reset), resetLabel: "replenishes" },
-    notes: [`Next refill: +2 percentage points at ${new Date(reset).toLocaleString()}`],
+    notes: [`Upstream · synthetic (2) · Weekly: Next refill: +2 (1%) at ${new Date(reset).toLocaleString()}`],
   });
   expect(daily).not.toHaveProperty("notes");
   expect(daily.window).not.toHaveProperty("resetLabel");

@@ -162,7 +162,7 @@ export default function nineRouterExtension(pi) {
   pi.registerProvider("9router", {
     usage: {
       id: "9router",
-      cacheVersion: 4,
+      cacheVersion: 7,
       usesRequestKey: true,
       validatesCredentials: false,
       retainLastGoodOnFailure: false,
@@ -184,13 +184,18 @@ export default function nineRouterExtension(pi) {
             const usedFraction = row.total == null ? undefined : row.total === 0 ? 1 : Math.min(1, row.used / row.total);
             const windowId = row.reset_interval ?? undefined;
             const refill = replenishmentLabel(row);
+            const title = label(row);
+            const resetAt = row.resets_at ? Date.parse(row.resets_at) : undefined;
+            const nextAt = row.nextReplenishment?.at;
+            const nextWindowId = windowId ?? (nextAt !== undefined ? "refill" : undefined);
             return {
               id: `${provider}:${row.id}`,
-              label: label(row),
+              // Overview truncates row titles and doesn't render per-limit notes.
+              label: refill ? `${replenishmentLabel(row, { includeTime: false })} · ${title}` : title,
               scope: usageScope(row, provider, credential.accountId, windowId, weighted > 1),
-              window: windowId ? { id: windowId, label: windowId, resetsAt: row.resets_at ? Date.parse(row.resets_at) : undefined,
-                ...(row.partialReset && { resetLabel: "replenishes" }) } : undefined,
-              ...(refill && { notes: [refill] }),
+              window: nextWindowId ? { id: nextWindowId, label: nextWindowId, resetsAt: nextAt ?? resetAt,
+                ...(nextAt !== undefined && { resetLabel: "replenishes" }) } : undefined,
+              ...(refill && { notes: [`${title}: ${refill}${resetAt && resetAt !== nextAt ? `; window resets ${new Date(resetAt).toLocaleString()}` : ""}`] }),
               amount: {
                 unit: row.type, used: row.used, limit: row.total, usedFraction,
                 remaining: row.total == null ? row.remaining : Math.max(0, row.remaining ?? row.total - row.used),

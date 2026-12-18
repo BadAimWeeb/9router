@@ -83,11 +83,15 @@ export function label(row) {
   return row.weight === undefined ? name : `${name} · ${row.weight}${row.stop_on_exhaustion ? " · hard stop" : ""}`;
 }
 
-export function replenishmentLabel(row) {
+export function replenishmentLabel(row, { includeTime = true } = {}) {
   const refill = row.nextReplenishment;
   if (!refill) return null;
   const value = refill.amount.toLocaleString(undefined, { maximumSignificantDigits: 8 });
-  const amount = row.type === "usd" ? `$${value}` : row.type === "percent" ? `${value} percentage points`
+  const amount = row.type === "usd" ? `$${value}` : row.type === "percent" ? value
     : `${value}${refill.unit ? ` ${clean(refill.unit)}` : ""}`;
-  return `Next refill: +${amount} at ${new Date(refill.at).toLocaleString()}`;
+  const fraction = row.total > 0 ? refill.amount / row.total : 0;
+  const share = fraction > 0 && Number.isFinite(fraction)
+    ? ` (${fraction.toLocaleString(undefined, { style: "percent", maximumSignificantDigits: 3 })})` : "";
+  const gain = `Next refill: +${amount}${share}`;
+  return includeTime ? `${gain} at ${new Date(refill.at).toLocaleString()}` : gain;
 }
