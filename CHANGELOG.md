@@ -1,3 +1,9 @@
+# v0.6.4-beta.11 (2026-12-17)
+
+- Token Harbor Quota Tracker shows weekly Pass and free-model allowances, including reset times. The prepaid wallet balance remains in the Token Harbor dashboard.
+- Token Harbor now routes `/v1/messages` and `/v1/responses` natively, for both streaming and non-streaming requests.
+
+
 # v0.6.4-beta.10 (2026-12-17)
 
 - Added native DeepRelay web search as `dr/search`, including Open WebUI compatibility.
