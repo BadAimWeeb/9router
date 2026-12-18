@@ -48,10 +48,18 @@ async function fetchCatalog(provider, token, proxy) {
     if (!kind && (!isChatRow(provider, item) || isNonChatModel(provider, id))) continue;
     const label = item.display_name || item.name;
     const contextLength = readReportedContextWindow(item) ?? readReportedContextWindow(item.context_window && { context_length: item.context_window.tokens });
+    const imageEdit = provider === "deeprelay" && kind === "image" &&
+      Array.isArray(item.supported_parameters) && item.supported_parameters.includes("image");
     models.set(id, {
       id, name: typeof label === "string" && label.trim() ? label : id,
       ...(kind && { kind }),
-      ...(contextLength && { contextLength, capabilities: { contextWindow: contextLength } }),
+      ...(provider === "deeprelay" && !kind && item.web_search === true && { webSearch: true }),
+      ...(provider === "deeprelay" && !kind && item.pricing?.batch?.eligible === true && { batchEligible: true }),
+      ...(contextLength && { contextLength }),
+      ...((contextLength || imageEdit) && { capabilities: {
+        ...(contextLength && { contextWindow: contextLength }),
+        ...(imageEdit && { imageEdit: true }),
+      } }),
     });
   }
   if (!models.size) return { error: `${name} returned no usable models.`, status: 502 };

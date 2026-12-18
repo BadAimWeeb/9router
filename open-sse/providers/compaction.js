@@ -6,7 +6,7 @@ const OPENAI = Object.freeze({ ...CODEX, automatic: true });
 const AZURE = Object.freeze({ ...STANDALONE, automatic: true });
 const ROUTED = Object.freeze({ ...AZURE, endpoint: null });
 const MESSAGES = Object.freeze({ ...NONE, supported: true, protocol: "anthropic-messages", endpoint: "/v1/messages", streaming: true, automatic: true });
-const responsesProviders = new Set(["openai", "codex", "azure", "xai", "openrouter", "vercel-ai-gateway", "deeprelay", "nanogpt-payg"]);
+const responsesProviders = new Set(["openai", "codex", "azure", "xai", "openrouter", "vercel-ai-gateway", "nanogpt-payg"]);
 const messagesProviders = new Set(["claude", "anthropic", "bedrock"]);
 
 export function canConfigureCompaction(provider, { apiType } = {}) {

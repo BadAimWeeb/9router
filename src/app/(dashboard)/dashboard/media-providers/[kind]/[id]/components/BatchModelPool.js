@@ -38,7 +38,7 @@ export function BatchModelPool({ providerId, endpoint }) {
     const rowBody = embedding || selected.supportsTextInput
       ? { input: prompt }
       : { messages: [{ role: "user", content: prompt }] };
-    if (providerId === "nanogpt-payg" && !embedding) {
+    if ((providerId === "nanogpt-payg" || providerId === "deeprelay") && !embedding) {
       rowBody[selected.supportsTextInput ? "max_output_tokens" : "max_completion_tokens"] = 256;
     }
     const body = {

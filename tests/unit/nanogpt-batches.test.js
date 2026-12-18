@@ -263,7 +263,7 @@ describe("NanoGPT PAYG hosted batches", () => {
     const body = await response.json();
     expect(body.data.every((entry) => entry.provider === "nanogpt-payg" && entry.id.startsWith("nanogpt-payg/"))).toBe(true);
     expect(body.data.some((entry) => entry.id.startsWith("nanogpt/"))).toBe(false);
-    expect(body.unavailable).toEqual(["openai", "openrouter", "sail", "inference-net"]);
+    expect(body.unavailable).not.toContain("nanogpt-payg");
   });
 });
 

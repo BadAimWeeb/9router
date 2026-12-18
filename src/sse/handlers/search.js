@@ -16,6 +16,7 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
 import { getKeyAccessContext, enforceKeyAccessProvider, enforceModelBudget } from "../services/keyAccess.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { resolveConnectionModelCatalog } from "@/lib/connectionModelCatalog.js";
 
 /**
  * Handle web search request for the SSE/Next.js server.
@@ -106,8 +107,7 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
     const denied = await enforceModelBudget(budget, providerId, "search");
     if (denied) return denied;
   }
-  const record = (connectionId, usage) => {
-    const tokens = {};
+  const record = (connectionId, usage, tokens = {}) => {
     if (providerId === "parallel-api" && Number.isFinite(usage?.search_cost_usd)) {
       tokens.cost = usage.search_cost_usd;
       tokens.cost_source = usage.cost_source || "upstream";
@@ -229,6 +229,15 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
       credentials: refreshedCredentials,
       signal: request.signal,
       proxyOptions: refreshedCredentials.providerSpecificData,
+      ...(providerId === "deeprelay" && { resolveSearchModel: async (preferred) => {
+        const { models, error, status } = await resolveConnectionModelCatalog(refreshedCredentials._connection ?? {
+          ...refreshedCredentials, provider: providerId,
+        });
+        if (error) return { error, status };
+        const candidates = models.filter(model => model.webSearch);
+        const model = candidates.find(model => model.id === preferred) ?? candidates[0];
+        return model ? { model: model.id } : { status: 503, error: "No web-search model is available on this DeepRelay connection." };
+      } }),
       log,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
@@ -244,11 +253,14 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
     });
 
     if (result.success) {
-      if (budget || providerId === "parallel-api") await record(credentials.connectionId, result.data.usage);
+      if (budget || providerId === "parallel-api" || providerId === "deeprelay") {
+        await record(credentials.connectionId, result.data.usage, result.tokens);
+      }
       return result.response;
     }
 
-    if (result.status === 499 || (providerId === "parallel-api" && result.status === 400)) return result.response;
+    if (result.retryable === false || result.status === 499 ||
+        ((providerId === "parallel-api" || providerId === "deeprelay") && result.status === 400)) return result.response;
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, credentialProviderId, searchLockKey);
 
     if (shouldFallback) {

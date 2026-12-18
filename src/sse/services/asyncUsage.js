@@ -24,7 +24,10 @@ function nanoEmbeddingModel(row) {
 async function debit(key, row, usage, item = null) {
   const batch = item !== null;
   const model = batch ? batchModel(row) : row.metadata.model;
-  const tokens = canonicalizeUsage(usage) || {};
+  // DeepRelay's Anthropic Messages lane uses a vendor-specific charge field.
+  const billable = batch && row.provider === "deeprelay" && getValidUsageCost(usage) === null &&
+    Number.isFinite(usage?.deeprelay_cost) ? { ...usage, cost: usage.deeprelay_cost } : usage;
+  const tokens = canonicalizeUsage(billable) || {};
   if (batch && row.provider === "sail") tokens.service_tier = "flex";
   if (batch && row.provider === "inference-net") tokens.service_tier = "batch";
   if (!tokens.prompt_tokens && !tokens.completion_tokens && Number.isSafeInteger(usage?.total_tokens) && usage.total_tokens > 0) {
