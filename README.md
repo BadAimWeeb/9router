@@ -717,8 +717,10 @@ The [OpenRouter current-key](https://openrouter.ai/docs/api/api-reference/api-ke
 | --- | --- |
 | `none` (default) | No upstream requests or section. The separate `/api/quota` endpoint returns 403. |
 | `anonymized-account` | Individual balances with stable `conn-…` labels instead of account names, emails or IDs. |
-| `anonymized-aggregate` | Compatible balances combined per provider. Single accounts, shared subscriptions and incompatible rows keep anonymous labels. |
+| `anonymized-aggregate` | Compatible balances combined per provider. Single accounts, shared subscriptions and incompatible rows keep anonymous labels. Exhausted broader limits contribute no remaining capacity to dependent limits. |
 | `full` | Real connection IDs, names, emails and provider quota visibility settings. Grant only to trusted users. |
+
+In `anonymized-aggregate`, a quota may include `nextReplenishment: { at, amount }`, the earliest known future gain in the quota's own units. Gains scheduled at the same time are summed. This is a snapshot estimate, not a full reset or a guarantee of future availability. OpenCode Go, Command Code, and ClinePass rules apply to included plan usage, not any separate pay-as-you-go fallback.
 
 By default, restricted keys see only providers reachable through their allowed models, groups and combos. Set `quotaProviders` in `PUT /api/keys/{id}` to give a key a **separate** provider list for quota viewing. For example, `{"quotaAccess":"anonymized-account","quotaProviders":["codex","claude"]}` shows only those two providers, even if the key can call different models. This never grants inference access. An empty list shows no providers; `null` restores the inference-based scope. `none` overrides any list.
 
@@ -727,6 +729,8 @@ Use `?force=1` to request a refresh where supported. Failed connections appear i
 #### Local quota reporting in omp and pi
 
 Set `NINEROUTER_API_KEY` in your shell and replace the example host with your 9Router server. Keep the key out of config files. Every active key can read its own balances without a separate permission. **Upstream quota view** controls only provider account information.
+
+The bundled OMP and Pi extensions show the next refill amount and time when the gateway reports it. A partial refill is not a full window reset.
 
 Open **Endpoint & Key → Key settings & access → View configuration examples** for copyable configurations using this server’s URL. **CLI Tools → Oh My Pi / Pi → Manual Config** offers tool-specific choices alongside standard model setup. The **Default demo key** selector is shared across these examples and the media provider, batch and combo curl examples in this browser. It remembers only the key ID. Selecting a key masks its preview but includes the actual key when you copy a configuration or curl command. Browser tests also use the selected key. Use a limited demo key and a trusted endpoint. Choose **Use NINEROUTER_API_KEY** to clear the selection: curl then reads the shell variable, and browser tests send no key unless you supply a one-time override. The setup prompt for omp never includes the key.
 

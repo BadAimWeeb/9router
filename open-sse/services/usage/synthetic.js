@@ -63,6 +63,7 @@ function weeklyQuota(weekly) {
     total: 100,
     remainingPercentage,
     resetAt: parseResetTime(weekly.nextRegenAt),
+    nextReplenishAmount: weekly.nextRegenPercent == null ? null : toFiniteNumber(weekly.nextRegenPercent, null),
     unlimited: false,
   };
 }

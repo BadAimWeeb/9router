@@ -6,14 +6,17 @@ import { readBalances } from "../../integrations/9router-usage/quotas.js";
 const baseUrl = "https://gateway.example/prefix/v1";
 const credential = { type: "api_key", apiKey: "test-key" };
 const reset = "2030-01-02T00:00:00.000Z";
+const refill = "2030-01-01T00:00:00.000Z";
 const response = () => Response.json({ data: {
   local_quotas: [], usage: 2,
   upstream_quotas: {
     mode: "anonymized-aggregate",
-    aggregated: [{ provider: "codex", label: "codex (2)", quotas: { weekly: { used: 10, total: 200 } } }],
+    aggregated: [{ provider: "codex", label: "codex (2)", quotas: { weekly: {
+      used: 10, total: 200, nextReplenishment: { at: refill, amount: 4 },
+    } } }],
     connections: [
       { provider: "openrouter", id: "conn-abc", name: "conn-abc", quotas: {
-        weekly: { used: 3, total: 8, unit: "requests", resetAt: reset },
+        weekly: { used: 3, total: 8, unit: "requests", resetAt: reset, nextReplenishment: { at: refill, amount: 2 } },
         credits: { used: 0, total: 9, isCreditBalance: true, currency: "USD" },
       } },
       { provider: "cloudflare", id: "conn-def", name: "conn-def", quotas: {
@@ -35,11 +38,14 @@ it("renders independent upstream windows, units, credits and partial failures al
   expect(fetch).toHaveBeenCalledExactlyOnceWith("https://gateway.example/prefix/api/v1/key", expect.objectContaining({ redirect: "error" }));
   expect(report.limits).toMatchObject([
     { label: "Spend", amount: { unit: "usd", used: 2 } },
-    { label: "Upstream · codex (2) · weekly", amount: { unit: "unknown", usedFraction: 0.05 } },
-    { label: "Upstream · openrouter · conn-abc · weekly", amount: { unit: "requests", remaining: 5 }, window: { resetsAt: Date.parse(reset) } },
+    { label: "Upstream · codex (2) · weekly", amount: { unit: "unknown", usedFraction: 0.05 },
+      notes: [expect.stringContaining("Next refill: +4 at")] },
+    { label: "Upstream · openrouter · conn-abc · weekly", amount: { unit: "requests", remaining: 5 },
+      window: { resetsAt: Date.parse(reset) }, notes: [expect.stringContaining("Next refill: +2 requests at")] },
     { label: "Upstream · openrouter · conn-abc · credits", amount: { unit: "usd", remaining: 9 } },
     { label: "Upstream · cloudflare · conn-def · daily (neurons)", amount: { unit: "unknown", used: 30, limit: 500 } },
   ]);
+  expect(report.limits[1].window).toBeUndefined();
   expect(report.limits[3].amount.usedFraction).toBeUndefined();
   expect(report.limits[1].id).not.toBe(report.limits[2].id);
   expect(report.notes[0]).toContain("unavailable");
@@ -61,7 +67,27 @@ it("does not describe provider requests as tokens or a wallet as a spending limi
   expect(message).toContain("weekly: 3 requests / 8 requests");
   expect(message).toContain("credits: $9 remaining");
   expect(message).toContain("daily (neurons): 30 / 500");
+  expect(message).toContain(`Next refill: +4 at ${new Date(refill).toLocaleString()}`);
+  expect(message).toContain(`resets ${new Date(reset).toLocaleString()} · Next refill: +2 requests at ${new Date(refill).toLocaleString()}`);
   expect(message).not.toMatch(/tokens|test-key/);
+});
+
+it("labels coincident partial refills as replenishment and ignores malformed events", async () => {
+  const registerProvider = vi.fn();
+  omp({ registerProvider });
+  const { usage } = registerProvider.mock.calls[0][1];
+  const data = { usage: 0, upstream_quotas: { aggregated: [{ provider: "synthetic", label: "synthetic (2)", quotas: {
+    Weekly: { used: 30, total: 200, unit: "%", resetAt: reset, nextReplenishment: { at: reset, amount: 2 } },
+    Daily: { used: 30, total: 200, resetAt: reset, nextReplenishment: { at: "invalid", amount: 3 } },
+  } }] } };
+  const fetch = vi.fn(() => Response.json({ data }));
+  const { limits: [, weekly, daily] } = await usage.fetchUsage({ baseUrl, provider: "9router", credential }, { fetch });
+  expect(weekly).toMatchObject({
+    window: { resetsAt: Date.parse(reset), resetLabel: "replenishes" },
+    notes: [`Next refill: +2 percentage points at ${new Date(reset).toLocaleString()}`],
+  });
+  expect(daily).not.toHaveProperty("notes");
+  expect(daily.window).not.toHaveProperty("resetLabel");
 });
 
 it("keeps local limits on upstream failure without a second request", async () => {

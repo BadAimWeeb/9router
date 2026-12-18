@@ -1,4 +1,4 @@
-import { label, readBalances } from "./quotas.js";
+import { label, readBalances, replenishmentLabel } from "./quotas.js";
 
 export default function nineRouterUsage(pi) {
   pi.registerCommand("9router-usage", {
@@ -26,8 +26,9 @@ export default function nineRouterUsage(pi) {
           };
           if (row.used == null) return `${label(row)}: ${amount(row.remaining)} remaining`;
           const limit = row.total == null ? "" : ` / ${amount(row.total)}`;
-          const reset = row.resets_at ? ` · resets ${new Date(row.resets_at).toLocaleString()}` : "";
-          return `${label(row)}: ${amount(row.used)}${limit}${reset}`;
+          const reset = row.resets_at && !row.partialReset ? ` · resets ${new Date(row.resets_at).toLocaleString()}` : "";
+          const refill = replenishmentLabel(row);
+          return `${label(row)}: ${amount(row.used)}${limit}${reset}${refill ? ` · ${refill}` : ""}`;
         });
         ctx.ui.notify(lines.join("\n"), "info");
       } catch {
