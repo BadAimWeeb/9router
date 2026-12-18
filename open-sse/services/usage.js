@@ -39,6 +39,7 @@ import { getNanoGptUsage, getNanoGptPaygUsage } from "./usage/nanogpt.js";
 import { getGoogleAiPlanUsage } from "./usage/google-ai-plan.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
+import { getTokenHarborUsage } from "./usage/tokenharbor.js";
 import {
   getIflowUsage,
   getOllamaUsage,
@@ -97,6 +98,7 @@ const USAGE_HANDLERS = {
   nanogpt: (c) => getNanoGptUsage(c.apiKey, c.proxyOptions),
   "nanogpt-payg": (c) => getNanoGptPaygUsage(c.apiKey, c.proxyOptions, c.force),
   deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
+  tokenharbor: (c) => getTokenHarborUsage(c.apiKey, c.proxyOptions),
   // OpenDesign Go reads quota with the control-plane key from
   // `providerSpecificData`, never the runtime apiKey (sk-amr cannot see quota).
   "opendesign-go": (c) => getOpenDesignUsage(c),

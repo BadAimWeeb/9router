@@ -14,24 +14,26 @@ export default {
     textIcon: "TH",
     website: "https://tokenharbor.ai",
     notice: {
-      text: "OpenAI-compatible aggregator. One API key reaches every model, billed per-token from a prepaid wallet. Model ids are bare (e.g. claude-opus-5.5, gpt-6-astra, deepseek-v4.1-flash:free) and are fetched live from the provider.",
+      text: "Token Harbor supports Chat Completions, Anthropic Messages, and Responses. Models are fetched live using your key. Quota Tracker shows the weekly Pass and free-model allowances; wallet balance stays in the Token Harbor dashboard.",
       apiKeyUrl: "https://tokenharbor.ai/dashboard",
     },
   },
   category: "apikey",
   authType: "apikey",
   transport: {
-    // OpenAI-compatible. `format` is left at the shared "openai" default and
-    // `thinkingFormat` is deliberately NOT declared: Token Harbor forwards
-    // requests verbatim, so each model must resolve its own thinking wire
-    // format through providers/capabilities.js. Setting a provider-wide value
-    // would force one format (e.g. claude-adaptive) onto every model.
+    // Chat Completions resolves thinking format from the model family.
     baseUrl: "https://tokenharbor.ai/v1/chat/completions",
     validateUrl: "https://tokenharbor.ai/v1/models",
+    usage: { url: "https://tokenharbor.ai/api/cli/free-tier" },
     retry: {
       429: 2,
     },
   },
+  transports: [
+    { format: "openai", baseUrl: "https://tokenharbor.ai/v1/chat/completions", auth: { combined: true, header: "Authorization", scheme: "bearer" } },
+    { format: "claude", baseUrl: "https://tokenharbor.ai/v1/messages", auth: { combined: true, header: "x-api-key", scheme: "raw", anthropicVersion: true } },
+    { format: "openai-responses", baseUrl: "https://tokenharbor.ai/v1/responses", auth: { combined: true, header: "Authorization", scheme: "bearer" }, thinkingFormat: "openai-responses" },
+  ],
   // The authenticated catalog rotates (especially the :free set). Keep only
   // a small offline fallback; passthrough still accepts other upstream IDs.
   models: [
@@ -43,4 +45,5 @@ export default {
     { id: "grok-4.7", name: "Grok 4.7" },
   ],
   passthroughModels: true,
+  features: { usage: true, usageApikey: true },
 };
