@@ -834,11 +834,12 @@ export default function ProviderLimits() {
     [bulkToggling, fetchConnections, page],
   );
 
+  // Allowance exhaustion does not determine whether a Token Harbor connection can serve paid requests.
   const depletedIds = sortedConnections
-    .filter((conn) => conn.isActive !== false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "depleted")
+    .filter((conn) => conn.provider !== "tokenharbor" && conn.isActive !== false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "depleted")
     .map((conn) => conn.id);
   const availableIds = sortedConnections
-    .filter((conn) => conn.isActive === false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "available")
+    .filter((conn) => conn.provider !== "tokenharbor" && conn.isActive === false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "available")
     .map((conn) => conn.id);
   const hasQuotaReset = sortedConnections.some((conn) => Number.isFinite(getEarliestQuotaResetTime(quotaData[conn.id]?.quotas)));
 

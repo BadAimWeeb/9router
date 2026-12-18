@@ -453,6 +453,8 @@ function isLockReleasedByUsage(provider, usage, lockKey) {
   if (provider === "codex") return usage.limitReached === false;
   // Zen reports member spend only; a shared or per-model budget may still block requests.
   if (provider === "opencode-zen") return false;
+  // Token Harbor's allowance is independent of request rate limits and wallet funds.
+  if (provider === "tokenharbor") return false;
   if (provider === "claude") {
     const model = lockKey === MODEL_LOCK_ALL ? null : lockKey.slice(MODEL_LOCK_PREFIX.length);
     return isClaudeUsageAvailable(usage, model);

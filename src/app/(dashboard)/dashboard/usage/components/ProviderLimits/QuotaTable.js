@@ -151,7 +151,7 @@ export default function QuotaTable({
           const isCreditBalance = quota.isCreditBalance === true;
           const colors = isCreditBalance
             ? { text: "text-blue-600 dark:text-blue-400", bg: "bg-blue-500", bgLight: "bg-blue-500/10", emoji: "💰" }
-            : getColorClasses(quota.colorPercentage ?? quota.remaining);
+            : quota.unavailable ? { text: "text-text-muted", emoji: "" } : getColorClasses(quota.colorPercentage ?? quota.remaining);
           // Qoder flags open-ended plans with `neverExpires` (its API reports a
           // year-9999 sentinel). Return "-"/"Never expires" rather than an empty
           // countdown: the render below branches on `countdown !== "-"`, so an
@@ -167,6 +167,7 @@ export default function QuotaTable({
             : seeDetails
               ? "See details"
               : formatResetTimeDisplay(quota.resetAt);
+          const percentUsed = quota.unit === "%" ? `${quota.used}% used${quota.used === 100 && quota.exhausted === false ? " (rounded)" : ""}` : null;
           const resetSecondaryText = seeDetails && quota.detailUrl ? quota.detailUrl : resetDisplay;
           // recurring defaults true: a missing flag means the quota
           // refreshes at resetAt. Bonus/one-shot packs set recurring:false
@@ -200,7 +201,7 @@ export default function QuotaTable({
             >
               {/* Name */}
               <div className="flex w-36 min-w-0 items-center gap-1.5">
-                <span className="text-[10px] shrink-0">{colors.emoji}</span>
+                {colors.emoji && <span className="text-[10px] shrink-0">{colors.emoji}</span>}
                 <span className={`${nameText} font-medium text-text-primary truncate`}>
                   {quota.name}
                 </span>
@@ -215,6 +216,7 @@ export default function QuotaTable({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.max(0, Math.min(100, Math.round(quota.remaining)))}
+                  aria-valuetext={quota.remainingLabel || undefined}
                   className={`${compact ? "h-1" : "h-1.5"} rounded-full overflow-hidden border ${colors.bgLight} ${
                     quota.remaining === 0 ? "border-border" : "border-transparent"
                   }`}
@@ -228,7 +230,7 @@ export default function QuotaTable({
 
                 <div className={`flex items-center justify-between gap-1 min-w-0 ${compact ? "text-[10px]" : "text-xs"}`}>
                   <span
-                    className="text-text-muted tabular-nums truncate"
+                    className={`text-text-muted tabular-nums ${quota.unavailable ? "break-words" : "truncate"}`}
                     title={
                       quota.unavailable
                         ? quota.emptyMessage
@@ -236,7 +238,7 @@ export default function QuotaTable({
                         ? `${quota.used.toLocaleString()} used · Unlimited`
                         : isCreditBalance
                         ? `Credit balance: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                        : `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}`
+                        : percentUsed || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}`
                     }
                   >
                     {quota.unavailable
@@ -245,12 +247,12 @@ export default function QuotaTable({
                       ? `${quota.used.toLocaleString()} used · Unlimited`
                       : isCreditBalance
                       ? `Credit: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                      : `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}${
+                      : percentUsed || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}${
                           quota.unit ? ` ${quota.unit}` : ""
                         }`}
                   </span>
                   <span className={`font-medium tabular-nums ${isUnlimited ? "text-green-600 dark:text-green-400" : isCreditBalance ? "text-blue-600 dark:text-blue-400" : colors.text} shrink-0`}>
-                    {quota.unavailable || isCreditBalance ? "" : isUnlimited ? "Unlimited" : `${quota.remaining}%`}
+                    {quota.unavailable || isCreditBalance ? "" : isUnlimited ? "Unlimited" : quota.remainingLabel || `${quota.remaining}%`}
                   </span>
                 </div>
               </div>

@@ -879,6 +879,19 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
+      case "tokenharbor":
+        for (const [key, quota] of Object.entries(data.quotas || {})) {
+          normalizedQuotas.push({
+            ...quota,
+            modelKey: key,
+            ...(quota.unavailable ? {} : {
+              remainingPercentage: quota.exhausted ? 0 : 100 - quota.used,
+              remainingLabel: quota.exhausted ? "Exhausted" : quota.used === 100 ? "<1% left" : null,
+            }),
+          });
+        }
+        return normalizedQuotas;
+
       case "alicode":
       case "alicode-intl":
       case "alims-intl":
