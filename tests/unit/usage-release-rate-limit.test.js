@@ -83,6 +83,7 @@ describe("releaseRateLimitFromUsage", () => {
 
   it.each([
     ["a Zen member has funds but other budgets may be exhausted", limited({ provider: "opencode-zen" }), percentQuota(40)],
+    ["Token Harbor has allowance left but its request limit is unknown", limited({ provider: "tokenharbor" }), percentQuota(40)],
     ["a window is exhausted", limited(), percentQuota(0)],
     ["usage is a soft failure", limited(), { message: "Usage API unavailable" }],
     ["usage has no measured window", limited(), { quotas: { x: { unlimited: true } } }],

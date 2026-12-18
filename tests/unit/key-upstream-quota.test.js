@@ -132,6 +132,21 @@ it("keeps Inference Pass usage separate when several keys may share the same all
   expect(result.connections.map(row => row.quotas.weekly.remaining)).toEqual([25, 25]);
 });
 
+it("keeps Token Harbor allowance per connection and preserves explicit exhaustion at rounded 100%", async () => {
+  io.connections.mockResolvedValue(["a", "b"].map(id => ({ ...account("tokenharbor", id), authType: "apikey" })));
+  io.usage.mockImplementation(c => {
+    const exhausted = c.id === "private-b";
+    return { quotas: { pass: { used: exhausted ? 99 : 100, total: 100, unit: "%", resetAt, exhausted } } };
+  });
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: ["tokenharbor"] });
+  const { upstream_quotas: result } = await read();
+  expect(result.aggregated).toEqual([]);
+  expect(result.connections.map(row => row.quotas.pass)).toMatchObject([
+    { used: 100, total: 100, unit: "%", resetAt, exhausted: false, remaining: 0 },
+    { used: 99, total: 100, unit: "%", resetAt, exhausted: true, remaining: 0, remainingPercentage: 0 },
+  ]);
+});
+
 it("separates explicit quota providers from inference permission, including empty lists, reset and malformed data", async () => {
   const restricted = { restricted: true, allow: ["claude/sonnet"] };
   await update({ quotaAccess: "full", quotaProviders: ["cx"], access: restricted });
