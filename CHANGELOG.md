@@ -1,3 +1,10 @@
+# v0.6.4-beta.10 (2026-12-17)
+
+- Added native DeepRelay web search as `dr/search`, including Open WebUI compatibility.
+- Added DeepRelay batch jobs for Chat Completions, Responses, and Anthropic Messages, plus image editing via `/v1/images/edits`.
+- Removed the native compaction flag for DeepRelay, which does not support `/v1/responses/compact`.
+
+
 # v0.6.4-beta.9 (2026-12-17)
 
 - DeepRelay now supports image generation, asynchronous video generation, and embeddings, with automatic model discovery.
