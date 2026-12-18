@@ -2,6 +2,7 @@
 
 - Token Harbor Quota Tracker shows weekly Pass and free-model allowances, including reset times. The prepaid wallet balance remains in the Token Harbor dashboard.
 - Token Harbor now routes `/v1/messages` and `/v1/responses` natively, for both streaming and non-streaming requests.
+- Added Token Harbor image generation with live model discovery. No image models are bundled.
 
 
 # v0.6.4-beta.10 (2026-12-17)
