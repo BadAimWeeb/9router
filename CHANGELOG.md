@@ -1,3 +1,9 @@
+# v0.6.4-beta.13 (2026-12-17)
+
+- OMP's `/usage` Overview shows the next partial refill amount and uses its time for the countdown. Details retain the full reset time when it differs.
+- OMP and Pi show the refill amount as a share of the total quota.
+
+
 # v0.6.4-beta.12 (2026-12-17)
 
 - Anonymized aggregate quotas account for exhausted broader windows on Codex, Claude Code, Antigravity, OpenCode Go, Command Code, and ClinePass.
