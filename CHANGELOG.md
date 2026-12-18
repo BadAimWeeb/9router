@@ -1,3 +1,10 @@
+# v0.6.4-beta.12 (2026-12-17)
+
+- Anonymized aggregate quotas account for exhausted broader windows on Codex, Claude Code, Antigravity, OpenCode Go, Command Code, and ClinePass.
+- The quota API and bundled OMP and Pi extensions show the next known partial refill amount and time.
+- Token Harbor quota rows use the same used / total display as Codex.
+
+
 # v0.6.4-beta.11 (2026-12-17)
 
 - Token Harbor Quota Tracker shows weekly Pass and free-model allowances, including reset times. The prepaid wallet balance remains in the Token Harbor dashboard.
