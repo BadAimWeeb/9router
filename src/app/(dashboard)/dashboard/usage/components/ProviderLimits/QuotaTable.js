@@ -167,7 +167,7 @@ export default function QuotaTable({
             : seeDetails
               ? "See details"
               : formatResetTimeDisplay(quota.resetAt);
-          const percentUsed = quota.unit === "%" ? `${quota.used}% used${quota.used === 100 && quota.exhausted === false ? " (rounded)" : ""}` : null;
+          const percentAllowance = quota.unit === "%" ? `${quota.used} / ${quota.total}${quota.used === 100 && quota.exhausted === false ? " (rounded)" : ""}` : null;
           const resetSecondaryText = seeDetails && quota.detailUrl ? quota.detailUrl : resetDisplay;
           // recurring defaults true: a missing flag means the quota
           // refreshes at resetAt. Bonus/one-shot packs set recurring:false
@@ -238,7 +238,7 @@ export default function QuotaTable({
                         ? `${quota.used.toLocaleString()} used · Unlimited`
                         : isCreditBalance
                         ? `Credit balance: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                        : percentUsed || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}`
+                        : percentAllowance || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}`
                     }
                   >
                     {quota.unavailable
@@ -247,7 +247,7 @@ export default function QuotaTable({
                       ? `${quota.used.toLocaleString()} used · Unlimited`
                       : isCreditBalance
                       ? `Credit: ${quota.total.toFixed(2)} ${quota.currency || ""}`
-                      : percentUsed || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}${
+                      : percentAllowance || `${quota.used.toLocaleString()} / ${quota.total > 0 || quota.unit === "USD" || quota.unit === "requests" ? quota.total.toLocaleString() : "∞"}${
                           quota.unit ? ` ${quota.unit}` : ""
                         }`}
                   </span>

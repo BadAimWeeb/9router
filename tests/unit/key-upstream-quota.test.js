@@ -123,6 +123,131 @@ it("sums compatible accounts, keeps anonymous singletons and respects provider w
   expect(JSON.stringify(result)).not.toMatch(/private-|Account |example\.org|upstream-secret|github/);
 });
 
+it.each([
+  ["codex", "session", "weekly", "spark_session", "spark_weekly"],
+  ["claude", "session (5h)", "weekly (7d)", null, "weekly sonnet (7d)"],
+])("counts only usable five-hour capacity for %s in aggregate mode", async (provider, session, weekly, separateSession, separateWeekly) => {
+  const hourReset = "2030-02-01T05:00:00.000Z";
+  const window = (used, resetAt) => ({ used, total: 100, resetAt });
+  const blocked = account(provider, "blocked");
+  io.connections.mockResolvedValue([blocked, account(provider, "available"), account("github", "unrelated")]);
+  io.usage.mockImplementation(c => ({ quotas: {
+    [session]: window(20, hourReset),
+    [weekly]: window(c.id === "private-available" ? 60 : 100, resetAt),
+    [separateWeekly]: window(40, resetAt),
+    ...(separateSession && { [separateSession]: window(10, hourReset) }),
+  } }));
+
+  await update({ quotaAccess: "anonymized-aggregate" });
+  const result = await (await upstream(request("api/quota"))).json();
+  expect(result.aggregated).toMatchObject([{ provider, quotas: {
+    [session]: { used: 120, total: 200 },
+    [weekly]: { used: 160, total: 200, resetAt },
+    ...(separateSession && { [separateSession]: { used: 20, total: 200, resetAt: hourReset } }),
+  } }]);
+  expect(result.aggregated[0].quotas[session]).not.toHaveProperty("resetAt");
+  expect(result.connections[0].quotas[session]).toMatchObject({ used: 20, remainingPercentage: 80 });
+
+  io.connections.mockResolvedValue([blocked]);
+  expect((await read()).upstream_quotas.connections[0].quotas[session]).toMatchObject({
+    used: 100, remainingPercentage: 0, exhausted: true, resetAt,
+  });
+  for (const quotaAccess of ["full", "anonymized-account"]) {
+    await update({ quotaAccess });
+    expect((await read()).upstream_quotas.connections[0].quotas[session]).toMatchObject({
+      used: 20, remainingPercentage: 80, resetAt: hourReset,
+    });
+  }
+});
+
+it("gates Antigravity model quotas by weekly pool without fabricating five-hour quotas", async () => {
+  const window = (used, at = resetAt) => ({ used, total: 1000, resetAt: at });
+  io.connections.mockResolvedValue([account("antigravity", "first"), account("antigravity", "second")]);
+  io.usage.mockImplementation(c => ({ quotas: {
+    gemini_weekly: window(1000),
+    ...(c.id !== "private-first" && { gemini_argon_weekly: window(100) }),
+    claude_gpt_weekly: window(100),
+    "gemini-4-neon": window(50, "2030-02-01T05:00:00.000Z"),
+    "gemini-4-argon-high": window(50),
+    "claude-opus-5-5": window(50),
+    "gemini-3.1-flash-image": window(50),
+  } }));
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: ["antigravity"] });
+  const mixed = (await read()).upstream_quotas.connections;
+  expect(mixed[0].quotas["gemini-4-argon-high"]).toMatchObject({ used: 1000, resetAt, remainingPercentage: 0 });
+  expect(mixed[1].quotas["gemini-4-argon-high"]).toMatchObject({ used: 50 });
+  io.connections.mockResolvedValue([account("antigravity", "second"), account("antigravity", "third")]);
+  const [{ quotas }] = (await read()).upstream_quotas.aggregated;
+  expect(Object.keys(quotas).some(key => key.endsWith("_session"))).toBe(false);
+  expect(quotas).toMatchObject({
+    gemini_weekly: { used: 2000 },
+    "gemini-4-neon": { used: 2000, resetAt, nextReplenishment: { at: resetAt, amount: 2000 } },
+    "gemini-4-argon-high": { used: 100 },
+    "claude-opus-5-5": { used: 100 },
+    "gemini-3.1-flash-image": { used: 100 },
+  });
+});
+
+it.each([
+  ["opencode-go", "Rolling", "Weekly"],
+  ["clinepass", "Session (5h)", "Weekly (7d)"],
+  ["commandcode", "Session (5h)", "Weekly"],
+])("excludes %s capacity blocked by weekly or monthly exhaustion", async (provider, shortKey, weeklyKey) => {
+  const hourReset = "2030-02-01T05:00:00.000Z";
+  const monthReset = "2030-03-01T00:00:00.000Z";
+  io.connections.mockResolvedValue([account(provider, "monthly"), account(provider, "weekly")]);
+  io.usage.mockImplementation(c => {
+    const monthly = c.id === "private-monthly";
+    return {
+      ...(provider === "commandcode" && monthly && { monthlyAllowance: { exhausted: true, resetAt: monthReset } }),
+      quotas: {
+        [shortKey]: { used: 20, total: 100, resetAt: hourReset },
+        [weeklyKey]: { used: monthly ? 50 : 100, total: 100, resetAt },
+        ...(provider === "commandcode"
+          ? { Credits: { used: 95, total: 100, resetAt: monthReset } }
+          : { Monthly: { used: monthly ? 100 : 70, total: 100, resetAt: monthReset } }),
+      },
+    };
+  });
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: [provider] });
+  const [{ quotas }] = (await read()).upstream_quotas.aggregated;
+  expect(quotas[shortKey]).toEqual({ used: 200, total: 200, nextReplenishment: { at: resetAt, amount: 100 } });
+  expect(quotas[weeklyKey]).toEqual({ used: 200, total: 200, nextReplenishment: { at: resetAt, amount: 100 } });
+  if (provider === "commandcode") expect(quotas.Credits.used).toBe(190);
+  else expect(quotas.Monthly.used).toBe(170);
+});
+
+it("reports the first actual gain, summing simultaneous progressive replenishments", async () => {
+  const early = "2030-02-01T05:00:00.000Z";
+  const later = "2030-02-07T00:00:00.000Z";
+  const windows = [[0, early, 2], [30, resetAt, 2], [25, resetAt, 3], [70, later, 4],
+    [40, null, 2], [85, "2000-01-01T00:00:00.000Z", 2], [50, early, null]];
+  io.connections.mockResolvedValue(windows.map((_, index) => account("synthetic", index)));
+  io.usage.mockImplementation(c => {
+    const [used, at, nextReplenishAmount] = windows[Number(c.id.slice("private-".length))];
+    return { quotas: { Weekly: { used, total: 100, resetAt: at, nextReplenishAmount } } };
+  });
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: ["synthetic"] });
+  const [{ quotas }] = (await read()).upstream_quotas.aggregated;
+  expect(quotas.Weekly).toEqual({ used: 300, total: 700, nextReplenishment: { at: resetAt, amount: 5 } });
+});
+
+it("does not promise a refill before every blocker clears or before the original window recovers", async () => {
+  const short = { used: 75, total: 100, resetAt: "2030-02-07T00:00:00.000Z" };
+  const monthly = { used: 100, total: 100, resetAt };
+  io.connections.mockResolvedValue([account("opencode-go", "early-month")]);
+  io.usage.mockResolvedValue({ quotas: { Rolling: short, Weekly: { ...monthly, resetAt: null }, Monthly: monthly } });
+  await update({ quotaAccess: "anonymized-aggregate", quotaProviders: ["opencode-go"] });
+  const projected = async () => (await read()).upstream_quotas.connections[0].quotas.Rolling;
+  const unknown = await projected();
+  expect(unknown).toMatchObject({ used: 100, remaining: 0, resetAt: null });
+  expect(unknown).not.toHaveProperty("nextReplenishment");
+  io.usage.mockResolvedValue({ quotas: { Rolling: short, Monthly: monthly } });
+  expect(await projected()).toMatchObject({ nextReplenishment: { at: resetAt, amount: 25 } });
+  io.usage.mockResolvedValue({ quotas: { Rolling: { ...short, used: 100 }, Monthly: monthly } });
+  expect(await projected()).toMatchObject({ nextReplenishment: { at: short.resetAt, amount: 100 } });
+});
+
 it("keeps Inference Pass usage separate when several keys may share the same allowance", async () => {
   io.connections.mockResolvedValue(["a", "b"].map(id => ({ ...account("inference-net", id), authType: "apikey" })));
   io.usage.mockResolvedValue({ quotas: { weekly: { used: 75, total: 100, unit: "%" } } });

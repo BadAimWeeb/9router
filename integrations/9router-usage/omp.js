@@ -1,5 +1,5 @@
 import { ompModelOverride } from "./compaction.js";
-import { label, readBalances } from "./quotas.js";
+import { label, readBalances, replenishmentLabel } from "./quotas.js";
 
 function gatewayBase(url) {
   if (!url) return null;
@@ -162,7 +162,7 @@ export default function nineRouterExtension(pi) {
   pi.registerProvider("9router", {
     usage: {
       id: "9router",
-      cacheVersion: 3,
+      cacheVersion: 4,
       usesRequestKey: true,
       validatesCredentials: false,
       retainLastGoodOnFailure: false,
@@ -183,11 +183,14 @@ export default function nineRouterExtension(pi) {
           limits: balances.map(row => {
             const usedFraction = row.total == null ? undefined : row.total === 0 ? 1 : Math.min(1, row.used / row.total);
             const windowId = row.reset_interval ?? undefined;
+            const refill = replenishmentLabel(row);
             return {
               id: `${provider}:${row.id}`,
               label: label(row),
               scope: usageScope(row, provider, credential.accountId, windowId, weighted > 1),
-              window: windowId ? { id: windowId, label: windowId, resetsAt: row.resets_at ? Date.parse(row.resets_at) : undefined } : undefined,
+              window: windowId ? { id: windowId, label: windowId, resetsAt: row.resets_at ? Date.parse(row.resets_at) : undefined,
+                ...(row.partialReset && { resetLabel: "replenishes" }) } : undefined,
+              ...(refill && { notes: [refill] }),
               amount: {
                 unit: row.type, used: row.used, limit: row.total, usedFraction,
                 remaining: row.total == null ? row.remaining : Math.max(0, row.remaining ?? row.total - row.used),

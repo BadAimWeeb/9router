@@ -13,6 +13,7 @@ import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/rout
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { USAGE_APIKEY_PROVIDERS, resolveProviderId } from "@/shared/constants/providers";
 import { getAllowedQuotaProviders } from "./keyAccess.js";
+import { getAntigravityModelFamily } from "./antigravityQuota.js";
 import {
   normalizeQuotaAccess,
   QUOTA_ACCESS_NONE,
@@ -22,6 +23,68 @@ import {
 } from "@/shared/utils/quotaAccess";
 
 const providerId = (provider) => resolveProviderId(provider).toLowerCase();
+
+const aggregateWindows = new Map([
+  ["codex", [["session", "weekly"], ["review_session", "review_weekly"], ["spark_session", "spark_weekly"]]],
+  ["claude", [["session (5h)", "weekly (7d)"]]],
+  ["opencode-go", [["Rolling", "Weekly", "Monthly"], ["Weekly", "Monthly"]]],
+  ["clinepass", [["Session (5h)", "Weekly (7d)", "Monthly"], ["Weekly (7d)", "Monthly"]]],
+  ["commandcode", [["Session (5h)", "Weekly"], ["Weekly"]]],
+]);
+
+const isExhausted = (q) => q.exhausted ?? (q.total > 0 && q.used >= q.total);
+
+function windowReplenishment(raw, quota, now) {
+  const { resetAt, used, total } = quota;
+  if (!resetAt || resetAt <= now || raw.unlimited || raw.isCreditBalance || raw.recurring === false || raw.neverExpires) return null;
+  const depleted = quota.exhausted === true ? total : Math.min(used, total);
+  const amount = raw.nextReplenishAmount === undefined ? depleted : Math.min(raw.nextReplenishAmount, depleted);
+  return amount > 0 ? { at: resetAt, amount } : null;
+}
+
+function applyGate(quotas, key, constraints, now) {
+  const quota = quotas[key];
+  if (!quota) return;
+  let blocked = false;
+  let unlockAt = "";
+  for (const q of constraints) {
+    if (!q || !isExhausted(q) || (q.resetAt && q.resetAt <= now)) continue;
+    blocked = true;
+    if (!q.resetAt) { unlockAt = null; break; }
+    if (q.resetAt > unlockAt) unlockAt = q.resetAt;
+  }
+  if (!blocked) return;
+
+  // A short reset cannot restore capacity while a broader limit still blocks it.
+  if (isExhausted(quota)) {
+    if (!quota.nextReplenishment) unlockAt = null;
+    else if (unlockAt && quota.nextReplenishment.at > unlockAt) unlockAt = quota.nextReplenishment.at;
+  }
+  const refill = quota.nextReplenishment;
+  const remaining = isExhausted(quota) ? 0 : Math.max(0, quota.remaining);
+  const amount = remaining + (unlockAt && refill && refill.at <= unlockAt ? refill.amount : 0);
+  if (unlockAt && amount > 0) quota.nextReplenishment = { at: unlockAt, amount };
+  else delete quota.nextReplenishment;
+  Object.assign(quota, { used: quota.total, remaining: 0, remainingPercentage: 0, exhausted: true, resetAt: unlockAt });
+}
+
+function applyAggregateGates(provider, quotas, monthlyAllowance, now) {
+  // Evaluate shorter windows before gating their longer blockers.
+  for (const [target, ...blockers] of aggregateWindows.get(provider) || []) {
+    const constraints = blockers.map(key => quotas[key]);
+    if (provider === "commandcode" && monthlyAllowance) constraints.push(monthlyAllowance);
+    applyGate(quotas, target, constraints, now);
+  }
+  if (provider !== "antigravity") return;
+
+  for (const key of Object.keys(quotas)) {
+    // Keep real weekly and per-model rows; never invent a missing 5h window.
+    const family = key.endsWith("_session") ? key.slice(0, -8) : getAntigravityModelFamily(key);
+    if (!family) continue;
+    const weekly = quotas[`${family}_weekly`] ?? (family === "gemini_argon" && !quotas.gemini_argon_session ? quotas.gemini_weekly : null);
+    applyGate(quotas, key, [weekly], now);
+  }
+}
 
 /**
  * Aggregation for "anonymized-aggregate" mode. Connections sharing a provider
@@ -53,15 +116,20 @@ function aggregateQuotas(rows) {
     for (const k of quotaKeys) {
       const { unit, resetAt } = members[0].quotas[k] || {};
       let sharedReset = resetAt;
+      let nextReplenishment;
       let used = 0, total = 0;
       for (const m of members) {
         const q = m.quotas?.[k];
         if (!q || q.unit !== unit || q.isCreditBalance) { aggregatable = false; break; }
         if (q.resetAt !== resetAt) sharedReset = null;
         used += q.used; total += q.total;
+        const refill = q.nextReplenishment;
+        if (refill && (!nextReplenishment || refill.at < nextReplenishment.at)) nextReplenishment = { ...refill };
+        else if (refill && refill.at === nextReplenishment?.at) nextReplenishment.amount += refill.amount;
       }
       if (!aggregatable) break;
-      agg[k] = { used, total, ...(unit ? { unit } : {}), ...(sharedReset ? { resetAt: sharedReset } : {}) };
+      agg[k] = { used, total, ...(unit ? { unit } : {}), ...(sharedReset ? { resetAt: sharedReset } : {}),
+        ...(nextReplenishment ? { nextReplenishment } : {}) };
     }
     if (!aggregatable) { fallbacks.push(...members); continue; }
 
@@ -91,7 +159,7 @@ function pct(used, total) {
   return Math.round(((total - used) / total) * 100);
 }
 
-async function fetchConnectionQuota(connection, machineId, { anonymized, force, signal }) {
+async function fetchConnectionQuota(connection, machineId, { anonymized, aggregate, force, signal }) {
   const isOAuth = connection.authType === "oauth";
   const isApikeyAuth = connection.authType === "apikey" || connection.authType === "api_key";
   const isApikeyEligible = isApikeyAuth && USAGE_APIKEY_PROVIDERS.includes(connection.provider);
@@ -130,6 +198,7 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force, 
     if (usage.message && !usage.quotas) return null; // provider not implemented / auth expired
 
     const quotas = Object.create(null);
+    const now = new Date().toISOString();
     for (const [quotaName, q] of Object.entries(usage.quotas || {})) {
       if (Number.isFinite(q?.used) && Number.isFinite(q.total)) {
         quotas[quotaName] = {
@@ -145,8 +214,13 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force, 
           ...(q.isCreditBalance === true ? { isCreditBalance: true, remainingPercentage: null,
             ...(typeof q.currency === "string" ? { currency: q.currency } : {}) } : {}),
         };
+        if (aggregate) {
+          const refill = windowReplenishment(q, quotas[quotaName], now);
+          if (refill) quotas[quotaName].nextReplenishment = refill;
+        }
       }
     }
+    if (aggregate) applyAggregateGates(conn.provider, quotas, usage.monthlyAllowance, now);
 
     const identity = anonymized ? anonymizeConnection(connection, machineId) : {
       id: connection.id,
@@ -161,7 +235,7 @@ async function fetchConnectionQuota(connection, machineId, { anonymized, force, 
       isActive: connection.isActive !== false,
       plan: !anonymized && typeof usage.plan === "string" ? usage.plan : null,
       message: null,
-      downloadedAt: new Date().toISOString(),
+      downloadedAt: now,
       quotas,
       // Provider messages can contain account details or raw HTTP errors.
       rawMessage: null,
@@ -195,7 +269,9 @@ export async function getUpstreamQuota({ quotaAccess, quotaProviders, access }, 
   for (let i = 0; i < connections.length; i += batchSize) {
     signal?.throwIfAborted();
     const batch = connections.slice(i, i + batchSize);
-    const rows = await Promise.all(batch.map(c => fetchConnectionQuota(c, machineId, { anonymized, force, signal })));
+    const rows = await Promise.all(batch.map(c => fetchConnectionQuota(c, machineId, {
+      anonymized, aggregate: mode === QUOTA_ACCESS_AGGREGATE, force, signal,
+    })));
     for (const [index, row] of rows.entries()) {
       if (row) results.push(row);
       else {
