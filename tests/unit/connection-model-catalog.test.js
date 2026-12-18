@@ -87,6 +87,27 @@ it("surfaces rejected credentials without caching them and retains the offline f
   expect(fixture.upstream).toHaveBeenCalledTimes(3);
 });
 
+it("discovers Token Harbor image outputs only when the live catalog offers them", async () => {
+  fixture.connection = makeConnection("fixture-tokenharbor-images");
+  const vision = { id: "vision", architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] } };
+  fixture.upstream.mockResolvedValueOnce(Response.json({ data: [vision] }));
+  const images = async () => (await buildModelsList(["image"])).filter(row => row.owned_by === "tokenharbor");
+  expect(await images()).toEqual([]);
+  fixture.upstream.mockResolvedValueOnce(Response.json({ data: [
+    vision,
+    { id: "future-image", architecture: { output_modalities: ["image"] } },
+    { id: "typed-image", type: "image" },
+    { id: "retired-image", type: "image", status: "inactive" },
+  ] }));
+  const { models } = await (await list(true)).json();
+  expect(models.filter(model => model.kind === "image").map(model => model.id)).toEqual(["future-image", "typed-image"]);
+  expect(await images()).toEqual([
+    expect.objectContaining({ id: "tokenharbor/future-image", kind: "image" }),
+    expect.objectContaining({ id: "tokenharbor/typed-image", kind: "image" }),
+  ]);
+  expect(await gateway()).toEqual(["tokenharbor/vision"]);
+});
+
 it("publishes active DeepRelay models only in their matching listings and pickers", async () => {
   fixture.connection = { ...makeConnection("fixture-deeprelay"), provider: "deeprelay" };
   fixture.upstream.mockResolvedValueOnce(Response.json({ data: [
