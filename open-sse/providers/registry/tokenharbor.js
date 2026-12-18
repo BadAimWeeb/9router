@@ -45,5 +45,7 @@ export default {
     { id: "grok-4.7", name: "Grok 4.7" },
   ],
   passthroughModels: true,
+  serviceKinds: ["llm", "image"],
+  imageConfig: { baseUrl: "https://tokenharbor.ai/v1/images/generations" },
   features: { usage: true, usageApikey: true },
 };

@@ -26,6 +26,7 @@ const ADAPTERS = {
   pollinations,
   openai: createOpenAIAdapter("openai"),
   deeprelay,
+  tokenharbor: createOpenAIAdapter("tokenharbor"),
   minimax: createOpenAIAdapter("minimax"),
   openrouter: createOpenAIAdapter("openrouter"),
   nanogpt: createNanoGptImageAdapter("nanogpt"),

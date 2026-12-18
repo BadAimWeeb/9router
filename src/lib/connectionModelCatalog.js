@@ -44,6 +44,13 @@ async function fetchCatalog(provider, token, proxy) {
       if (item.status && item.status !== "active") continue;
       const modality = item.modality ?? item.category;
       if (["image", "video", "embedding"].includes(modality)) kind = modality;
+    } else if (provider === "tokenharbor") {
+      if (item.status && item.status !== "active") continue;
+      const output = item.architecture?.output_modalities;
+      const type = item.kind || item.model_type || item.type || item.modality || item.category;
+      if (Array.isArray(output) && output.length ? output.includes("image") && !output.includes("text") : type === "image") {
+        kind = "image";
+      }
     }
     if (!kind && (!isChatRow(provider, item) || isNonChatModel(provider, id))) continue;
     const label = item.display_name || item.name;

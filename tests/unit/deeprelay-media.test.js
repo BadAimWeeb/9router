@@ -85,6 +85,20 @@ it("generates base64 images using only the DeepRelay request fields", async () =
   expect(await result.response.json()).toEqual(image);
 });
 
+it("sends explicitly selected Token Harbor image models to its generation endpoint", async () => {
+  const image = { created: 1, data: [{ url: "https://example.com/generated.png" }] };
+  fixture.network.mockResolvedValueOnce(Response.json(image));
+  const result = await handleImageGenerationCore({
+    modelInfo: { provider: "tokenharbor", model: "future-image" }, credentials: { apiKey: "thk_fixture" },
+    body: { prompt: "An origami boat", n: 2, size: "1024x1024", response_format: "url" },
+  });
+  const [url, init] = fixture.network.mock.lastCall;
+  expect(url).toBe("https://tokenharbor.ai/v1/images/generations");
+  expect(init.headers.Authorization).toBe("Bearer thk_fixture");
+  expect(JSON.parse(init.body)).toEqual({ model: "future-image", prompt: "An origami boat", n: 2, size: "1024x1024", response_format: "url" });
+  expect(await result.response.json()).toEqual(image);
+});
+
 it.each(["json", "multipart"])("edits a DeepRelay image through the %s API", async (format) => {
   const image = { created: 1, data: [{ b64_json: "aW1hZ2U=" }] };
   fixture.network.mockResolvedValueOnce(Response.json(image));
