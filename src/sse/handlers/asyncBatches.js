@@ -1,5 +1,7 @@
 import sail from "open-sse/providers/registry/sail.js";
 import inferenceNet from "open-sse/providers/registry/inference-net.js";
+import { deepRelayModelId, deepRelayUpstreamId } from "open-sse/config/connectionModelCatalog.js";
+import { resolveConnectionModelCatalog } from "@/lib/connectionModelCatalog.js";
 import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
 import { getProviderConnections } from "@/lib/db/index.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
@@ -19,17 +21,21 @@ const OPENROUTER = "openrouter";
 const SAIL = sail.id;
 const INFERENCE = inferenceNet.id;
 const NANOGPT_PAYG = "nanogpt-payg";
-const PROVIDERS = [OPENAI, OPENROUTER, SAIL, INFERENCE, NANOGPT_PAYG];
+const DEEPRELAY = "deeprelay";
+const PROVIDERS = [OPENAI, OPENROUTER, SAIL, INFERENCE, NANOGPT_PAYG, DEEPRELAY];
 const MAX_BATCH_BYTES = 64 * 1024 * 1024;
 const MAX_ROW_BYTES = 32 * 1024 * 1024;
 const MAX_ROWS = 50_000;
 const RESPONSES = "/v1/responses";
 const CHAT = "/v1/chat/completions";
+const MESSAGES = "/v1/messages";
 const COMPLETIONS = "/v1/completions";
 const IMAGES = "/v1/images/generations";
 const TRANSCRIPTIONS = "/v1/audio/transcriptions";
 const EMBEDDINGS = "/v1/embeddings";
 const TEXT_ENDPOINTS = [RESPONSES, CHAT];
+const DEEPRELAY_ENDPOINTS = [...TEXT_ENDPOINTS, MESSAGES];
+const FILE_BATCH_PROVIDERS = new Set([OPENAI, INFERENCE, NANOGPT_PAYG, DEEPRELAY]);
 const ROUTER_ENDPOINTS = new Map([
   ["text", TEXT_ENDPOINTS],
   ["embeddings", [EMBEDDINGS]],
@@ -117,6 +123,12 @@ function nanoGptEmbeddingRate(target) {
   return price.per_million_tokens * 0.5;
 }
 
+async function deepRelayBatchModels(connection) {
+  const { models, error } = await resolveConnectionModelCatalog(connection);
+  if (error) throw new Error(error);
+  return models.filter(model => model.batchEligible).map(model => ({ ...model, endpoints: DEEPRELAY_ENDPOINTS }));
+}
+
 async function loadCatalog(request, provider) {
   if (!PROVIDERS.includes(provider)) return null;
   const connection = (await getProviderConnections({ provider, isActive: true }))
@@ -126,6 +138,7 @@ async function loadCatalog(request, provider) {
   if (provider === NANOGPT_PAYG) {
     return nanoGptBatchModels(await resolveConnectionProxyConfig(connection.providerSpecificData || {}));
   }
+  if (provider === DEEPRELAY) return deepRelayBatchModels(connection);
   if (provider !== OPENAI) return hostedModels(provider);
   const response = await requestAsyncUpstream(request, connection, "/models");
   if (!response.ok) return null;
@@ -136,7 +149,7 @@ async function loadCatalog(request, provider) {
 }
 
 function catalogEntry(provider, { id, name }) {
-  return { id: `${provider}/${id}`, name, provider };
+  return { id: `${provider}/${id}`, name, provider, ...(provider === DEEPRELAY && { endpoints: DEEPRELAY_ENDPOINTS }) };
 }
 
 export async function loadBatchModelCatalog(request, provider) {
@@ -147,6 +160,9 @@ export async function loadBatchModelCatalog(request, provider) {
     if (provider === NANOGPT_PAYG) {
       entry.supportsChatInput = endpoints.includes(CHAT);
       entry.supportsEmbeddingInput = endpoints.includes(EMBEDDINGS);
+    } else if (provider === DEEPRELAY) {
+      entry.supportsChatInput = true;
+      entry.supportsMessagesInput = true;
     }
     return entry;
   }) ?? null;
@@ -288,7 +304,10 @@ function nanoGptRowError(body, endpoint, modelId) {
   return "NanoGPT batch rows support Chat Completions, Responses and Embeddings only.";
 }
 
-function encodeRows(requests, provider, target) {
+function encodeRows(requests, provider, target, requestedEndpoint) {
+  const deepRelay = provider === DEEPRELAY;
+  const maxRowBytes = deepRelay ? 8 * 1024 * 1024 : MAX_ROW_BYTES;
+  const upstreamId = deepRelay ? deepRelayUpstreamId(target.id) : target.id;
   const seen = new Set();
   const lines = [];
   let bytes = 0;
@@ -298,9 +317,20 @@ function encodeRows(requests, provider, target) {
         typeof row.custom_id !== "string" || !row.custom_id.trim() || seen.has(row.custom_id) || !isObject(row.body)) {
       return badRequest("Every Batch row requires a unique custom_id and an inference body.");
     }
-    const next = inferenceEndpoint(target.endpoints, row.body);
+    const next = requestedEndpoint ?? inferenceEndpoint(target.endpoints, row.body);
     if (!next || (endpoint && endpoint !== next) || !safeInferenceBody(row.body, provider, next)) {
       return badRequest("Batch rows must use one supported inference format, without per-row routing or stored resources.");
+    }
+    if (deepRelay) {
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(row.custom_id)) return badRequest("Invalid DeepRelay Batch custom_id.");
+      const { messages, input, tools } = row.body;
+      if (next === RESPONSES ? input == null || messages != null : !Array.isArray(messages) || !messages.length || input != null) {
+        return badRequest("DeepRelay Batch rows must match the selected endpoint.");
+      }
+      if (tools != null && (!Array.isArray(tools) || tools.some(tool => !isObject(tool) ||
+          (next === MESSAGES ? tool.type != null && tool.type !== "custom" : tool.type !== "function")))) {
+        return badRequest("DeepRelay Batch supports client-defined tools only.");
+      }
     }
     if (provider === NANOGPT_PAYG) {
       const invalid = nanoGptRowError(row.body, next, target.id);
@@ -321,8 +351,8 @@ function encodeRows(requests, provider, target) {
     }
     const native = provider === SAIL
       ? { custom_id: row.custom_id, params: { ...body, model: target.id } }
-      : provider === OPENAI || provider === INFERENCE || provider === NANOGPT_PAYG
-      ? { custom_id: row.custom_id, method: "POST", url: endpoint, body: { ...body, model: target.id } }
+      : FILE_BATCH_PROVIDERS.has(provider)
+      ? { custom_id: row.custom_id, method: "POST", url: endpoint, body: { ...body, model: upstreamId } }
       : { custom_id: row.custom_id, body };
     let line;
     try { line = JSON.stringify(native); } catch (error) {
@@ -331,7 +361,7 @@ function encodeRows(requests, provider, target) {
     }
     const size = Buffer.byteLength(line);
     bytes += size + 1;
-    if (size > MAX_ROW_BYTES || bytes > MAX_BATCH_BYTES) return tooLarge();
+    if (size > maxRowBytes || bytes > MAX_BATCH_BYTES) return tooLarge();
     lines.push(line);
   }
   return { endpoint, lines, bytes };
@@ -351,6 +381,17 @@ function publicBatch(resource, value) {
     status: value.status,
     created_at: value.created_at ?? resource.createdAt,
     request_counts: value.request_counts ?? null,
+    ...(resource.provider === DEEPRELAY && value.deeprelay && { deeprelay: {
+      pause_reason: value.deeprelay.pause_reason,
+      next_window_at: value.deeprelay.next_window_at,
+      scheduled_for: value.deeprelay.scheduled_for,
+      estimated_completion_at: value.deeprelay.estimated_completion_at,
+      expires_at: value.deeprelay.expires_at,
+      rate_tier: value.deeprelay.rate_tier,
+      estimated_cost: value.deeprelay.estimated_cost,
+      cost: value.deeprelay.cost,
+      request_counts: value.deeprelay.request_counts,
+    } }),
   };
 }
 
@@ -389,32 +430,38 @@ export async function handleBatchSubmit(request) {
   if (denied) return denied;
   const body = await parseBounded(request);
   if (body instanceof Response) return body;
-  if (!isObject(body) || Object.keys(body).some((key) => !REQUEST_KEYS.has(key)) || typeof body.model !== "string" ||
+  if (!isObject(body) || Object.keys(body).some((key) => key !== "endpoint" && !REQUEST_KEYS.has(key)) || typeof body.model !== "string" ||
       !Array.isArray(body.requests) || !body.requests.length) return badRequest("Supply a Batch model ID and a non-empty requests array.");
   if (body.requests.length > MAX_ROWS) return tooLarge();
   const split = body.model.indexOf("/");
-  const provider = body.model.slice(0, split);
-  const id = body.model.slice(split + 1);
+  const prefix = body.model.slice(0, split);
+  const provider = prefix === "dr" || prefix === "relay" ? DEEPRELAY : prefix;
+  const modelId = body.model.slice(split + 1);
+  const id = provider === DEEPRELAY ? deepRelayModelId(modelId) : modelId;
   if (split < 1 || !PROVIDERS.includes(provider) || !id) return badRequest("Use a provider-qualified model ID from /v1/batches/models.");
+  if (Object.hasOwn(body, "endpoint") && (provider !== DEEPRELAY || !DEEPRELAY_ENDPOINTS.includes(body.endpoint))) {
+    return badRequest("An explicit endpoint is only supported for DeepRelay Chat, Messages, and Responses batches.");
+  }
   const access = await authorizeAsyncSubmission(auth, provider, id);
   if (access) return access;
   let connection;
   let proxyOptions;
-  if (provider === NANOGPT_PAYG) {
+  if (provider === NANOGPT_PAYG || provider === DEEPRELAY) {
     connection = await selectAsyncConnection(auth, provider, id);
     if (connection instanceof Response) return connection;
-    proxyOptions = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+    if (provider === NANOGPT_PAYG) proxyOptions = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
   }
   let target;
   try {
     target = provider === OPENAI ? openAiTarget(id)
       : provider === NANOGPT_PAYG ? (await nanoGptBatchModels(proxyOptions)).find(model => model.id === id)
+      : provider === DEEPRELAY ? (await deepRelayBatchModels(connection._connection ?? connection)).find(model => model.id === id)
       : (provider === OPENROUTER ? await routerModels() : hostedModels(provider)).find(model => model.id === id);
   } catch {
     return asyncError(503, "The upstream Batch model catalog is unavailable.");
   }
   if (!target) return badRequest("This model does not support Batch through the selected provider.");
-  const rows = encodeRows(body.requests, provider, target);
+  const rows = encodeRows(body.requests, provider, target, body.endpoint);
   if (rows instanceof Response) return rows;
   if (!connection) {
     connection = await selectAsyncConnection(auth, provider, id);
@@ -429,11 +476,11 @@ export async function handleBatchSubmit(request) {
         error.status ? error.message : "Could not verify NanoGPT billing or model availability. No file upload was sent.");
     }
   }
-  const response = provider === OPENAI || provider === INFERENCE || provider === NANOGPT_PAYG
+  const response = FILE_BATCH_PROVIDERS.has(provider)
     ? await createFileBatch(request, connection, rows) : await createInlineBatch(request, connection, id, rows);
   const value = await upstreamObject(response);
   if (value instanceof Response) return value;
-  const metadata = { model: body.model };
+  const metadata = { model: provider === DEEPRELAY ? `${provider}/${id}` : body.model };
   if (provider === NANOGPT_PAYG) {
     metadata.endpoint = rows.endpoint;
     if (rows.endpoint === EMBEDDINGS) {

@@ -13,6 +13,7 @@ import { webAdapters } from "../web/index.js";
 import { handleChatSearch } from "./chatSearch.js";
 import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
 import { runParallelSearch } from "./parallel.js";
+import { runDeepRelaySearch } from "./deeprelay.js";
 
 const GLOBAL_TIMEOUT_MS = 15000;
 const NON_RETRIABLE = new Set([400, 401, 403, 404]);
@@ -217,7 +218,7 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
  * @param {AbortSignal} [options.signal]
  * @param {object} [options.proxyOptions]
  */
-export async function handleSearchCore({ body, provider, providerConfig, credentials, log, signal, proxyOptions }) {
+export async function handleSearchCore({ body, provider, providerConfig, credentials, log, signal, proxyOptions, resolveSearchModel }) {
   const globalStartTime = Date.now();
 
   // 1. Sanitize query
@@ -228,6 +229,12 @@ export async function handleSearchCore({ body, provider, providerConfig, credent
   const { clean, error: sanitizeError } = vertical ? { clean: "" } : sanitizeQuery(body.query || "");
   if (sanitizeError) return errorResult(400, sanitizeError);
   const normalizedBody = { ...body, query: clean };
+
+  if (provider.id === "deeprelay" && provider.searchViaChat) {
+    const result = await runDeepRelaySearch({ body: normalizedBody, config: provider.searchViaChat, credentials, signal, proxyOptions, resolveSearchModel });
+    if (result.success) return { ...successResult(result.data), tokens: result.tokens };
+    return { ...errorResult(result.status, result.error, result.retryAfter), retryable: result.retryable };
+  }
 
   // 2. Route: dedicated search API takes priority over chat-based
   let result;

@@ -698,7 +698,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (provider.hidden || (!provider.noAuth && !activeConnectionByProvider.has(provider.id))) continue;
       const connection = activeConnectionByProvider.get(provider.id);
       const alias = connection?.providerSpecificData?.prefix?.trim() || provider.alias || provider.id;
-      if (kindFilter.includes("webSearch") && provider.searchConfig && !provider.hiddenKinds?.includes("webSearch")) {
+      if (kindFilter.includes("webSearch") && (provider.searchConfig || provider.searchViaChat) && !provider.hiddenKinds?.includes("webSearch")) {
         models.push({ id: `${alias}/search`, object: "model", kind: "webSearch", owned_by: alias });
       }
       if (kindFilter.includes("webFetch") && provider.fetchConfig && !provider.hiddenKinds?.includes("webFetch")) {

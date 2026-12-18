@@ -91,7 +91,7 @@ it("publishes active DeepRelay models only in their matching listings and picker
   fixture.connection = { ...makeConnection("fixture-deeprelay"), provider: "deeprelay" };
   fixture.upstream.mockResolvedValueOnce(Response.json({ data: [
     { id: "deeprelay/new-chat", modality: "chat", status: "active", context_length: 123456 },
-    { id: "deeprelay/image-gen", modality: "image", status: "active" },
+    { id: "deeprelay/image-gen", modality: "image", status: "active", supported_parameters: ["image", "size"] },
     { id: "deeprelay/vector", category: "embedding", status: "active" },
     { id: "deeprelay/movie", modality: "video", status: "active" },
     { id: "deeprelay/retired-image", modality: "image", status: "inactive" },
@@ -103,7 +103,7 @@ it("publishes active DeepRelay models only in their matching listings and picker
   expect(response.status).toBe(200);
   expect(models).toEqual([
     expect.objectContaining({ id: "new-chat", contextLength: 123456 }),
-    expect.objectContaining({ id: "image-gen", kind: "image" }),
+    expect.objectContaining({ id: "image-gen", kind: "image", capabilities: { imageEdit: true } }),
     expect.objectContaining({ id: "vector", kind: "embedding" }),
     expect.objectContaining({ id: "movie", kind: "video" }),
   ]);
