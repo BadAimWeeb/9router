@@ -94,7 +94,6 @@ it.each([
   ["xai/grok-4.7", "https://api.x.ai/v1/responses", "grok-4.7"],
   ["vercel-ai-gateway/openai/gpt-5.4", "https://ai-gateway.vercel.sh/v1/responses", "openai/gpt-5.4"],
   ["custom-responses/team/model", "https://custom.example/v1/responses", "team/model"],
-  ["dr/gpt-5.4", "https://api.deeprelay.ai/v1/responses", "deeprelay/gpt-5.4"],
   ["openai/gpt-5.4", "https://api.openai.com/v1/responses", "gpt-5.4"],
 ])("compacts and replays %s without pivoting via Chat Completions", async (model, endpoint, upstreamModel) => {
   const response = await compact.POST(request({ model, input }));
@@ -108,6 +107,13 @@ it.each([
   expect(next.status).toBe(200);
   expect(upstream.mock.calls[1][0]).toBe(endpoint);
   expect(sent(1)).toMatchObject({ model: upstreamModel, input: replay });
+});
+
+it("does not advertise or forward DeepRelay native compaction, even with an override", async () => {
+  const { getCompactionCapability } = await import("open-sse/providers/compaction.js");
+  expect(getCompactionCapability("deeprelay", "gpt-5.4", { override: true }).supported).toBe(false);
+  expect((await compact.POST(request({ model: "dr/gpt-5.4", input }))).status).toBe(400);
+  expect(upstream).not.toHaveBeenCalled();
 });
 
 it.each(["openai/gpt-5.4", "openrouter/openai/gpt-5.4[azure]", "nanogpt-payg/openai/gpt-5.4"])("keeps %s threshold compaction on Responses", async model => {

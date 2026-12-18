@@ -71,10 +71,18 @@ export default {
     { id: "muse-glimmer-30b", name: "Muse Glimmer 30B" },
     { id: "gpt-oss-120b", name: "GPT-OSS 120B" },
   ],
-  serviceKinds: ["llm", "image", "video", "embedding"],
-  imageConfig: { baseUrl: "https://api.deeprelay.ai/v1/images/generations" },
+  serviceKinds: ["llm", "image", "video", "embedding", "webSearch", "batch"],
+  imageConfig: {
+    baseUrl: "https://api.deeprelay.ai/v1/images/generations",
+    editsUrl: "https://api.deeprelay.ai/v1/images/edits",
+  },
   videoConfig: { baseUrl: "https://api.deeprelay.ai/v1/videos" },
   embeddingConfig: { baseUrl: "https://api.deeprelay.ai/v1/embeddings" },
+  searchViaChat: {
+    defaultModel: "deepseek-v4.1-flash",
+    endpoint: "https://api.deeprelay.ai/v1/messages",
+    pricingUrl: "https://deeprelay.ai/docs/guides/serverless-inference#web-search-server-tool",
+  },
   passthroughModels: true,
   features: {
     usage: true,

@@ -12,6 +12,7 @@ import { getProviderCredentials } from "./auth.js";
 import { buildKeyAccessContext, enforceKeyAccessResolved, enforceModelBudget, extractClientApiKey } from "./keyAccess.js";
 
 const ROOTS = new Map([
+  ["deeprelay", "https://api.deeprelay.ai/v1"],
   ["openai", "https://api.openai.com/v1"],
   ["openrouter", "https://openrouter.ai/api/v1"],
   ["sail", "https://api.sailresearch.com/v1"],
