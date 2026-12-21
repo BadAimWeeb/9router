@@ -1,8 +1,12 @@
+# v0.6.4-beta.14 (2026-12-20)
+
+- Choose a default upstream for supported NanoGPT Pay-As-You-Go chat models, or override it per request with a trailing `[provider]` tag. NanoGPT Pro remains subscription-only.
+
+
 # v0.6.4-beta.13 (2026-12-17)
 
 - OMP's `/usage` Overview shows the next partial refill amount and uses its time for the countdown. Details retain the full reset time when it differs.
 - OMP and Pi show the refill amount as a share of the total quota.
-- Choose a default upstream for supported NanoGPT Pay-As-You-Go chat models, or override it per request with a trailing `[provider]` tag. NanoGPT Pro remains subscription-only.
 
 
 # v0.6.4-beta.12 (2026-12-17)
