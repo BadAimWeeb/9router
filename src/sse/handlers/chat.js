@@ -28,6 +28,8 @@ import { claudeCompactionBeta, usesResponsesCompaction } from "open-sse/services
 import { compactionError } from "../services/compactionPolicy.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
+import { NANO_GPT_PAYG_PROVIDER } from "open-sse/config/nanogpt.js";
+import { stripThinkingSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
@@ -430,9 +432,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest, request, 
     if (invalidCompaction) return errorResponse(400, invalidCompaction);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const keyFlags = resolveKeyFeatureFlags(keyRecord, chatSettings);
+    const nanoGptDefaults = provider === NANO_GPT_PAYG_PROVIDER ? chatSettings.nanoGptPaygProviderDefaults : null;
+    const nanoGptModelId = nanoGptDefaults && stripThinkingSuffix(model);
+    const nanoGptDefault = nanoGptModelId && Object.hasOwn(nanoGptDefaults, nanoGptModelId)
+      ? nanoGptDefaults[nanoGptModelId] : null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
-      modelInfo,
+      modelInfo: nanoGptDefault && !modelInfo.upstreamProvider ? { ...modelInfo, upstreamProvider: nanoGptDefault } : modelInfo,
       openrouterProviderDefaults: provider === "openrouter" ? chatSettings.openrouterProviderDefaults : undefined,
       credentials: refreshedCredentials,
       log,

@@ -489,6 +489,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   try {
     const result = await executor.execute({
       model,
+      upstreamProvider: modelInfo.upstreamProvider,
       body: translatedBody,
       stream,
       sourceFormat,

@@ -1,5 +1,6 @@
 import REGISTRY from "../providers/registry/index.js";
 import { ALIBABA_STUDIO_PROVIDER, splitAlibabaStudioModel } from "../config/alibabaStudio.js";
+import { NANO_GPT_PAYG_PROVIDER, isNanoGptUpstreamProvider } from "../config/nanogpt.js";
 
 // Alias→id derived from registry single-source: id→id, alias→id, aliases[]→id.
 // Media-only providers without a registry transport entry keep explicit aliases here.
@@ -31,11 +32,12 @@ export function resolveProviderAlias(aliasOrId) {
 
 function resolveModel(provider, model) {
   if (provider === ALIBABA_STUDIO_PROVIDER) return { provider, ...splitAlibabaStudioModel(model) };
-  // ponytail: strip a single trailing OpenRouter slug; endpoint availability is checked upstream.
-  const tag = provider === "openrouter" && typeof model === "string"
+  // Endpoint availability is checked upstream, not during model resolution.
+  const tag = (provider === "openrouter" || provider === NANO_GPT_PAYG_PROVIDER) && typeof model === "string"
     ? /^(.+)\[([a-z0-9-]+(?:\/[a-z0-9-]+)*)\]$/.exec(model)
     : null;
-  return tag ? { provider, model: tag[1], upstreamProvider: tag[2] } : { provider, model };
+  return tag && (provider === "openrouter" || isNanoGptUpstreamProvider(tag[2]))
+    ? { provider, model: tag[1], upstreamProvider: tag[2] } : { provider, model };
 }
 
 /**
