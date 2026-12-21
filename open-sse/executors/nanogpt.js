@@ -4,10 +4,10 @@ import { resolveNanoGptModels } from "../services/nanogptModels.js";
 import { validateNanoGptKey } from "../services/usage/nanogpt.js";
 import { stripThinkingSuffix } from "../translator/concerns/thinkingUnified.js";
 import { FORMATS } from "../translator/formats.js";
+import { NANO_GPT_PAYG_PROVIDER, isNanoGptUpstreamProvider } from "../config/nanogpt.js";
 
-// Allow only ordinary Chat Completions fields. NanoGPT also accepts paid
-// extensions in the body (billing mode, provider selection, fallback models,
-// search, memory, scraping, etc.) and in headers, even on /subscription/v1.
+// Copy only ordinary client fields. Paid extensions, including provider
+// selection, are never forwarded from the client body or headers.
 const chatFields = [
   "messages", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "top_k",
   "stop", "seed", "frequency_penalty", "presence_penalty", "logit_bias", "logprobs", "top_logprobs",
@@ -67,8 +67,12 @@ export class NanoGptExecutor extends BaseExecutor {
       if (body[field] !== undefined) request[field] = body[field];
     }
     if (!stream) delete request.stream_options;
-    // The general endpoint can otherwise draw on the subscription first.
-    if (this.provider === "nanogpt-payg") request.billing_mode = "paygo";
+    if (this.provider === NANO_GPT_PAYG_PROVIDER) {
+      request.billing_mode = "paygo";
+      if (isNanoGptUpstreamProvider(credentials?.upstreamProvider)) {
+        request.provider = { only: [credentials.upstreamProvider], allow_fallbacks: false };
+      }
+    }
     if (responses) request.input = stripMarkers(request.input);
     else {
       request.messages = stripMarkers(request.messages);
@@ -106,7 +110,10 @@ export class NanoGptExecutor extends BaseExecutor {
     }
     // Use exactly the credential just verified. Never forward client or custom
     // provider headers (including X-Provider, X-Team-ID and X-Billing-Mode).
-    return super.execute({ ...args, providerOverrides: null,
-      credentials: { apiKey: credentials.apiKey.trim(), ...(responses && { runtimeTransport: credentials.runtimeTransport }) } });
+    return super.execute({ ...args, providerOverrides: null, credentials: {
+      apiKey: credentials.apiKey.trim(),
+      upstreamProvider: args.upstreamProvider,
+      ...(responses && { runtimeTransport: credentials.runtimeTransport }),
+    } });
   }
 }

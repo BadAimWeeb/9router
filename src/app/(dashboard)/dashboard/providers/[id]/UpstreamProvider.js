@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Button, Modal, Select } from "@/shared/components";
 
-export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave }) {
-  const url = `/api/providers/openrouter/upstream-provider?${new URLSearchParams({ model: modelId })}`;
+export default function UpstreamProvider({ providerId, providerName, billingNotice, modelId, onClose, onSave }) {
+  const url = `/api/providers/${providerId}/upstream-provider?${new URLSearchParams({ model: modelId })}`;
   const [settings, setSettings] = useState(null);
   const [selected, setSelected] = useState("__automatic__");
   const [saving, setSaving] = useState(false);
@@ -49,18 +49,19 @@ export default function OpenRouterUpstreamProvider({ modelId, onClose, onSave })
     <Modal isOpen title="Model upstream provider" onClose={() => { if (!saving) onClose(); }}>
       <div className="flex min-w-0 flex-col gap-3">
         <p className="break-all text-sm">{modelId}</p>
+        {billingNotice && <p className="text-xs text-text-muted">{billingNotice}</p>}
         {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
-        {!settings ? (!error && <p role="status" className="text-xs text-text-muted">Loading OpenRouter endpoints…</p>) : (
+        {!settings ? (!error && <p role="status" className="text-xs text-text-muted">Loading {providerName} endpoints...</p>) : (
           <>
             <Select label="Default upstream provider" value={selected} disabled={saving}
               onChange={(event) => setSelected(event.target.value)}
               options={[
-                { value: "__automatic__", label: "Automatic (OpenRouter chooses)" },
+                { value: "__automatic__", label: `Automatic (${providerName} chooses)` },
                 ...(settings.slug && !settings.providers.some(({ slug }) => slug === settings.slug)
                   ? [{ value: settings.slug, label: `${settings.slug} (not listed)` }] : []),
                 ...settings.providers.map(({ slug, name }) => ({ value: slug, label: name === slug ? slug : `${name} (${slug})` })),
               ]}
-              hint={settings.warning || (!settings.providers.length && "OpenRouter lists no endpoints for this model.") || "A [provider] tag on a request overrides this default."} />
+              hint={settings.warning || (!settings.providers.length && `${providerName} lists no available endpoints for this model.`) || "A [provider] tag on a request overrides this default."} />
             <Button onClick={save} loading={saving} disabled={selected === (settings.slug ?? "__automatic__")}>
               Save default
             </Button>
