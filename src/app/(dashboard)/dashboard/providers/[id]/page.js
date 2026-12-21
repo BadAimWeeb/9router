@@ -18,13 +18,13 @@ import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectab
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
-import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
+import { NANO_GPT_PAYG_PROVIDER, NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
 import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import { ModelCompactionProvider } from "./ModelCompaction";
-import OpenRouterUpstreamProvider from "./OpenRouterUpstreamProvider";
+import UpstreamProvider from "./UpstreamProvider";
 import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
 import EditCompatibleNodeModal from "./EditCompatibleNodeModal";
@@ -380,8 +380,8 @@ export default function ProviderDetailPage() {
       const thinkingCfg = (settingsData.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
       if (providerId === "nanogpt" && settingsRes.ok) setNanoGptAutoSync(settingsData.nanoGptAutoSyncModels !== false);
-      if (providerId === "openrouter" && settingsRes.ok) {
-        setUpstreamProviderDefaults(settingsData.openrouterProviderDefaults || {});
+      if (upstreamProviderSettingsKey && settingsRes.ok) {
+        setUpstreamProviderDefaults((current) => ({ ...current, [providerId]: settingsData[upstreamProviderSettingsKey] || {} }));
       }
       const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId];
       const apCfg = autoPingSettingsKey ? settingsData[autoPingSettingsKey] || {} : {};
@@ -409,7 +409,7 @@ export default function ProviderDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [providerId, isCompatible]);
+  }, [providerId, isCompatible, upstreamProviderSettingsKey]);
 
   const handleUpdateNode = async (formData) => {
     const res = await fetch(`/api/provider-nodes/${providerId}`, {
@@ -1311,8 +1311,9 @@ export default function ProviderDetailPage() {
       .filter((model) => model.providerAlias === providerStorageAlias && getModelKind(model, "llm") === "llm")
       .map((model) => [model.id, model]));
 
-    const upstreamProvider = (modelId) => providerId === "openrouter" && Object.hasOwn(upstreamProviderDefaults, modelId)
-      ? upstreamProviderDefaults[modelId] : undefined;
+    const defaults = upstreamProviderDefaults[providerId];
+    const upstreamProvider = (modelId) => defaults && Object.hasOwn(defaults, modelId) ? defaults[modelId] : undefined;
+    const openUpstreamProvider = (modelId) => setUpstreamProviderModel({ providerId, modelId });
 
     return (
       <div className="flex flex-wrap gap-3">
@@ -1341,7 +1342,7 @@ export default function ProviderDetailPage() {
             isFree={false}
             caps={getCaps(`${providerId}/${model.id}`)}
             thinkingSuffix={resolveThinkingSuffix(model.id)}
-            onConfigure={providerId === "openrouter" ? () => setUpstreamProviderModel(model.id) : undefined}
+            onConfigure={upstreamProviderSettingsKey ? () => openUpstreamProvider(model.id) : undefined}
             upstreamProvider={upstreamProvider(model.id)}
           />
         ))}
@@ -1371,7 +1372,7 @@ export default function ProviderDetailPage() {
               onDisable={() => handleDisableModel(routeModel)}
               caps={isNanoGpt ? model.capabilities : getCaps(`${providerId}/${model.id}`)}
               thinkingSuffix={resolveThinkingSuffix(model.id)}
-              onConfigure={providerId === "openrouter" ? () => setUpstreamProviderModel(model.id) : undefined}
+              onConfigure={upstreamProviderSettingsKey ? () => openUpstreamProvider(model.id) : undefined}
               upstreamProvider={upstreamProvider(model.id)}
             />
           );
@@ -2041,13 +2042,19 @@ export default function ProviderDetailPage() {
       {bulkActionModal}
 
       {/* Modals */}
-      {providerId === "openrouter" && upstreamProviderModel && (
-        <OpenRouterUpstreamProvider
-          key={upstreamProviderModel}
-          modelId={upstreamProviderModel}
+      {upstreamProviderSettingsKey && upstreamProviderModel?.providerId === providerId && (
+        <UpstreamProvider
+          key={`${providerId}/${upstreamProviderModel.modelId}`}
+          providerId={providerId}
+          providerName={providerId === NANO_GPT_PAYG_PROVIDER ? "NanoGPT" : "OpenRouter"}
+          billingNotice={providerId === NANO_GPT_PAYG_PROVIDER ? "Pinned providers use their own Pay-As-You-Go rates, including NanoGPT's selection markup." : undefined}
+          modelId={upstreamProviderModel.modelId}
           onClose={() => setUpstreamProviderModel(null)}
           onSave={(slug) => {
-            setUpstreamProviderDefaults((current) => ({ ...current, [upstreamProviderModel]: slug }));
+            setUpstreamProviderDefaults((current) => ({
+              ...current,
+              [providerId]: { ...current[providerId], [upstreamProviderModel.modelId]: slug },
+            }));
             setUpstreamProviderModel(null);
           }}
         />
