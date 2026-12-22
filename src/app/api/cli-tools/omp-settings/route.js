@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { describeCliKey, resolveCliApiKey, sameCliEndpoint } from "../resolveApiKey.js";
 import { parseYAML, stringifyYAML } from "confbox";
 import { cliModelCatalog } from "../modelCatalog.js";
-import { ompProviderConfig } from "../../../../../integrations/9router-usage/compaction.js";
+import { configureOmpProviders, removeOmpProviders } from "../../../../../integrations/9router-usage/compaction.js";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -143,7 +143,7 @@ export async function POST(request) {
     }
     const resolvedKey = await resolveCliApiKey(keepKey ? current.apiKey : apiKey);
     const url = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
-    config.providers[PROVIDER_ID] = ompProviderConfig(await cliModelCatalog(resolvedKey), url, resolvedKey, config.providers[PROVIDER_ID]);
+    configureOmpProviders(config.providers, await cliModelCatalog(resolvedKey), url, resolvedKey);
     await fs.mkdir(getOmpDir(), { recursive: true });
     await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), { mode: 0o600 });
 
@@ -155,7 +155,7 @@ export async function POST(request) {
 
     return NextResponse.json({
       success: true,
-      message: "Oh My Pi settings applied! Run 'omp' and all 9Router models appear under 9router in /model.",
+      message: "Oh My Pi settings applied. Restart omp to discover chat and native media models. Existing model roles were not changed.",
       configPath: getOmpModelsYmlPath(),
     });
   } catch {
@@ -167,7 +167,7 @@ export async function DELETE() {
   try {
     const config = await readModelsYml();
     if (config.providers?.[PROVIDER_ID]) {
-      delete config.providers[PROVIDER_ID];
+      removeOmpProviders(config.providers);
       if (!Object.keys(config.providers).length) delete config.providers;
       if (Object.keys(config).length) {
         await fs.writeFile(getOmpModelsYmlPath(), stringifyYAML(config), "utf-8");

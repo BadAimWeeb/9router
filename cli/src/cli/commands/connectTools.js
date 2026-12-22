@@ -513,12 +513,12 @@ const omp = {
   paths: () => [ompPath()],
   needsModel: false,
   async apply({ baseUrl, apiKey, catalog }) {
-    const { ompProviderConfig } = await compactionConfig();
+    const { configureOmpProviders } = await compactionConfig();
     const { stringifyYAML } = await toml();
     const file = ompPath();
     const cfg = (await readYaml(file)) || {};
     cfg.providers = cfg.providers || {};
-    cfg.providers["9router"] = ompProviderConfig(catalog?.values() || [], v1(baseUrl), apiKey, cfg.providers["9router"]);
+    configureOmpProviders(cfg.providers, catalog?.values() || [], v1(baseUrl), apiKey);
     writeFile(file, stringifyYAML(cfg));
     return [file];
   },
@@ -531,11 +531,12 @@ const omp = {
     };
   },
   async reset() {
+    const { removeOmpProviders } = await compactionConfig();
     const { stringifyYAML } = await toml();
     const file = ompPath();
     const cfg = await readYaml(file);
     if (!cfg?.providers?.["9router"]) return [];
-    delete cfg.providers["9router"];
+    removeOmpProviders(cfg.providers);
     if (Object.keys(cfg.providers).length === 0) delete cfg.providers;
     rewriteFile(file, Object.keys(cfg).length ? stringifyYAML(cfg) : "");
     return [file];

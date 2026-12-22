@@ -2,6 +2,7 @@ import { handleChat } from "@/sse/handlers/chat.js";
 import { maybeCreateAsyncResponse } from "@/sse/handlers/asyncResponses.js";
 import { asyncError } from "@/sse/services/asyncProvider.js";
 import { initTranslators } from "open-sse/translator/index.js";
+import { usesVideoRead } from "open-sse/translator/schema/videoRead.js";
 
 let initialized = false;
 
@@ -33,7 +34,7 @@ export async function POST(request) {
     return asyncError(400, "Invalid JSON body.");
   }
   if (body === null || typeof body !== "object" || Array.isArray(body)) return asyncError(400, "Expected a JSON object.");
-  const nativeResponse = await maybeCreateAsyncResponse(request, body);
+  const nativeResponse = usesVideoRead(body) ? null : await maybeCreateAsyncResponse(request, body);
   if (nativeResponse) return nativeResponse;
   await ensureInitialized();
   return await handleChat(request, null, body);

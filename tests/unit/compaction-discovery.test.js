@@ -36,7 +36,7 @@ beforeAll(async () => {
     provider, name: provider, apiKey: "fake", authType: "apikey", providerSpecificData: { enabledModels, ...data },
   });
   await connect("openai", ["gpt-5.4", "gpt-4o"]);
-  await connect("codex", ["gpt-6.2-sol-1m", "gpt-6.2-sol"]);
+  await connect("codex", ["gpt-6.2-sol-1m", "gpt-6.2-sol", "speech", "transcribe", "gpt-image-2"]);
   await connect("anthropic", ["claude-sonnet-4-6"]);
   custom = await db.createProviderNode({ id: "openai-compatible-chat-legacy", type: "openai-compatible", name: "Local", prefix: "custom", apiType: "responses", baseUrl: "https://example.org/v1" });
   await connect(custom.id, ["team/model"], { prefix: custom.prefix, apiType: custom.apiType });
@@ -105,6 +105,8 @@ it("applies and refreshes key-filtered omp and Pi files, leaving unrelated provi
   const dir = path.join(home, ".omp/agent");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "models.yml"), "providers:\n  other:\n    api: openai-completions\n  9router:\n    modelOverrides:\n      mine:\n        name: Custom\n");
+  const roleConfig = "modelRoles:\n  speech: other/current-speech\n  image: other/current-image\n";
+  fs.writeFileSync(path.join(dir, "config.yml"), roleConfig);
   const apply = async () => {
     for (const route of [omp, pi]) {
       const response = await route.POST(request({ baseUrl, apiKey: key, models: [] }, key));
@@ -116,6 +118,9 @@ it("applies and refreshes key-filtered omp and Pi files, leaving unrelated provi
   expect(profile.modelOverrides["cx/gpt-6.2-sol[1m]"].remoteCompaction.v2StreamingEnabled).toBe(true);
   expect(profile.modelOverrides.mine.name).toBe("Custom");
   expect(profile.models[0].api).toBe("anthropic-messages");
+  expect(readOmp().providers["9router-media"]).toEqual({ baseUrl: `${baseUrl}/omp-media/v1`, apiKey: key,
+    api: "openai-completions", authHeader: true, discovery: { type: "openai-models-list" } });
+  expect(read(".omp/agent/config.yml")).toBe(roleConfig);
   expect(readPi().find(m => m.id === "openai/gpt-5.4").api).toBe("openai-responses");
   expect(readPi().some(m => m.id === "openai/gpt-4o" || m.remoteCompaction)).toBe(false);
   await change("openai", "gpt-5.4", false);
@@ -125,6 +130,7 @@ it("applies and refreshes key-filtered omp and Pi files, leaving unrelated provi
   await change("openai", "gpt-5.4", null);
   await omp.DELETE();
   expect(readOmp().providers).toEqual({ other: { api: "openai-completions" } });
+  expect(read(".omp/agent/config.yml")).toBe(roleConfig);
 });
 
 it("uses the same model adapters in 9router connect", async () => {
@@ -134,5 +140,35 @@ it("uses the same model adapters in 9router connect", async () => {
     await tool.apply({ baseUrl, apiKey: key, catalog: models, model: "openai/gpt-5.4" });
   }
   expect(readOmp().providers["9router"].modelOverrides["openai/gpt-5.4"].remoteCompaction.enabled).toBe(true);
+  expect(readOmp().providers["9router-media"].discovery.type).toBe("openai-models-list");
+  expect(readOmp().providers["9router-media"]).not.toHaveProperty("models");
   expect(readPi()[0].api).toBe("openai-responses");
+});
+
+it("discovers only key-visible media with native runner metadata, separate from chat discovery", async () => {
+  const owner = await db.createApiKey("Media discovery", "test");
+  const getMedia = async () => (await (await lookup.GET(new Request(`${baseUrl}/omp-media/v1/models`, {
+    headers: keyHeaders(owner.key),
+  }), { params: { model: ["omp-media"] } })).json()).data;
+  const expected = { "cx/speech": "speech", "cx/transcribe": "transcription", "cx/gpt-image-2": "image" };
+  const allow = ids => db.updateApiKey(owner.id, { access: { restricted: true, allow: ids } });
+  await allow(Object.keys(expected));
+  const rows = await getMedia();
+  expect(Object.fromEntries(rows.map(row => [row.id, row.output_modalities]))).toEqual(
+    Object.fromEntries(Object.entries(expected).map(([id, modality]) => [id, [modality]])));
+  await allow(["cx/transcribe"]);
+  expect((await getMedia()).map(row => row.id)).toEqual(["cx/transcribe"]);
+  const chat = await list.GET(new Request(`${baseUrl}/models`, { headers: keyHeaders(owner.key) }));
+  expect((await chat.json()).data.some(row => row.id in expected)).toBe(false);
+});
+
+it("rewrites discovery and native inference to the existing v1 endpoints", async () => {
+  const { default: nextConfig } = await import("../../next.config.mjs");
+  const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server");
+  const routes = { models: "models/omp-media", "audio/speech": "audio/speech", "audio/transcriptions": "audio/transcriptions",
+    "images/generations": "images/generations", "images/edits": "images/edits" };
+  for (const [path, target] of Object.entries(routes)) {
+    const response = await unstable_getResponseFromNextConfig({ nextConfig, url: `${baseUrl}/omp-media/v1/${path}` });
+    expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe(`/api/v1/${target}`);
+  }
 });

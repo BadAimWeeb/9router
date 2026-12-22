@@ -22,6 +22,38 @@ export function ompModelOverride(model, baseUrl) {
     v2StreamingEnabled: streaming === true && trigger === true } };
 }
 
+export function ompMediaProviderConfig(baseUrl, apiKey) {
+  return {
+    baseUrl: `${baseUrl.replace(/\/+$/, "")}/omp-media/v1`,
+    apiKey,
+    api: "openai-completions",
+    authHeader: true,
+    discovery: { type: "openai-models-list" },
+  };
+}
+
+function isManagedOmpMediaProvider(providers) {
+  const base = providers["9router"]?.baseUrl;
+  const media = providers["9router-media"];
+  if (!base || !media) return false;
+  const expected = ompMediaProviderConfig(base, providers["9router"].apiKey);
+  return Object.keys(media).length === Object.keys(expected).length && media.baseUrl === expected.baseUrl &&
+    media.apiKey === expected.apiKey && media.api === expected.api && media.authHeader === true &&
+    media.discovery?.type === expected.discovery.type && Object.keys(media.discovery).length === 1;
+}
+
+export function configureOmpProviders(providers, catalog, baseUrl, apiKey) {
+  if (!Object.hasOwn(providers, "9router-media") || isManagedOmpMediaProvider(providers)) {
+    providers["9router-media"] = ompMediaProviderConfig(baseUrl, apiKey);
+  }
+  providers["9router"] = ompProviderConfig(catalog, baseUrl, apiKey, providers["9router"]);
+}
+
+export function removeOmpProviders(providers) {
+  if (isManagedOmpMediaProvider(providers)) delete providers["9router-media"];
+  delete providers["9router"];
+}
+
 export function ompCompactionConfig(catalog, baseUrl) {
   const models = [];
   const modelOverrides = Object.create(null);

@@ -8,6 +8,7 @@ const responses = { supported: true, protocol: "openai-responses", endpoint: "/v
   streaming: true, trigger: true, automatic: false };
 const messages = { supported: true, protocol: "anthropic-messages", endpoint: "/v1/messages",
   streaming: true, trigger: false, automatic: false };
+const videoRead = { protocol: "openai-responses", endpoint: "/v1/responses", execution: ["client"] };
 const disabled = { supported: false, protocol: null, endpoint: null, streaming: false, trigger: false, automatic: false };
 const row = (id, compaction) => ({ id, capabilities: { compaction } });
 const listing = (...data) => Response.json({ data });
@@ -115,14 +116,105 @@ it.each([
   { baseUrl: "https://different.example/v1" },
   { baseUrl: "https://router.example/other-tenant/v1" },
   { api: "openai-images" },
-  { remoteCompaction: { enabled: false } },
-  { remoteCompaction: { enabled: true, endpoint: "https://custom.example/compact" } },
+  { remoteCompaction: { enabled: false }, compatConfig: { supportsVideoRead: false } },
+  { remoteCompaction: { enabled: true, endpoint: "https://custom.example/compact" }, compatConfig: { supportsVideoRead: false } },
 ])("leaves unrelated routes and explicit settings alone: %o", async fields => {
   const { ctx, request, setModel, emit } = session({ ...chat, ...fields });
   await emit("session_start");
   expect(ctx.modelRegistry.getApiKey).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
   expect(setModel).not.toHaveBeenCalled();
+});
+
+it("uses the exact wire model's client video capability without overriding a local compaction opt-out", async () => {
+  const remoteCompaction = { enabled: false, v2StreamingEnabled: false };
+  const source = { ...chat, id: "my-astra", requestModelId: "cx/gpt-6.3-astra", remoteCompaction };
+  const { ctx, request, emit } = session(source);
+  request.mockResolvedValueOnce(listing(
+    row(source.id, responses),
+    { id: source.requestModelId, capabilities: { videoRead } },
+  ));
+  await emit("session_start");
+  expect(ctx.model).toMatchObject({ ...source, api: "openai-responses",
+    compat: { ...source.compat, supportsVideoRead: true } });
+  expect(ctx.model.remoteCompaction).toBe(remoteCompaction);
+  expect(request.mock.calls[0][0]).toBe(`${base}/models`);
+});
+
+it("enables video on an existing Responses model without changing custom compaction", async () => {
+  const remoteCompaction = { enabled: true, endpoint: "https://custom.example/compact", model: "summary" };
+  const source = { ...chat, api: "openai-responses", remoteCompaction, compatConfig: chat.compat,
+    compat: { ...chat.compat, supportsVideoRead: false } };
+  const { ctx, request, emit, refresh } = session(source);
+  request.mockResolvedValueOnce(listing({ id: chat.id, capabilities: { compaction: disabled, videoRead } }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(listing(row(chat.id, disabled)));
+  await emit("session_start");
+  expect(ctx.model.compat.supportsVideoRead).toBe(true);
+  expect(ctx.model.remoteCompaction).toBe(remoteCompaction);
+  await refresh();
+  expect(ctx.model.compat.supportsVideoRead).toBe(true);
+  await refresh();
+  expect(ctx.model).toBe(source);
+});
+
+it("keeps compaction on Responses while video support toggles and restores the original API when both stop", async () => {
+  const { ctx, request, emit, refresh, setModel } = session();
+  request.mockResolvedValueOnce(listing({ id: chat.id, capabilities: { compaction: responses, videoRead } }))
+    .mockResolvedValueOnce(listing(row(chat.id, responses)))
+    .mockResolvedValueOnce(listing({ id: chat.id, capabilities: { videoRead } }))
+    .mockResolvedValueOnce(listing(row(chat.id, disabled)));
+  await emit("session_start");
+  expect(ctx.model.compat.supportsVideoRead).toBe(true);
+  await refresh();
+  expect(ctx.model).toMatchObject({ api: "openai-responses", remoteCompaction: { enabled: true } });
+  expect(ctx.model.compat.supportsVideoRead).toBeUndefined();
+  await refresh();
+  expect(ctx.model.compat.supportsVideoRead).toBe(true);
+  expect(ctx.model.remoteCompaction.enabled).toBe(true);
+  await refresh();
+  expect(ctx.model).toEqual({ ...chat, remoteCompaction: { enabled: false, v2StreamingEnabled: false } });
+  expect(setModel).toHaveBeenCalledTimes(4);
+});
+
+it("drops a video-only override when reselecting a model whose video capability disappears", async () => {
+  const { ctx, request, emit } = session();
+  const unsupported = { ...chat, id: "other/model" };
+  request.mockResolvedValueOnce(listing({ id: chat.id, capabilities: { videoRead } }))
+    .mockResolvedValueOnce(listing({ id: unsupported.id }))
+    .mockResolvedValueOnce(listing());
+  await emit("session_start");
+  const adapted = ctx.model;
+  expect(adapted.compat.supportsVideoRead).toBe(true);
+  ctx.model = unsupported;
+  await emit("before_agent_start");
+  expect(ctx.model).toBe(unsupported);
+  ctx.model = adapted;
+  await emit("before_agent_start");
+  expect(ctx.model).toBe(chat);
+});
+
+it.each([
+  { capabilities: { videoRead: { ...videoRead, endpoint: "https://untrusted.example/v1/responses" } } },
+  { capabilities: { videoRead: { ...videoRead, execution: ["server"] } } },
+  { capabilities: { videoRead: { ...videoRead, execution: "client" } } },
+  { capabilities: { videoRead: { ...videoRead, protocol: "openai-completions" } } },
+  { owned_by: "combo", capabilities: { videoRead } },
+])("ignores video metadata outside the standard client protocol: %o", async fields => {
+  const { ctx, request, emit } = session();
+  request.mockResolvedValueOnce(listing({ id: chat.id, ...fields }));
+  await emit("session_start");
+  expect(ctx.model).toBe(chat);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([`${base}/models`]);
+});
+
+it("honors an explicit video opt-out while enabling advertised compaction", async () => {
+  const source = { ...chat, compat: { ...chat.compat, supportsVideoRead: false } };
+  const { ctx, request, emit } = session(source);
+  request.mockResolvedValueOnce(listing({ id: chat.id, capabilities: { compaction: responses, videoRead } }));
+  await emit("session_start");
+  expect(ctx.model).toMatchObject({ api: "openai-responses", compat: { supportsVideoRead: false },
+    remoteCompaction: { enabled: true } });
 });
 
 it("does not apply a late discovery result to a new selection or expose discovery errors", async () => {
@@ -150,8 +242,9 @@ it("continues to report usage on hosts without a session model registry", async 
   expect(result.limits[0].amount).toMatchObject({ usedFraction: 0.25, remaining: 3 });
 });
 
-it("refreshes only 9router usage even when the model opts out of compaction", async () => {
+it("refreshes 9router usage without changing the opted-out compaction settings", async () => {
   const { ctx, request, refresh, emit } = session({ ...chat, remoteCompaction: { enabled: false } });
+  request.mockResolvedValueOnce(listing(row(chat.id, responses)));
   let cached = true;
   const usage = {
     invalidate: vi.fn(async provider => { if (provider === "9router") cached = false; }),
@@ -165,7 +258,7 @@ it("refreshes only 9router usage even when the model opts out of compaction", as
   ctx.modelRegistry.authStorage = { usage };
   await refresh();
   expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("2 balances"), expect.any(String));
-  expect(request).not.toHaveBeenCalled();
+  expect(ctx.model.remoteCompaction).toEqual({ enabled: false });
   ctx.hasUI = true;
   await emit("agent_end");
   expect(cached).toBe(false);
