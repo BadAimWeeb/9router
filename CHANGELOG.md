@@ -1,3 +1,10 @@
+# Unreleased
+
+- GPT-6.3 Astra on OpenAI and Codex accepts client-side video reads through `/v1/responses`. The bundled OMP extension discovers support automatically. The original file stays on the client; only requested frames and audio are sent.
+- Add an optional local MCP server and omp extension for 9Router processing tools, including speech, images, video generation, decisions, search, and document processing.
+- omp discovers speech, transcription, and image models from 9Router at runtime without changing existing model roles.
+
+
 # v0.6.4-beta.14 (2026-12-20)
 
 - Choose a default upstream for supported NanoGPT Pay-As-You-Go chat models, or override it per request with a trailing `[provider]` tag. NanoGPT Pro remains subscription-only.

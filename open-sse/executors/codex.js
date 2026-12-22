@@ -18,6 +18,8 @@ import { readResponsesJsonChunk, ResponsesJsonIdleTimeoutError } from "../utils/
 import { errorResponse } from "../utils/error.js";
 import { FORMATS } from "../translator/formats.js";
 import { hasAstraPersistence, validateCodexAstraPersistence } from "../services/astraPersistence.js";
+import { usesVideoRead } from "../translator/schema/videoRead.js";
+import { decodeCodexVideoReadResponse, encodeCodexVideoRead, splitSseFrames } from "./codexVideoRead.js";
 
 // SSE error patterns inside 200-OK bodies. Some retry same account first; capacity rotates accounts.
 const CODEX_SSE_RETRY_PATTERNS = ["server_is_overloaded", "service_unavailable_error"];
@@ -47,6 +49,7 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
 ];
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
 const CODEX_MODEL_CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model.";
+const CODEX_VIDEO_READ = Symbol("codexVideoRead");
 function isCodexResponsesLiteModel(model) {
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
   return getProviderModels("cx").some((entry) => entry.id === baseId && entry.responsesLite === true);
@@ -211,17 +214,6 @@ function extractSseErrorMessage(text, fallback) {
   return fallback || CODEX_MODEL_CAPACITY_MESSAGE;
 }
 
-// Split decoded SSE text into complete frames, carrying the unfinished tail into `state.pending`.
-// A trailing CR is held back so a CRLF pair split across chunks is not mistaken for a boundary.
-function splitSseFrames(state, decoded) {
-  state.pending += decoded;
-  const tailCr = state.pending.endsWith("\r") ? "\r" : "";
-  const body = tailCr ? state.pending.slice(0, -1) : state.pending;
-  const parts = body.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n\n");
-  state.pending = parts.pop() + tailCr;
-  return parts;
-}
-
 function extractCodexBootstrapErrorBody(payload, eventType) {
   if (!payload || typeof payload !== "object") return null;
   if (eventType === "response.failed") return payload.response?.error || payload.error || null;
@@ -298,7 +290,9 @@ export class CodexExecutor extends BaseExecutor {
    */
   buildHeaders(credentials, stream = true, url = null, model = null, body = null) {
     const headers = super.buildHeaders(credentials, stream);
-    if (!url?.endsWith("/compact") && isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !hasAstraPersistence(body) && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
+    if (!url?.endsWith("/compact") && !body?.[CODEX_VIDEO_READ]
+      && isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) && !hasAstraPersistence(body)
+      && !body?.tools?.some?.(tool => tool?.type === "web_search")) {
       headers["x-openai-internal-codex-responses-lite"] = "true";
     }
     headers["session_id"] = body ? resolveCacheSessionId(body, credentials) : credentials?.connectionId || "default";
@@ -377,6 +371,16 @@ export class CodexExecutor extends BaseExecutor {
       await this.prefetchImages(args.body);
     }
 
+    // Hoist video media after normalization of ordinary images to retain the client's exact samples.
+    let videoIds;
+    if (args.sourceFormat === FORMATS.OPENAI_RESPONSES && usesVideoRead(args.body)) {
+      const encoded = encodeCodexVideoRead(args.body);
+      if (encoded.error) return { response: errorResponse(HTTP_STATUS.BAD_REQUEST, encoded.error) };
+      encoded.body[CODEX_VIDEO_READ] = true;
+      args = { ...args, body: encoded.body };
+      videoIds = encoded.videoIds;
+    }
+
     const nativeResponsesStream = args.clientRequestedStreaming === true && args.sourceFormat === FORMATS.OPENAI_RESPONSES;
     // Retry loop for SSE-level overloaded errors (200 OK body contains event: error)
     // Reuses 503 retry config — same semantic: upstream temporarily unavailable
@@ -427,6 +431,7 @@ export class CodexExecutor extends BaseExecutor {
             headers: result.response.headers,
           });
         }
+        if (videoIds) result.response = decodeCodexVideoReadResponse(result.response, videoIds);
         return result;
       }
       if (peek.startupOverload && !singleAccount) {
@@ -616,11 +621,11 @@ export class CodexExecutor extends BaseExecutor {
     if (autoWebSearch && !body.tools?.some?.(tool => tool?.type === "web_search")) {
       body.tools = [...(Array.isArray(body.tools) ? body.tools : []), { type: "web_search" }];
     }
-    // Hosted search and experimental persistence use regular Responses.
+    // Video media, hosted search, and experimental persistence use regular Responses.
     // Move Lite tool prefixes into top-level tools before switching.
     let convertedLitePrefix = false;
     if (isCodexResponsesLiteModel(upstreamModel) && Array.isArray(body.input)
-      && (persistent || body.tools?.some?.(tool => tool?.type === "web_search")
+      && (persistent || body[CODEX_VIDEO_READ] || body.tools?.some?.(tool => tool?.type === "web_search")
         || body.input.some(item => item?.type === "additional_tools" && item.tools?.some?.(tool => tool?.type === "web_search")))) {
       const tools = Array.isArray(body.tools) ? [...body.tools] : [];
       const seen = new Set(tools.map(tool => `${tool?.type}:${tool?.name || tool?.function?.name || ""}`));
@@ -635,7 +640,7 @@ export class CodexExecutor extends BaseExecutor {
       convertedLitePrefix = body.input.some(item => item?.type === "additional_tools");
       body.input = body.input.filter(item => item?.type !== "additional_tools");
     }
-    const responsesLite = !persistent && isCodexResponsesLiteModel(upstreamModel)
+    const responsesLite = !persistent && !body[CODEX_VIDEO_READ] && isCodexResponsesLiteModel(upstreamModel)
       && !body.tools?.some?.(tool => tool?.type === "web_search");
 
     // Ensure input is present and non-empty (Codex API rejects empty input)

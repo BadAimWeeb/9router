@@ -17,6 +17,9 @@ const KIND_SLUG_MAP = {
   "web": ["webSearch", "webFetch"],
 };
 
+// Dedicated runner metadata understood by omp's OpenAI model-list discovery.
+const OMP_MEDIA_OUTPUTS = new Map([["image", "image"], ["tts", "speech"], ["stt", "transcription"]]);
+
 const LLM_KIND = "llm";
 
 export async function OPTIONS() {
@@ -49,11 +52,16 @@ export async function GET(request, { params }) {
     const { model } = await params;
     const path = Array.isArray(model) ? model : [model];
     const identifier = path.filter(Boolean).join("/");
-    const kindFilter = path.length === 1 ? KIND_SLUG_MAP[identifier] : null;
+    const ompMedia = identifier === "omp-media";
+    const kindFilter = path.length === 1 ? (ompMedia ? [...OMP_MEDIA_OUTPUTS.keys()] : KIND_SLUG_MAP[identifier]) : null;
     const keyAccess = await getKeyAccessContext(request);
 
     if (kindFilter) {
-      const data = await filterModelsListForKey(keyAccess, await buildModelsList(kindFilter));
+      const data = await filterModelsListForKey(keyAccess, await buildModelsList(kindFilter, { includeKind: ompMedia }));
+      if (ompMedia) return json({ object: "list", data: data.flatMap(model => {
+        const output = OMP_MEDIA_OUTPUTS.get(model.kind);
+        return output ? [{ ...model, output_modalities: [output] }] : [];
+      }) });
       return json({ object: "list", data });
     }
 

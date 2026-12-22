@@ -828,6 +828,12 @@ providers:
 
    On HTTP 401, check that the key is active and unexpired. The extensions read `GET /api/v1/key` and only fall back to `GET /key/info` if the detailed endpoint is absent.
 
+**Client-side video understanding.** With an omp build that supports `video_read` and the current 9Router extension, select `openai/gpt-6.3-astra` or `cx/gpt-6.3-astra` and attach a video. The original file stays with the harness. The selected upstream receives only the requested metadata, frames and audio; Codex uses a compatibility translation rather than the hosted Video Understanding app.
+
+Other harnesses can check `capabilities.videoRead` on the exact `/v1/models` row. A descriptor with `protocol: "openai-responses"`, `endpoint: "/v1/responses"` and `"client"` in `execution` means the gateway supports the [OpenAI client video protocol](https://developers.openai.com/api/docs/guides/tools-video-understanding). Use `store: false` and replay the response output with your tool results. Hosted execution and stored or background video responses are not supported. For Codex video history, use local compaction instead of the standalone `/v1/responses/compact` endpoint.
+
+**Optional processing tools for MCP and omp.** The [9Router processing integration](integrations/9router-processing/README.md) adds speech synthesis and transcription, image generation and editing, video generation and job polling, decisions, web search/fetch, embeddings, reranking, and document parsing. Run it as a local stdio MCP server in other harnesses, or load the separate omp extension. The MCP server also samples registered local videos with FFmpeg; omp can keep using its native video tool.
+
 **pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. For pi, download [pi.js and quotas.js](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage) from your trusted gateway into a separate directory:
 
 ```bash

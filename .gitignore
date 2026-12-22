@@ -92,6 +92,9 @@ graphify-out/*
 .kiro/
 9router-*
 !integrations/9router-usage/
+!integrations/9router-processing/
+!integrations/9router-processing/package-lock.json
+/integrations/9router-processing/node_modules/
 !src/app/api/integrations/9router-usage/
 
 # Local sensitive / temp files

@@ -18,6 +18,9 @@ import { getExecutor } from "../executors/index.js";
 import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
 import { hasAstraPersistence, validateCodexAstraPersistence } from "../services/astraPersistence.js";
 import { claudeCompactionBeta, compactionTransport, usesResponsesCompaction } from "../services/responsesCompaction.js";
+import { clientVideoReadError } from "../services/responsesVideoRead.js";
+import { modelVideoRead } from "../providers/videoRead.js";
+import { usesVideoRead } from "../translator/schema/videoRead.js";
 import { buildRequestDetail, extractRequestConfig } from "./chatCore/requestDetail.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
@@ -82,6 +85,14 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const reqTag = log?.tagForSession ? log.tagForSession(sessionSeed) : (log?.nextTag ? log.nextTag() : "");
 
   const sourceFormat = sourceFormatOverride || detectFormat(body);
+  const videoRead = usesVideoRead(body);
+  if (videoRead) {
+    if (sourceFormat !== FORMATS.OPENAI_RESPONSES || !modelVideoRead(provider, model)) {
+      return createErrorResult(400, "Client video reads require a supported model on /v1/responses.");
+    }
+    const invalid = clientVideoReadError(body);
+    if (invalid) return createErrorResult(400, invalid);
+  }
   const compactContext = sourceFormat === FORMATS.OPENAI_RESPONSES && usesResponsesCompaction(body);
   const claudeCompact = sourceFormat === FORMATS.CLAUDE && claudeCompactionBeta(body);
   const persistent = hasAstraPersistence(body);
@@ -93,7 +104,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Check for bypass patterns (warmup, skip, cc naming)
-  const bypassResponse = persistent || compactContext || claudeCompact ? null : handleBypassRequest(body, model, userAgent, ccFilterNaming);
+  const bypassResponse = persistent || compactContext || claudeCompact || videoRead ? null : handleBypassRequest(body, model, userAgent, ccFilterNaming);
   if (bypassResponse) return bypassResponse;
 
   const alias = PROVIDER_ID_TO_ALIAS[provider] || provider;
@@ -105,7 +116,10 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // route kimi to /messages.
   const modelSupportedFormats = getModelSupportedFormats(alias, model);
   const compactTransport = compactContext && compactionTransport(provider, credentials);
-  const runtimeTransport = compactTransport || resolveTransport(provider, sourceFormat, credentials);
+  const videoTransport = videoRead && provider === "openai" && {
+    format: FORMATS.OPENAI_RESPONSES, baseUrl: PROVIDERS.openai.responsesUrl, headers: PROVIDERS.openai.headers,
+  };
+  const runtimeTransport = compactTransport || videoTransport || resolveTransport(provider, sourceFormat, credentials);
   // Per-model guard: when a model declares supportedFormats, only use the
   // sourceFormat-matched transport if that format is declared (opencode-go models
   // differ — kimi/glm only do /chat/completions). Undeclared models keep the
@@ -128,6 +142,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const targetFormat = useTransport?.format || modelTargetFormat || getTargetFormat(provider, credentials);
   if (compactContext && targetFormat !== FORMATS.OPENAI_RESPONSES) {
     return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Compaction requires a native Responses transport for this model.");
+  }
+  if (videoRead && targetFormat !== FORMATS.OPENAI_RESPONSES) {
+    return createErrorResult(400, "Client video reads require a native Responses transport.");
   }
   if (claudeCompact && (targetFormat !== FORMATS.CLAUDE ||
       (!["claude", "anthropic", "bedrock"].includes(provider) && !provider.startsWith("anthropic-compatible-")))) {
@@ -161,7 +178,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Inject provider-level thinking config override (only if client hasn't set)
   // on/off → extended type (body.thinking), none/low/medium/high → effort type (body.reasoning_effort)
-  if (!persistent && providerThinking?.mode && providerThinking.mode !== "auto") {
+  if (!videoRead && !persistent && providerThinking?.mode && providerThinking.mode !== "auto") {
     const mode = providerThinking.mode;
     if (mode === "on" && !body.thinking) {
       console.log("Injecting provider-level thinking config override: on");
@@ -176,7 +193,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const upstreamModel = getModelUpstreamId(alias, model, body);
 
   // Per-request opt-out: client can bypass all token savers via header
-  const tokenSaverEnabled = clientRawRequest?.headers?.[TOKEN_SAVER_HEADER]?.toLowerCase() !== "off";
+  const tokenSaverEnabled = !videoRead && clientRawRequest?.headers?.[TOKEN_SAVER_HEADER]?.toLowerCase() !== "off";
 
   // Cursor's translator rewrites tool_result into user text, so RTK must run on
   // the source body before translation. Every other pair translates the tool
@@ -189,9 +206,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (preTranslateRtkLine) console.log(preTranslateRtkLine);
 
   const clientRequestedStreaming = body.stream === true || sourceFormat === FORMATS.ANTIGRAVITY || sourceFormat === FORMATS.GEMINI || sourceFormat === FORMATS.GEMINI_CLI;
-  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true && !compactTransport;
-  // Messages-API requests are non-streaming unless `stream: true` (OpenAI-style clients default to streaming).
-  let stream = providerRequiresStreaming || (sourceFormat === FORMATS.CLAUDE || compactContext ? body.stream === true : body.stream !== false);
+  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true && !compactTransport && !(videoRead && provider === "openai");
+  // Native Messages and video requests default to JSON.
+  let stream = providerRequiresStreaming || (sourceFormat === FORMATS.CLAUDE || compactContext || videoRead ? body.stream === true : body.stream !== false);
 
   // Image generation models require non-streaming (Google v1internal:generateContent)
   const modelType = getModelType(alias, model);
@@ -215,7 +232,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     stream = false;
   }
 
-  const promptRetentionContext = persistent ? null : await createPromptRetentionContext(apiKey);
+  const promptRetentionContext = persistent || videoRead ? null : await createPromptRetentionContext(apiKey);
   // Freeze the pristine client body before thinking injection / RTK / fingerprint
   // tools / provider system rewrites mutate it in place. No-op without consent.
   snapshotOriginalBody(promptRetentionContext, body);
@@ -230,7 +247,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (credentials) credentials.rawHeaders = clientRawRequest?.headers || {};
 
   // Auto-strip media blocks the model can't read (vision/audio/pdf) before translation.
-  if (!passthrough) {
+  if (!passthrough && !videoRead) {
     let caps = getCapabilitiesForModel(provider, model);
     if (provider === "cohere" || provider === "pollinations") {
       try {
@@ -255,7 +272,11 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   let translatedBody;
   let toolNameMap;
   let customToolNames;
-  if (compactTransport) {
+  if (videoRead) {
+    const include = body.include ?? [];
+    translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel), store: false, stream,
+      include: include.includes("reasoning.encrypted_content") ? include : [...include, "reasoning.encrypted_content"] };
+  } else if (compactTransport) {
     translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel), store: false, stream };
   } else if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
@@ -310,7 +331,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Tool normalization: MCP-equivalent built-in dedup (Claude clients) + same-name
   // dedup for DeepSeek models (upstream rejects duplicate tool names on all endpoints).
-  if (Array.isArray(translatedBody.tools)) {
+  if (!videoRead && Array.isArray(translatedBody.tools)) {
     const { tools: deduped, stripped } = dedupeTools(translatedBody.tools, { clientTool, model, messages: translatedBody.messages });
     if (stripped.length > 0) {
       translatedBody.tools = deduped;
@@ -380,7 +401,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (rtkStats?.hits?.length) xf.push(`RTK:${rtkStats.hits.length}`);
 
   // REA allow: strip built-in security-policy paragraphs, then inject REA guidance for every client.
-  if (reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
+  if (!videoRead && reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
     xf.push("REAALLOW");
   }
 
@@ -397,7 +418,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Keep examples out of the original request, session detection and compression.
-  if (customPromptEnabled) {
+  if (!videoRead && customPromptEnabled) {
     const pairs = body.previous_response_id || body.conversation ? null : customPromptPairs;
     const originalInput = translatedBody.input;
     if (injectCustomPrompt(translatedBody, finalFormat, customPrompt, pairs)) {
@@ -412,7 +433,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // PXPIPE: image bulky context (Claude-format bodies only), last saver before dispatch
   let pxpipeSummary = null;
-  if (pxpipeEnabled) {
+  if (!videoRead && pxpipeEnabled) {
     const pxpipeResult = await compressWithPxpipe(translatedBody, {
       enabled: true, format: finalFormat, model: upstreamModel,
       minChars: pxpipeMinChars, timeoutMs: pxpipeTimeoutMs, transform: pxpipeTransform,

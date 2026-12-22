@@ -25,6 +25,7 @@ import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActi
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { claudeCompactionBeta, usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
+import { usesVideoRead } from "open-sse/translator/schema/videoRead.js";
 import { compactionError } from "../services/compactionPolicy.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
@@ -141,16 +142,18 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
   const nativeCompaction = usesResponsesCompaction(body) || claudeCompactionBeta(body);
-  const bypassResponse = hasAstraPersistence(body) || nativeCompaction
+  const videoRead = usesVideoRead(body);
+  const bypassResponse = hasAstraPersistence(body) || nativeCompaction || videoRead
     ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
-  const requiredCapabilities = detectRequiredCapabilities(body);
+  const requiredCapabilities = videoRead ? null : detectRequiredCapabilities(body);
 
   // Check if model is a combo (has multiple models with fallback)
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {
     if (nativeCompaction) return errorResponse(400, "Compaction requires a single model, not a combo.");
+    if (videoRead) return errorResponse(400, "Client video reads require a single model, not a combo.");
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
@@ -219,7 +222,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
   // Checkpoints are opaque to other providers. Never migrate them through a capacity adapter.
-  const soloAugmented = nativeCompaction ? [modelStr]
+  const soloAugmented = nativeCompaction || videoRead ? [modelStr]
     : await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
@@ -275,6 +278,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest, request, 
   if (!modelInfo.provider) {
     const comboModels = await getComboModels(modelStr);
     if (comboModels) {
+      if (usesVideoRead(body)) return errorResponse(400, "Client video reads require a single model, not a combo.");
       const chatSettings = await getSettings();
       // Check for combo-specific strategy first, fallback to global
       const comboStrategies = chatSettings.comboStrategies || {};
