@@ -12,6 +12,7 @@ import { compactionTransport } from "open-sse/services/responsesCompaction.js";
 import { compactionError } from "../services/compactionPolicy.js";
 import { stripThinkingSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
 import { FORMATS } from "open-sse/translator/formats.js";
+import { usesVideoRead } from "open-sse/translator/schema/videoRead.js";
 import { convertResponsesStreamToJson } from "open-sse/transformer/streamToJsonConverter.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { hasOneMCatalogVariant, stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
@@ -129,6 +130,7 @@ export async function handleCompact(request) {
   if (!provider || !model) return errorResponse(400, "Choose a single provider/model for compaction, not a combo.");
   const denied = key && await enforceKeyAccessResolved(await buildKeyAccessContext(key), requested, provider, model);
   if (denied) return denied;
+  if (provider === "codex" && usesVideoRead(body)) return errorResponse(400, "Standalone Codex compaction does not support client video history.");
   const formats = getModelSupportedFormats(PROVIDER_ID_TO_ALIAS[provider] || provider, model);
   if (formats && !formats.includes(FORMATS.OPENAI_RESPONSES)) {
     return errorResponse(400, "Choose a provider and model with native Responses compaction support.");

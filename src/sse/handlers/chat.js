@@ -27,6 +27,7 @@ import {
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
 import { claudeCompactionBeta, usesResponsesCompaction } from "open-sse/services/responsesCompaction.js";
+import { usesVideoRead } from "open-sse/translator/schema/videoRead.js";
 import { compactionError } from "../services/compactionPolicy.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { getModelType, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
@@ -143,7 +144,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
   const nativeCompaction = usesResponsesCompaction(body) || claudeCompactionBeta(body);
-  const bypassResponse = hasAstraPersistence(body) || nativeCompaction
+  const videoRead = usesVideoRead(body);
+  const bypassResponse = hasAstraPersistence(body) || nativeCompaction || videoRead
     ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 

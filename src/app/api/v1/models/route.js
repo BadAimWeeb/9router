@@ -31,6 +31,7 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { modelCompaction } from "open-sse/providers/compaction.js";
+import { modelVideoRead } from "open-sse/providers/videoRead.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
@@ -560,6 +561,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   // 9router instance's fetchCompatibleModels — skip dynamic fetch to break
   // cross-instance recursive loops.
   const skipDynamicFetch = options.skipDynamicFetch === true;
+  const includeKind = options.includeKind === true;
   let connections = [];
   try {
     connections = await getProviderConnections();
@@ -677,6 +679,8 @@ export async function buildModelsList(kindFilter, options = {}) {
     };
     if (combo.kind === "webSearch" || combo.kind === "webFetch") {
       entry.kind = combo.kind;
+    } else if (includeKind && combo.kind !== "llm") {
+      entry.kind = combo.kind;
     } else {
       const comboCaps = aggregateComboCapabilities(combo.models, comboByName, (seat) => comboSeatCapabilities(seat, customCapabilities));
       entry.capabilities = { ...comboCaps, compaction: modelCompaction("combo", combo.name) };
@@ -721,11 +725,12 @@ export async function buildModelsList(kindFilter, options = {}) {
         models.push({
           id: `${alias}/${model.id}`,
           ...((kind === "parse" || kind === "rerank") && { kind, endpoint: `/v1/${kind}` }),
+          ...(includeKind && { kind }),
           object: "model",
           owned_by: alias,
           ...listingName(displayNames[`${providerId}/${model.id}`] || displayNames[`${alias}/${model.id}`] || model.name),
           capabilities: { ...(modelKind(model) === "systemone" && model.capabilities || getCapabilitiesForModel(alias, model.id)),
-            ...(modelKind(model) === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides) }) },
+            ...(kind === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides), videoRead: modelVideoRead(providerId, model.id) }) },
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
           ...(pricing ? { pricing } : {}),
         });
@@ -974,6 +979,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           id: `${outputAlias}/${listedModelId}`,
           object: "model",
           owned_by: outputAlias,
+          ...(includeKind && { kind }),
           ...(studio ? { region: studio.region } : {}),
           ...listingName(displayName),
           ...(pricing ? { pricing } : {}),

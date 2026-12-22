@@ -10,33 +10,35 @@ function gatewayBase(url) {
   return base.href;
 }
 
-// Only manage the standard 9Router chat routes. A custom compaction service,
-// pinned summary model or explicit opt-out belongs to the user's configuration.
-function canSync(model, base) {
+// Custom compaction and explicit compaction opt-outs do not disable video discovery.
+function canSyncCompaction(model, base) {
   const remote = model.remoteCompaction;
-  return base && gatewayBase(model.baseUrl) === base && !model.transport &&
-    ["openai-completions", "openai-responses", "anthropic-messages"].includes(model.api) &&
-    remote?.enabled !== false && !remote?.model && !remote?.v2Endpoint && !remote?.streamingEndpoint &&
+  return remote?.enabled !== false && !remote?.model && !remote?.v2Endpoint && !remote?.streamingEndpoint &&
     (!remote?.api || remote.api === model.api) &&
     (!remote?.endpoint || remote.endpoint === `${base}/responses/compact`);
+}
+
+function hasClientVideoRead(row) {
+  const caps = row?.capabilities?.videoRead;
+  return row?.owned_by !== "combo" && caps?.protocol === "openai-responses" && caps.endpoint === "/v1/responses" &&
+    Array.isArray(caps.execution) && caps.execution.includes("client");
 }
 
 async function discover(registry, model, base) {
   const signal = AbortSignal.timeout(5000);
   const key = await registry.getApiKey(model, undefined, { signal });
-  if (!key || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return null;
+  if (!key || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return;
   const headers = { Accept: "application/json" };
   // omp's auth:none sentinel isn't a credential.
   if (key !== "N/A") headers.Authorization = `Bearer ${key}`;
   const response = await fetch(`${base}/models`, { headers, signal, redirect: "error" });
-  if (!response.ok) return null;
+  if (!response.ok) return;
   const { data } = await response.json();
-  if (!Array.isArray(data)) return null;
-  const row = data.find(entry => entry?.id === (model.requestModelId ?? model.id));
-  return typeof row?.capabilities?.compaction?.supported === "boolean" ? row : null;
+  if (!Array.isArray(data)) return;
+  return data.find(entry => entry?.id === (model.requestModelId ?? model.id)) ?? null;
 }
 
-async function withCompaction(model, override) {
+async function withModelOverride(model, override) {
   const next = { ...model, ...override };
   if (override.compat) {
     next.compat = { ...model.compat, ...override.compat };
@@ -75,43 +77,64 @@ async function refreshUsage(registry) {
   return reports?.find(report => report.provider === "9router") ?? null;
 }
 
-function registerCompaction(pi, usageSession) {
+function registerModelSync(pi, usageSession) {
   if (typeof pi.on !== "function" || typeof pi.setModel !== "function") return;
 
   // registerProvider({models}) would replace the user's entire roster and key.
-  // Keep the original session model to undo our own adapter change on refresh.
-  let applied, original, lastAttempt, refreshAt = 0;
+  // Keep the original behind each replacement so reselecting it can still undo our changes.
+  const managed = new WeakMap();
+  let lastAttempt, refreshAt = 0;
   async function sync(ctx, force = false) {
     const current = ctx.model;
     const registry = ctx.modelRegistry;
-    if (current?.provider !== "9router" || !registry?.getProviderBaseUrl || !registry.getApiKey) return false;
-    if (!force && current === lastAttempt && Date.now() < refreshAt) return false;
-    const source = current === applied ? original : current;
+    if (current?.provider !== "9router" || !registry?.getProviderBaseUrl || !registry.getApiKey) return null;
+    if (!force && current === lastAttempt && Date.now() < refreshAt) return null;
+    const previous = managed.get(current);
+    const source = previous?.source ?? current;
     const base = gatewayBase(registry.getProviderBaseUrl("9router"));
-    if (!canSync(source, base) || gatewayBase(current.baseUrl) !== base) return false;
+    if (!base || gatewayBase(source.baseUrl) !== base || (current !== source && gatewayBase(current.baseUrl) !== base) ||
+        source.transport || !["openai-completions", "openai-responses", "anthropic-messages"].includes(source.api)) return null;
+    const syncCompaction = canSyncCompaction(source, base);
+    const configuredCompat = "compatConfig" in source ? source.compatConfig : source.compat;
+    const syncVideo = configuredCompat?.supportsVideoRead !== false;
+    if (!syncCompaction && !syncVideo) return null;
+
     // Avoid delaying every prompt if the gateway is offline or too old.
     lastAttempt = current;
     refreshAt = Date.now() + 60000;
     const row = await discover(registry, current, base);
-    if (!row) return false;
-    const override = ompModelOverride(row, base);
-    if (override.api === "openai-responses") override.baseUrl = base;
-    if (override.api === "anthropic-messages" && source.compatConfig?.supportsServerCompaction === false) return false;
-    const remote = override.remoteCompaction;
-    if (source.remoteCompaction?.v2StreamingEnabled === false) remote.v2StreamingEnabled = false;
-    const previous = current.remoteCompaction;
-    const changed = current.api !== (override.api ?? source.api) || current.baseUrl !== (override.baseUrl ?? source.baseUrl) ||
-      previous?.enabled !== remote.enabled || previous?.v2StreamingEnabled !== remote.v2StreamingEnabled ||
-      previous?.api !== remote.api || previous?.endpoint !== remote.endpoint ||
-      (override.compat && !current.compat?.supportsServerCompaction);
-    const next = changed ? await withCompaction(source, override) : current;
+    if (row === undefined) return null;
+    let compaction = previous?.compaction;
+    let compactionUpdated = false;
+    if (syncCompaction && typeof row?.capabilities?.compaction?.supported === "boolean") {
+      const update = ompModelOverride(row, base);
+      if (update.api !== "anthropic-messages" || source.compatConfig?.supportsServerCompaction !== false) {
+        if (update.api === "openai-responses") update.baseUrl = base;
+        if (source.remoteCompaction?.v2StreamingEnabled === false) update.remoteCompaction.v2StreamingEnabled = false;
+        compaction = update;
+        compactionUpdated = true;
+      }
+    }
+    const video = syncVideo && compaction?.api !== "anthropic-messages" && hasClientVideoRead(row);
+    if (!compactionUpdated && !video && !previous?.video) return null;
+
+    const override = video ? { ...compaction, api: "openai-responses", baseUrl: base,
+      compat: { ...compaction?.compat, supportsVideoRead: true } } : compaction;
+    const remote = override?.remoteCompaction ?? source.remoteCompaction;
+    const oldRemote = current.remoteCompaction;
+    const changed = current.api !== (override?.api ?? source.api) || current.baseUrl !== (override?.baseUrl ?? source.baseUrl) ||
+      oldRemote?.enabled !== remote?.enabled || oldRemote?.v2StreamingEnabled !== remote?.v2StreamingEnabled ||
+      oldRemote?.api !== remote?.api || oldRemote?.endpoint !== remote?.endpoint ||
+      Boolean(current.compat?.supportsServerCompaction) !== Boolean(override?.compat?.supportsServerCompaction ?? source.compat?.supportsServerCompaction) ||
+      Boolean(current.compat?.supportsVideoRead) !== Boolean(override?.compat?.supportsVideoRead ?? source.compat?.supportsVideoRead);
+    const next = changed ? (override ? await withModelOverride(source, override) : source) : current;
     // ctx.model is live: the operator may have selected another model during discovery.
-    if (ctx.model !== current || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return false;
-    if (changed && !await pi.setModel(next)) return false;
-    original = source;
-    lastAttempt = applied = next;
+    if (ctx.model !== current || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return null;
+    if (changed && !await pi.setModel(next)) return null;
+    if (next !== source) managed.set(next, { source, compaction, video });
+    lastAttempt = next;
     refreshAt = Date.now() + 300000;
-    return true;
+    return { compaction: compactionUpdated ? (remote.enabled ? compaction.api : "local") : "not updated", video };
   }
 
   // omp has no model-select event. Reconcile the selected model before its
@@ -142,17 +165,18 @@ function registerCompaction(pi, usageSession) {
     if (usage?.invalidate) await usage.invalidate("9router").catch(() => {});
   });
   pi.registerCommand?.("9router-sync", {
-    description: "Refresh 9Router quotas and native compaction for the active model",
+    description: "Refresh 9Router quotas and the active model's capabilities",
     async handler(_args, ctx) {
-      const [ok, report] = await Promise.all([
-        sync(ctx, true).catch(() => false),
+      const [result, report] = await Promise.all([
+        sync(ctx, true).catch(() => null),
         refreshUsage(ctx.modelRegistry).catch(() => null),
       ]);
-      const mode = ok ? (applied.remoteCompaction.enabled ? applied.api : "local") : "not updated";
+      const mode = result?.compaction ?? "not updated";
       const status = report ? `${report.limits.length} ${report.limits.length === 1 ? "balance" : "balances"}` : "not updated";
       const warning = report?.notes?.join(" ");
-      ctx.ui.notify(`9Router usage: ${status}. Compaction: ${mode}.${warning ? ` ${warning}` : ""}`,
-        report && !warning && (ok || ctx.model?.provider !== "9router") ? "info" : "warning");
+      const video = result?.video ? " Video read: client." : "";
+      ctx.ui.notify(`9Router usage: ${status}. Compaction: ${mode}.${video}${warning ? ` ${warning}` : ""}`,
+        report && !warning && (result || ctx.model?.provider !== "9router") ? "info" : "warning");
     },
   });
 }
@@ -207,5 +231,5 @@ export default function nineRouterExtension(pi) {
       },
     },
   });
-  registerCompaction(pi, usageSession);
+  registerModelSync(pi, usageSession);
 }
