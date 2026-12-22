@@ -1,4 +1,4 @@
-# Unreleased
+# v0.6.4-beta.15 (2026-12-22)
 
 - GPT-6.3 Astra on OpenAI and Codex accepts client-side video reads through `/v1/responses`. The bundled OMP extension discovers support automatically. The original file stays on the client; only requested frames and audio are sent.
 - Add an optional local MCP server and omp extension for 9Router processing tools, including speech, images, video generation, decisions, search, and document processing.
