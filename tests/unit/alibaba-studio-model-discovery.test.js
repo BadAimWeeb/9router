@@ -4,7 +4,7 @@ const connectionStore = vi.hoisted(() => ({ getProviderConnectionById: vi.fn() }
 vi.mock("@/models", () => connectionStore);
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: (...args) => fetch(...args) }));
 
-const { GET, clearProviderModelListCache } = await import("@/app/api/providers/[id]/models/route.js");
+const { GET } = await import("@/app/api/providers/[id]/models/route.js");
 
 const connection = {
   id: "alibaba-studio",
@@ -27,7 +27,6 @@ async function fetchModels(payload) {
 }
 
 beforeEach(() => {
-  clearProviderModelListCache();
   connectionStore.getProviderConnectionById.mockReset();
 });
 

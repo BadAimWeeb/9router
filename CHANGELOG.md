@@ -1,3 +1,11 @@
+# Unreleased (fork)
+
+- Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.
+- Offer optional MCP processing tools and native omp media discovery. Support per-model context compaction, quota reporting, and on-demand usage refresh in the omp and Pi integrations.
+- Add per-key budgets and ordered quota templates, permission-scoped upstream quota views, and explicit opt-in to temporary prompt retention. Remove Google Analytics.
+- Secure background Responses and batch jobs with API-key ownership. Add media, decisions, reranking, document parsing, and anonymous web search and fetch integrations.
+- Expand provider support and model discovery, including NanoGPT billing modes, Sail, Inference.net, DeepRelay, Token Harbor, and regional Alibaba Model Studio.
+
 # v0.6.5 (2026-12-22)
 
 ## Features
@@ -33,72 +41,18 @@
 - **Claude**: add a Compact Model option to the Claude Code CLI setup — compaction requests marked by Claude Code route to that model, the gateway validates it and enforces API key access for both the chat and compact targets, strips the private header before forwarding, and restores the previous Claude settings when the option is cleared.
 - **API keys**: simplify the endpoint key editor — one pause/resume switch per key, a model-scope summary in the key list that opens the editor, and model access, usage limits and expiry saved together in one dialog with only changed fields sent; the model picker opens as a nested dialog so the editor keeps its state. (thanks @miqonee, #6114)
 
-- Compare total usage across providers and see exact token counts in the Usage breakdown. Model rows show their provider directly, and account headers match the row order.
-- Configure Batch providers alongside TTS, STT, and Realtime. Batch reuses existing OpenAI and OpenRouter connections and has its own model pool.
-- **Breaking:** Submit `model` and `requests` to `/v1/batches` and read results from `/v1/batches/{id}/results` for either provider. The gateway chooses the provider’s inference endpoint and handles OpenAI file uploads internally. Provider-native submission formats and `/v1/files` are no longer exposed.
-- Fix the Model Groups picker freezing on open. Share its model catalog with the CLI tools and keep saved display names separate from routing IDs.
-- Restore document, audio, and video filtering in the Vision Adapter model pickers.
-- Preserve Codex policy errors and incomplete Responses instead of reporting a disconnected stream or retrying a blocked request through a combo.
-- Keep tagged Codex progress text and policy refusals separate from Chat Completions answer text.
-- Use `/v1/responses` with a public OpenAI API-key connection to create, retrieve, and cancel background responses, including eligible `2h` and `8h` completion windows.
-- Use background Responses with OpenAI-compatible providers configured for the Responses API. Pass `service_tier` on each request, or set a default in the provider’s Custom Body JSON. Supported tiers and completion windows are determined by the upstream.
-- Use GPT-6.3 Astra persistent reasoning through public OpenAI Responses with `reasoning.experimental.persistent.deadline: "24h"` and the hosted `clock` tool. Leave reasoning effort unset.
-- Request experimental Astra persistent reasoning through Codex OAuth in foreground Responses requests using the same `24h` deadline and `clock` tool. Codex backend support is not guaranteed; use public OpenAI for background jobs.
-- Async resources require an active 9Router key and are only available to their owner. Keys with spending or token limits cannot submit async work; upstream retention and billing apply.
-
-- Sync with upstream v0.6.1 and apply per-key restrictions and usage limits to realtime requests.
-- Add GPT-6.3 Astra to Codex, including its extended-context variant, and update the Codex client identity.
-- Apply Standard and long-context pricing for GPT-6.2 Sol, GPT-6.2 Astra, and GPT-6.3 Astra.
-- Keep queued Codex requests eligible for account failover even when the queue sends keep-alive events.
-- Add regional Alibaba Model Studio connections, console sign-in for quotas, and optional read-only Studio balance tracking.
-- Add System One routing preferences, improved Antigravity search snippets, and model display names and prices in `/v1/models`.
-- Refresh compatible-provider context sizes on reimport without overriding manual limits.
-- Prefer published model rates and distinguish upstream costs from estimates in usage reporting. Show cache-weighted OpenRouter input pricing and leave upstream selection automatic.
-- Refresh Alibaba chat model catalogs automatically, with a manual refresh option and a bundled fallback.
-- Fix saving per-key system prompts and show prices for Codex extended-context variants.
-
-## Features
-- **Per-key token savers & system prompt**: the API Endpoint page gains two more per-key controls — a token-saver mode ("Follow global settings" or "Always off for this key": `tokenSaverOverride`, which disables RTK, headroom, caveman and ponytail for that key's requests regardless of global settings or the client `x-9router-token-saver` header) and a custom system prompt override (`customPromptOverride`, `{ enabled, prompt }` replaces the global custom prompt for that key; null follows global). Both persist in the apiKeys table (schema v5), round-trip through database backups, and are validated on `PUT /api/keys/[id]`.
-- **Codex 1M variants**: requests may use either the `-1m` catalog id or the Claude Code `[1m]` marker (`cx/gpt-6.2-sol[1m]` routes as `cx/gpt-6.2-sol-1m`); `/v1/models` keeps listing the `-1m` ids, and a per-key "Announce 1M Codex models as `[1m]`" toggle (API Endpoint page, `announce1mVariants` on `PUT /api/keys/[id]`) swaps those entries to the `[1m]` form instead. Non-Codex `[1m]` markers keep their existing strip-and-beta-header behavior.
-- **Antigravity**: add Gemini 4 Neon with low/medium/high/xhigh thinking and model-specific pricing; keep account availability controlled by live model discovery.
-- **Cloudflare System One**: add Clef, Clef Omni and Clairic extraction, `fields` payloads, and persisted custom upstream model IDs (PR #5749).
-
 ## Fixes
-- **OpenCode Go validation**: include a stable key-derived session header in API-key probes (PR #5747).
-- **Codex**: strip unsupported `uniqueItems` while preserving property names/literals; correct GPT-6.2 Sol's default context to 500K and retain capabilities/pricing for thinking-suffixed 6.2 requests (referencing PR #5751). Preserve Astra's full Responses transport and existing token rates.
-
-## Fixes
-- **Codex GPT-6.2**: use the Responses Lite request shape and supported thinking levels for Sol; add Sol/Astra `-1m` catalog variants using the existing context convention and Codex-specific capability limits (adapted from PR #5741).
-- **OpenCode free tier**: isolate upstream sessions by client identity/User-Agent; conceal additional gated tool names and Claude Code Edit/Read schema fingerprints with collision-safe request/response name restoration (PR #5725). Native OpenCode session IDs remain unchanged.
-- **Claude streaming usage**: forward cache read/write details to OpenAI clients, including `message_stop` fallback; keep the client token buffer out of recorded usage and fold cache tokens into persisted totals only once (adapted from PR #5743).
-- **GPT-6.2 pricing**: share rates across OpenAI API and Codex. Per million tokens (input/cached read/cache write/output): Sol $2/$0.10/$2.50/$10; Astra $8/$0.40/$10/$40. Reasoning uses the output rate.
-- **Antigravity**: strip/rewrite Claude Code prompt fingerprints that trigger fake 429 responses (PR #5733); use the live per-account catalog and hide disabled/internal models in provider model discovery (PR #5734).
-- **Kimi Code**: recognize K3.1 Pro and Highspeed IDs with 1,048,576-token context metadata (PR #5722).
-- **Codex images**: resize individual inline and fetched images exceeding 30,000 32×32 patches before forwarding. Preserve aspect ratio and requested detail; images within the limit remain unchanged. Install Sharp directly for server and CLI image processing.
-
-## Features
-- **Codex**: add GPT-6.2 Sol and Astra upstream IDs; explicit `cx/` or `codex/` prefixes select OAuth while bare IDs retain OpenAI API routing.
-- **OpenAI**: add GPT-6.2 Sol and Astra from PR #5737 with API-scoped capabilities/pricing and exact bare-ID routing, including thinking suffixes. Preserve explicit providers, aliases and neighboring Codex routes.
-- **Free-tier providers**: add Cohere chat, multimodal embeddings and transcription using evaluation API keys; add Pollinations chat, embeddings, images/edits, speech, transcription, decisions and realtime, with native video job routing when an eligible model is available. Populate supported models automatically from the live catalogs in provider pages, selectors and `/v1/models`; exclude deprecated/ineligible Cohere models and Pollinations paid-only models. Free-tier allowances, key permissions and account budgets still apply.
-
-## Fixes
-- **Pollinations pricing**: automatically list only explicitly zero-priced models; Quest-eligible or unknown-price models are opt-in suggestions, never automatically enabled.
-- **Pollinations**: recognize currency-only Pollen pricing as charge-free, so `stealth/glyph-cluster` appears automatically; missing pricing and nonzero charges remain suggestions.
-- **Model discovery**: load Pollinations' public catalog without requiring a saved connection, populate Cohere/Pollinations media model cards from live discovery, preserve successful empty catalogs and display discovery failures.
-- **Thinking**: map an `ultra` effort to `high` on Gemini level-based models without an `xhigh` tier, instead of letting it fall through to the lowest level.
-
-
-## Fixes
-- **Usage**: prompt-retention captures no longer break on large Anthropic `/v1/messages` requests. Retained payloads use a dedicated cap (`OBSERVABILITY_RETENTION_MAX_JSON_SIZE`, default 10MB) instead of the 5KB disk-observability limit, so Original/Client/Translated views stay renderable for real Claude Code bodies, and a client disconnect mid-stream now finalizes the capture instead of leaving the response placeholder empty forever.
-- **Usage**: Original and Client views now show the system prompt. Anthropic `/v1/messages` carries it in a top-level `system` field (string or content-block array) that the message extractor ignored; it is prepended as the first system-role message, along with Responses `instructions` and Gemini `systemInstruction`. OpenAI-wire bodies (system already inside `messages[]`) are unchanged.
-
-## Features
-- **Dashboard**: hide the 9Remote and 9English sidebar promo buttons via environment — `NINEROUTER_HIDE_PROMOS=true` hides both, `NINEROUTER_HIDE_9REMOTE=true` / `NINEROUTER_HIDE_9ENGLISH=true` hide one; the flags surface through `/api/settings`.
-- **Endpoint**: restructure the API keys management list — key names gain an inline rename editor (edit icon, Enter saves, Escape cancels; `PUT /api/keys/[id]` accepts a validated name) and delete refreshes the list and consent panel in place.
-- **Usage**: log prompt-retention consent changes with attribution (key name + masked key, never the raw key) — dashboard toggles, key creation, pause/delete revocations, database imports, and server restarts all land in a 200-entry activity ring shown as a collapsible panel on the API Endpoint page and mirrored to the server log as `[PromptRetention]` lines.
-- Add per-API-key opt-in chat prompt/request/response debugging retention, disabled for new and existing keys. Captures stay in process memory for at most one hour, bounded by observability record/JSON limits, and appear in Usage request details only for signed-in dashboard users. Enable "Retain prompts for debugging" on the API Endpoint page, or send `promptRetentionEnabled: true` when creating/updating a key. Enabling a key is sufficient; global observability/logging flags never grant consent.
-- Disabling retention, pausing/deleting a key, importing keys, or restarting clears captured payloads; in-flight requests cannot restore data after revocation. Disk request details now hold metadata only; startup strips legacy request-detail payloads. Automatic unbounded `logs/` request dumps are removed. Previously created log files, external backups, and copies already downloaded by dashboard users are not erased.
-
+- **Dashboard rendering**: drop the full-screen ambient layer — three viewport-sized `blur(72px)` blobs with `will-change: transform` plus a `soft-light` noise overlay kept the GPU process busy on every page (hundreds of percent, under 10 FPS while moving the mouse) even when idle and with reduced motion/transparency; the static stage gradients remain, the poster-light layer stops animating, and `prefers-reduced-transparency` flattens its blend pass. (thanks @jerviscui, #6095)
+- **Dashboard loading**: ship a subset Material Symbols icon font instead of the full 3.8 MB font, defer Google Analytics until the browser is idle, keep provider registry data out of lightweight config imports, import the dashboard layout directly, stop preloading Usage charts on every dashboard page, and skip runtime i18n DOM scanning on English while caching locale files.
+- **Usage performance**: simplify topology effects and particle count with reduced-motion support, batch live SSE updates so period tables/charts recompute only when their data changes, share one relative-time clock, and isolate the Quota auto-refresh countdown.
+- **Dashboard visuals**: replace the animated landing background with static gradients, remove the navigation backdrop blur, drop the scrim backdrop blur and use a fade for modals, and remove the full-viewport light-theme blend layer.
+- **Usage**: sync live topology connections with chat requests — track concurrent requests independently, publish activity separately from batched usage stats, clear a connection as soon as its stream reaches a terminal event without dropping long-running streams, and keep in-flight requests alive with a 15-minute idle timeout.
+- **Usage**: keep provider topology nodes and edges visible during live activity updates — persist the node dimensions React Flow reports and force a DOM re-measure for any node still unmeasured after 250 ms. (thanks @minhtan143, #6092)
+- **Usage**: sort grouped rows by their displayed totals (cost, tokens, requests, last used) instead of the first detail row, sort the grouping column by its displayed name, and sort the Costs view Input and Output headers by the allocated cost fields. (thanks @kalaso, #6103)
+- **Models**: when every active API key is restricted, model tests select a key whose allow list matches the requested model (including the chat context marker), and test errors show under compatible-provider model rows. (thanks @mj10612, #6109)
+- **Providers**: count OAuth connections on API Key provider cards for dual-auth providers such as OpenDesign Go and OpenCode Go/Zen so card stats, status filters and toggles match the detail page. (thanks @hafizhlf, #6112)
+- **Command Code**: send CLI version 1.96.1 in the `x-command-code-version` identity header so requests pass the upstream version gate. (thanks @shroomgaze, #6107)
+  
 # v0.6.2 (2026-12-13)
 
 ## Features
@@ -239,32 +193,6 @@
 - **CLI Tools**: configure Pi model input, reasoning and thinking-level maps from `/api/models` caps while leaving unsupported levels unset; offer commandcode and claude live catalogs in the Combo and CLI-tool pickers from one shared provider list.
 - **i18n**: translate the leftover Vietnamese quota labels, status messages and auth hints to English.
 
-# v0.5.120-beta.4 (2026-11-11)
-
-## Upstream
-- Rebase third-party and local changes onto decolua/9router `54a88d04` (v0.5.119), preserving upstream transport, live model discovery, thinking-level metadata, and stream sentinel fixes. Replace the superseded v0.5.117-beta.6 release commit.
-
-## Features
-- Log in to web-cookie providers inside Docker through an embedded Chromium viewer, backed by Xvfb and DevTools screencasting with mouse, keyboard, paste, and popup-tab controls. Viewer capabilities expire when login finishes or is cancelled.
-- Add a Browser workspace for independent, resumable browser sessions and persisted profile creation, renaming, and deletion, with an accessible icon toolbar, popup tabs, an address bar, and viewport-fitted streaming.
-- Manage linked API-key model groups and grant individual models, combos, or all models of a provider via `provider/*`.
-- Configure per-model upstream TTS codecs, PCM sample rates and channels; convert PCM to WAV or MP3 instead of returning raw PCM.
-- Add experimental Codex speech synthesis, MP3 and base64 MP3 output, provider realtime websocket routing, and realtime model categories.
-- Support custom OpenRouter speech models and display account credits, applicable budgets, and daily request limits.
-- Expose supported reasoning effort metadata alongside upstream `thinking_levels`.
-
-## Fixes
-- Upgrade direct Anthropic API-key requests to API version 2026-10-21, remove retired sampling parameters and Claude Code beta headers, and refresh the model catalog and key probes. Non-default sampling settings no longer affect these requests.
-- Record TTS, STT, image/video generation, embeddings, and System One decisions (including smart-router evaluations) in usage even when no token counts are returned; retain account/API-key attribution and failed attempts without counting video status polling as generation.
-- Fix Muse Web browser startup and session refresh rejecting `__Host-` cookies with “Invalid cookie fields” by preserving their host-only domain.
-- Display the realtime websocket endpoint, retry stalled initial Codex streams, and handle realtime turn completion.
-- Use the correct Codex speech tester defaults and supported voices.
-- Support OpenRouter models requiring the dedicated speech endpoint.
-- Use client-compatible `-1m` suffixes for Codex extended-context models.
-- Resolve Antigravity search model aliases and default to Gemini 3.8 Flash.
-- Preserve reported cache token usage across response conversions and streaming diagnostics.
-- Update OpenRouter smoke checks to mock the proxy transport boundary now that upstream fetch uses its own undici instance.
-
 # v0.5.119 (2026-11-11)
 
 ## Features
@@ -345,11 +273,6 @@
 - **Nace Drex**: add the `nace` provider to the System One lane with `drex`, `drex-v2.0` and `drex-max`
 - **CommandCode**: align request headers with the official CLI 1.88.0 through a shared `commandCodeHeaders` service
 - **Codex**: add `gpt-6.1-terra` (responses-lite lane, GPT-6-Lite thinking levels)
-- **Codex**: add opt-in quota-weighted account balancing with custom 5h and weekly usage ceilings or usage-to-priority rules; the worse window determines traffic weight alongside account priority, with separate Spark quotas, cached account-bound usage reads, and reset-aware fallback
-- **Combos**: add the `sticky-fallback` strategy — after the original first model fails and traffic moves to a later member, keep starting there to keep its upstream prompt cache warm; repeated failures on the parked member (`comboStickyRoundRobinLimit`) rotate back to the original first model, and unused positions expire after 2h / on combo or settings change
-
-## Notes
-- **Quota balancing**: preserves strict-proxy policy; cached readings and in-flight requests make ceilings best-effort, and quota API outages fail open after stale readings expire
 
 ## Fixes
 - **NVIDIA NIM**: normalize assistant `reasoning` aliases to `reasoning_content` before forwarding, avoiding NIM's duplicate-field 400 when clients send both.
@@ -360,8 +283,6 @@
 - **Providers**: keep full `LLM|id|secret` (Muse) key strings opaque in bulk-add instead of splitting on the first pipe into name/key, auto-naming them LLM 1, LLM 2, …
 - **DeepSeek**: replace the vendored PoW hash implementation with a noble-hashes keccak port (DeepSeekHashV1, SHA3-256 with round 0 skipped), shrinking `deepseek-pow-hash.js` by ~430 lines
 - **GitHub Copilot**: apply Claude 5.5 thinking rules to Copilot's dotted model ids (`claude-opus-5.5*`, `claude-sonnet-5.5`) and make `claude-haiku-5.5` adaptive-only on its Anthropic-native shim, whose budget-shaped thinking comes back 400
-- **OpenAI translator**: default missing `function.parameters` to an empty object schema so strict upstreams no longer 400 with "missing field \`parameters\`" (#5222)
-- **Responses streaming**: assign sequential output indices across reasoning, messages, and tool calls, and preserve terminal flushing through Gemini/Antigravity translation so Codex Desktop no longer rejects duplicate indices or misses `response.completed` when upstream omits a finish marker
 
 # v0.5.111 (2026-10-26)
 
@@ -399,6 +320,8 @@
 - **STT**: add Codex OAuth transcription provider (`cx/transcribe`), reusing existing Codex OAuth chat connections with 24 kHz PCM16 WAV conversion and bounded private temp files (#5074)
 
 ## Fixes
+- **CodeBuddy**: send the plugin's request/conversation id headers (`X-Request-ID`, `X-Conversation-ID`, `X-Conversation-Request-ID`, `X-Conversation-Message-ID`) on CN and intl chat requests — without them the gateway's channel check rejects every call with `400 / 11128 "request illegal"`
+- **CodeBuddy**: align the `#5024` backoff tests with the current request-scoped contract — `checkFallbackError` reports `requestScoped: true` for unclassified 4xx, and a combo now advances past a malformed CodeBuddy body instead of stopping on the first member
 - **Combos**: advance past request-scoped 4xx rejections (validation, unsupported parameter, context overflow) instead of terminating combo (#5057)
 - **Combos**: fall through to next member when streaming response returns HTTP 200 but produces zero content frames (#ca7b540)
 - **Combos**: try next model when provider returns HTTP 400 for insufficient credits or balance too low (#4713)

@@ -7,10 +7,14 @@ import ManualConfigModal from "./ManualConfigModal";
 import Select from "./Select";
 import DemoKeySelect, { useDemoKey } from "./DemoKeySelect";
 
-const RELEASE = "v0.6.3-beta.2";
-const REPO = "https://github.com/BadAimWeeb/9router";
-const SOURCE = `${REPO}/tree/${RELEASE}/integrations/9router-usage`;
-const DIR = `$HOME/.local/share/9router/${RELEASE}`;
+const SOURCE = "https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage";
+const PI_DIR = "$HOME/.local/share/9router/usage";
+const OMP_DIR = "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-usage";
+const OMP_USAGE = `omp usage --provider 9router -e "${OMP_DIR}/index.js"`;
+
+function extensionSource() {
+  return `${window.location.origin}/api/integrations/9router-usage`;
+}
 
 function installExtension(tool) {
   const omp = tool === "omp";

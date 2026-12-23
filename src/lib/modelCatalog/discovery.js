@@ -1,5 +1,5 @@
 import { REGISTRY_MODEL_ENDPOINTS } from "@/shared/utils/selectableModels";
-import { AI_PROVIDERS } from "@/shared/constants/providers";
+import { AI_PROVIDERS, isAnthropicCompatibleProvider, isCustomSystemoneProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { FILTERS } from "@/app/api/providers/suggested-models/filters.js";
 import { buildKimiHeaders } from "open-sse/config/appConstants.js";
 import { isKimiPlatformApiKey, KIMI_PLATFORM_MODELS_URL } from "open-sse/services/kimi.js";
@@ -8,7 +8,7 @@ import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
 import { checkAndRefreshToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { PROVIDERS, resolveOllamaLocalHost, resolveXiaomiTokenplanBaseUrl } from "open-sse/config/providers.js";
-import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { getModelMeta, getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { ANTIGRAVITY_IDE_BASE_URL, ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION } from "open-sse/providers/shared.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
@@ -26,6 +26,21 @@ import { installCodeBuddyMetadataSource } from "open-sse/providers/codebuddyMeta
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
+import { sailTierInfo } from "open-sse/config/sail.js";
+import { resolveCohereModels } from "open-sse/services/cohereModels.js";
+import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
+import { nanoGptMediaKinds, resolveNanoGptMediaModels, resolveNanoGptModels } from "open-sse/services/nanogptModels.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
+import { readReportedContextWindow, readOpenRouterContextWindow } from "open-sse/services/modelContext.js";
+import { resolveOpenRouterCatalog, resolveOpenRouterRerankModels, resolveOpenRouterTranscriptionModels } from "open-sse/services/openrouterCatalog.js";
+import { readOpenRouterCapabilities } from "open-sse/services/openrouterCapabilities.js";
+import { getOpenRouterInputMix } from "@/lib/db/repos/usageRepo.js";
+import { effectiveOpenRouterInputPrice, readOpenRouterPricing } from "@/shared/utils/openrouterPricing.js";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { resolveAlibabaModels } from "@/lib/alibabaModels.js";
+import { resolveInferenceNetModels } from "@/lib/inferenceNetModels.js";
+import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
+import { resolveConnectionModelCatalog } from "@/lib/connectionModelCatalog.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -40,20 +55,31 @@ export const withModelCapabilities = (provider, models) => {
   if (!Array.isArray(models)) return [];
 
   return models.map((model) => {
+    if (typeof model === "string") model = { id: model };
     const id = model?.id || model?.slug || model?.model;
     if (!id) return model;
 
-    const caps = getCapabilitiesForModel(provider, id);
-    const levels = getThinkingLevels(provider, id);
+    const declared = provider === "openrouter" ? readOpenRouterCapabilities(model) : null;
+    const upstreamCaps = Array.isArray(model.capabilities) ? null : model.capabilities;
+    const capabilities = declared && upstreamCaps ? { ...upstreamCaps, ...declared } : declared || upstreamCaps;
+    const caps = getCapabilitiesForModel(provider, id, capabilities ? { capabilities } : null);
+    const levels = model.thinking_levels ?? getThinkingLevels(provider, id, caps);
+    const detectedContextLength = model.detectedContextLength ?? (provider === "openrouter"
+      ? readOpenRouterContextWindow(model)
+      : readReportedContextWindow(model));
 
     return {
       ...model,
-      contextLength: model.contextLength ?? caps.contextWindow,
+      id,
+      name: model.display_name || model.displayName || model.name || id,
+      detectedContextLength,
+      contextLength: detectedContextLength ?? model.contextLength ?? caps.contextWindow,
       // MiniMax advertises its own output limit per model; without it the
       // generic rule hides the value the catalogue reports.
       ...(provider === "minimax" ? { maxOutputTokens: model.maxOutputTokens ?? caps.maxOutput } : {}),
       isVL: model.isVL ?? caps.vision,
       isReasoning: model.isReasoning ?? caps.reasoning,
+      ...((model.kind || declared?.kind) && { kind: model.kind || declared.kind }),
       ...(Array.isArray(levels) && levels.length > 0 ? { thinking_levels: levels } : {}),
     };
   });
@@ -138,13 +164,87 @@ async function catalogProxy(connection) {
   return proxy;
 }
 
-async function fetchCatalog(connection, url, options) {
+async function fetchCatalog(connection, url, options, useProxyFetch = false) {
   const proxy = await catalogProxy(connection);
-  const init = { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...options };
-  if (proxy?.connectionProxyEnabled || proxy?.vercelRelayUrl || proxy?.strictProxy) {
+  const init = { cache: "no-store", redirect: "error", ...options, signal: options.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
+  if (useProxyFetch || proxy?.connectionProxyEnabled || proxy?.vercelRelayUrl || proxy?.strictProxy) {
     return proxyAwareFetch(url, init, proxy);
   }
   return fetch(url, init);
+}
+
+async function resolveCloudflareModels(connection) {
+  const accountId = connection.providerSpecificData?.accountId;
+  if (!accountId) return { error: "Missing Cloudflare Account ID", status: 400 };
+  const token = connection.apiKey || connection.accessToken;
+  if (!token) return { error: "No API token found", status: 401 };
+
+  try {
+    const staticKinds = new Map(getStaticProviderModels("cloudflare-ai").map(model => [model.id, model.kind || "llm"]));
+    const skip = /bge-|embedding|plamo-embedding|aura-|melotts|whisper|nova-|deepgram\/flux|pipecat|smart-turn|resnet|distilbert|m2m100|indictrans|llama-guard|reranker|image-classif|speech|asr/i;
+    const images = /flux|stable-diffusion|dreamshaper|sdxl|phoenix|lucid|sd-v|imagen/i;
+    const models = new Map();
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let pages = 1;
+    for (let page = 1; page <= pages; page++) {
+      const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?page=${page}&per_page=100`;
+      const response = await fetchCatalog(connection, url, { headers: { Authorization: `Bearer ${token}` }, signal }, true);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (data.success === false || data.errors?.length) throw new Error("Cloudflare returned an API error");
+      const info = data.result_info;
+      pages = Number(info?.total_pages) || Math.ceil(Number(info?.total_count || 0) / Number(info?.per_page || 100)) || 1;
+      if (pages > 20) throw new Error("Cloudflare catalog exceeds 20 pages");
+      const rows = Array.isArray(data.result) ? data.result : Array.isArray(data) ? data : [];
+      for (const row of rows) {
+        // Cloudflare names the inference route separately from its internal UUID.
+        const id = [row?.name, row?.id].find(value => typeof value === "string" && /^@(cf|hf)\//.test(value));
+        if (!id || skip.test(id) || staticKinds.get(id) === "systemone") continue;
+        const task = row.task?.name || row.type || "";
+        if (/embedding|speech|classification|translation|rerank|audio|text.to.speech/i.test(task)) continue;
+        const kind = staticKinds.get(id) === "image" || images.test(id) || /image.generation|text.to.image/i.test(task) ? "image" : "llm";
+        const name = typeof row.name === "string" && row.name && row.name !== id ? row.name : id.split("/").pop().replace(/[-_]/g, " ").replace(/\b\w/g, char => char.toUpperCase());
+        models.set(id, { id, name, kind, description: typeof row.description === "string" ? row.description : "" });
+      }
+    }
+    if (models.size) return { models: [...models.values()] };
+    throw new Error("Cloudflare returned no supported chat/image models");
+  } catch (error) {
+    const reason = error.name === "TypeError" ? "network request failed" : error.message;
+    return { models: getStaticProviderModels("cloudflare-ai"), warning: `Failed to fetch Cloudflare models (${reason}); using static catalog.` };
+  }
+}
+
+async function resolveCompatibleModels(connection) {
+  const anthropic = isAnthropicCompatibleProvider(connection.provider);
+  let base = connection.providerSpecificData?.baseUrl?.replace(/\/$/, "");
+  if (!base) return { error: "No base URL configured for compatible provider", status: 400 };
+  if (anthropic && base.endsWith("/messages")) base = base.slice(0, -9);
+  const headers = connection.apiKey ? { Authorization: `Bearer ${connection.apiKey}` } : {};
+  if (anthropic) Object.assign(headers, { "x-api-key": connection.apiKey, "anthropic-version": "2023-06-01" });
+  const response = await fetchCatalog(connection, `${base}/models`, { headers });
+  return response.ok
+    ? { models: parseOpenAIStyleModels(await response.json()) }
+    : { error: `Failed to fetch models: ${response.status}`, status: response.status };
+}
+
+async function resolveNanoCatalog(connection, { kind, forceRefresh }) {
+  const { provider } = connection;
+  const options = { forceRefresh, proxyOptions: await catalogProxy(connection) };
+  if (!kind || kind === "llm") return resolveNanoGptModels(provider, options);
+  if (!nanoGptMediaKinds(provider).includes(kind)) return { models: [] };
+  const { models } = await resolveNanoGptMediaModels(provider, kind, options);
+  return { models: models.map(({ listedPricing, perImage, ...model }) => model) };
+}
+
+async function resolveOpenRouterModels(_connection, { kind }) {
+  if (kind === "stt") return { models: await resolveOpenRouterTranscriptionModels() };
+  if (kind === "rerank") return { models: await resolveOpenRouterRerankModels() };
+  const [models, inputMix] = await Promise.all([resolveOpenRouterCatalog(), getOpenRouterInputMix()]);
+  return { models: models.map((model) => ({
+    ...model,
+    effectiveInputPrice: effectiveOpenRouterInputPrice(readOpenRouterPricing(model.pricing), inputMix.get(model.id)),
+  })) };
 }
 
 // Qoder shares one resolver across intl (qoder) and CN (qoder-cn); the
@@ -318,7 +418,15 @@ const PROVIDER_MODELS_CONFIG = {
     })) ?? { models: [], warning: "Copilot returned no models." },
   },
   openai: createOpenAIModelsConfig("https://api.openai.com/v1/models"),
-  openrouter: createOpenAIModelsConfig("https://openrouter.ai/api/v1/models"),
+  openrouter: { customResolver: resolveOpenRouterModels, raw: true },
+  sail: { ...createOpenAIModelsConfig("https://api.sailresearch.com/v1/models"), proxyFetch: true, raw: true },
+  "cloudflare-ai": { customResolver: resolveCloudflareModels, raw: true },
+  "inference-net": { raw: true, customResolver: async (connection, { kind }) => {
+    const result = await resolveInferenceNetModels(connection);
+    if (result.error) return result;
+    const selectedKind = ["embedding", "systemone"].includes(kind) ? kind : "llm";
+    return { models: result.models.filter(model => model.kind === selectedKind) };
+  } },
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
     parseResponse: normalizeNousModels,
@@ -343,37 +451,16 @@ const PROVIDER_MODELS_CONFIG = {
     url: "https://api.anthropic.com/v1/models?limit=1000",
     method: "GET",
     headers: {
-      "Anthropic-Version": "2023-06-01",
+      "Anthropic-Version": "2026-10-21",
       "Content-Type": "application/json"
     },
     authHeader: "x-api-key",
     parseResponse: (data) => data.data || []
   },
 
-  alicode: {
-    url: "https://coding.dashscope.aliyuncs.com/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
-  },
-  "alicode-intl": {
-    url: "https://coding-intl.dashscope.aliyuncs.com/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
-  },
-  "alims-intl": {
-    url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models",
-    method: "GET",
-    headers: { "Content-Type": "application/json" },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => data.data || []
-  },
+  ...Object.fromEntries(ALIBABA_CATALOG_PROVIDERS.map((id) => [id, { customResolver: resolveAlibabaModels, raw: true }])),
+  ...Object.fromEntries(CONNECTION_MODEL_CATALOG_PROVIDERS.map((id) => [id, { customResolver: resolveConnectionModelCatalog, raw: true }])),
+  ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, { customResolver: resolveNanoCatalog, raw: true }])),
   "volcengine-ark": createOpenAIModelsConfig("https://ark.cn-beijing.volces.com/api/coding/v3/models"),
   byteplus: createOpenAIModelsConfig("https://ark.ap-southeast.bytepluses.com/api/coding/v3/models"),
 
@@ -383,11 +470,15 @@ const PROVIDER_MODELS_CONFIG = {
   xai: createOpenAIModelsConfig("https://api.x.ai/v1/models"),
   mistral: createOpenAIModelsConfig("https://api.mistral.ai/v1/models"),
   perplexity: createOpenAIModelsConfig(PROVIDERS.perplexity?.validateUrl),
-  "perplexity-agent": createOpenAIModelsConfig("https://api.perplexity.ai/v1/models"),
   together: createOpenAIModelsConfig("https://api.together.xyz/v1/models"),
   fireworks: createOpenAIModelsConfig("https://api.fireworks.ai/inference/v1/models"),
   cerebras: createOpenAIModelsConfig("https://api.cerebras.ai/v1/models"),
-  cohere: createOpenAIModelsConfig("https://api.cohere.ai/v1/models"),
+  cohere: { raw: true, customResolver: async (connection, { forceRefresh }) => resolveCohereModels(connection, {
+    forceRefresh, proxyOptions: await catalogProxy(connection),
+  }) },
+  pollinations: { raw: true, customResolver: async (connection, { forceRefresh }) => resolvePollinationsModels(connection, {
+    forceRefresh, proxyOptions: connection.id ? await catalogProxy(connection) : {},
+  }) },
   nebius: createOpenAIModelsConfig("https://api.studio.nebius.ai/v1/models"),
   siliconflow: createOpenAIModelsConfig("https://api.siliconflow.com/v1/models"),
   hyperbolic: createOpenAIModelsConfig("https://api.hyperbolic.xyz/v1/models"),
@@ -396,15 +487,8 @@ const PROVIDER_MODELS_CONFIG = {
   nanobanana: createOpenAIModelsConfig("https://api.nanobananaapi.ai/v1/models"),
   chutes: createOpenAIModelsConfig("https://llm.chutes.ai/v1/models"),
   nvidia: createOpenAIModelsConfig("https://integrate.api.nvidia.com/v1/models"),
-  synthetic: createOpenAIModelsConfig("https://api.synthetic.new/openai/v1/models"),
   assemblyai: createOpenAIModelsConfig("https://api.assemblyai.com/v1/models"),
-  "vercel-ai-gateway": createOpenAIModelsConfig("https://ai-gateway.vercel.sh/v1/models"),
-  // OpenAI-compatible aggregators.
-  tokenharbor: createOpenAIModelsConfig("https://tokenharbor.ai/v1/models"),
-  dahl: createOpenAIModelsConfig("https://inference.dahl.global/v1/models"),
   atria: createOpenAIModelsConfig("https://api.atria-asi.ai/v1/models"),
-  agnes: createOpenAIModelsConfig("https://apihub.agnes-ai.com/v1/models"),
-  bai: createOpenAIModelsConfig("https://api.b.ai/v1/models"),
   kimchi: {
     customResolver: async (connection) => {
       const result = await resolveKimchiModels({
@@ -615,7 +699,7 @@ const MODEL_FIELDS = [
 
 function nonChatKind(model, id) {
   const type = model.kind || model.type;
-  if (["image", "embedding", "stt", "tts", "video", "systemone", "imageToText"].includes(type)) return type;
+  if (["image", "embedding", "stt", "tts", "video", "systemone", "imageToText", "rerank", "realtime", "parse", "async"].includes(type)) return type;
   if (/embed/i.test(id)) return "embedding";
   if (/^(whisper|gpt-.*-transcribe)/i.test(id)) return "stt";
   if (/^(tts-|gpt-.*-tts)/i.test(id)) return "tts";
@@ -652,7 +736,8 @@ function normalizeCatalog(provider, rows) {
     if (provider === "zed" && m.supportsTools) model.capabilities = { tools: true };
     model.isVL ??= m.supportsImages;
     model.isReasoning ??= m.supportsThinking ?? m.supportsReasoning;
-    model.contextLength ??= m.context_length ?? m.context_window ?? m.maxInputTokens ?? m.limit?.context;
+    model.detectedContextLength = readReportedContextWindow(m);
+    model.contextLength ??= m.maxInputTokens;
     model.maxOutputTokens ??= m.max_output_tokens ?? m.top_provider?.max_completion_tokens ?? m.limit?.output;
     if (typeof model.isVL !== "boolean") delete model.isVL;
     if (typeof model.isReasoning !== "boolean") delete model.isReasoning;
@@ -663,11 +748,11 @@ function normalizeCatalog(provider, rows) {
   return withModelCapabilities(provider, [...models.values()]);
 }
 
-async function requestModels(conn, config) {
+async function requestModels(conn, config, options) {
   if (DIRECT_RESOLVERS.has(conn.provider) && (await catalogProxy(conn))?.strictProxy) {
     return { models: [], warning: "Model discovery does not support this strict proxy." };
   }
-  if (config.customResolver) return config.customResolver(conn);
+  if (config.customResolver) return config.customResolver(conn, options);
   const token = conn.apiKey || conn.accessToken;
   if (!config.public && !token) return { error: "No valid token found", status: 401 };
   let url = typeof config.url === "function" ? config.url(conn) : config.url;
@@ -687,26 +772,66 @@ async function requestModels(conn, config) {
     headers["ChatGPT-Account-Id"] = conn.providerSpecificData.chatgptAccountId;
   }
   const body = typeof config.body === "function" ? config.body(conn) : config.body;
-  const response = await fetchCatalog(conn, url, { method: config.method, headers, body: JSON.stringify(body) });
+  const response = await fetchCatalog(conn, url, { method: config.method, headers, body: JSON.stringify(body) }, config.proxyFetch);
   if (!response.ok) return { error: `Failed to fetch models: ${response.status}`, status: response.status };
   const data = await response.json();
   const models = config.parseResponse(data);
   if (!Array.isArray(models)) return { error: "Invalid models response", status: 502 };
+  if (conn.provider === "sail") {
+    return { models: models.flatMap(model => {
+      const meta = getModelMeta("sail", model.id);
+      if (meta?.kind === "async" && options.kind !== "async") return [];
+      return meta ? [{ ...model, ...sailTierInfo(meta, options.kind === "async") }] : [model];
+    }) };
+  }
   return { models: conn.provider === "api-airforce" ? FILTERS["airforce-free"](models) : models };
 }
 
-export async function discoverConnectionModels(conn) {
-  const entry = Object.hasOwn(PROVIDER_MODELS_CONFIG, conn.provider) && PROVIDER_MODELS_CONFIG[conn.provider];
+export async function discoverConnectionModels(conn, { kind = null, forceRefresh = false } = {}) {
+  const { provider } = conn;
+  const compatible = isOpenAICompatibleProvider(provider) || isAnthropicCompatibleProvider(provider) || isCustomSystemoneProvider(provider);
+  const entry = compatible ? { customResolver: resolveCompatibleModels, raw: true }
+    : Object.hasOwn(PROVIDER_MODELS_CONFIG, provider) && PROVIDER_MODELS_CONFIG[provider];
   const config = typeof entry === "function" ? entry(conn) : entry;
-  if (!config) {
-    return { error: "Model listing unavailable for this connection", status: 400 };
-  }
-  let result = await requestModels(conn, config);
-  if (result.status === 401 && !conn.apiKey && conn.refreshToken && REFRESHABLE.has(conn.provider)) {
-    const refreshed = await checkAndRefreshToken(conn.provider, conn, { force: true });
-    if (refreshed.accessToken && refreshed.accessToken !== conn.accessToken) result = await requestModels(refreshed, config);
+  if (!config) return { error: "Model listing unavailable for this connection", status: 400 };
+  const options = { kind, forceRefresh };
+  let result = await requestModels(conn, config, options);
+  if (result.status === 401 && !conn.apiKey && conn.refreshToken && REFRESHABLE.has(provider)) {
+    const refreshed = await checkAndRefreshToken(provider, conn, { force: true });
+    if (refreshed.accessToken && refreshed.accessToken !== conn.accessToken) result = await requestModels(refreshed, config, options);
   }
   if (result.error) return result;
-  const models = normalizeCatalog(conn.provider, result.models || []);
-  return { models, warning: result.warning, routable: result.routable, metadata: result.metadata };
+  return {
+    ...result,
+    models: config.raw ? withModelCapabilities(provider, result.models) : normalizeCatalog(provider, result.models || []),
+  };
+}
+
+const ACCOUNT_CATALOG_TTL_MS = 5 * 60 * 1000;
+const MAX_ACCOUNT_CATALOGS = 256;
+const accountCatalogs = globalThis._providerModelListCache ||= new Map();
+
+export function clearProviderModelListCache() {
+  accountCatalogs.clear();
+}
+
+export function getAccountCatalog(connection, options = {}) {
+  // These resolvers already own refresh and caching (including settings changes).
+  if (NANO_GPT_PROVIDERS.includes(connection.provider) || ALIBABA_CATALOG_PROVIDERS.includes(connection.provider)
+    || CONNECTION_MODEL_CATALOG_PROVIDERS.includes(connection.provider)) return discoverConnectionModels(connection, options);
+  const key = JSON.stringify([connection.provider, connection.id, options.kind || null]);
+  const existing = accountCatalogs.get(key);
+  if (!options.forceRefresh && existing && existing.version === connection.updatedAt && existing.expiresAt > Date.now()) return existing.task;
+
+  const entry = { version: connection.updatedAt, expiresAt: Date.now() + ACCOUNT_CATALOG_TTL_MS };
+  const remove = () => { if (accountCatalogs.get(key) === entry) accountCatalogs.delete(key); };
+  entry.task = discoverConnectionModels(connection, options).then((result) => {
+    if (result.error) remove();
+    return result;
+  }, (error) => { remove(); throw error; });
+  if (accountCatalogs.size >= MAX_ACCOUNT_CATALOGS && !accountCatalogs.has(key)) {
+    accountCatalogs.delete(accountCatalogs.keys().next().value);
+  }
+  accountCatalogs.set(key, entry);
+  return entry.task;
 }

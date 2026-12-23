@@ -1,14 +1,10 @@
 import { filterAvailableAccounts, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
-import { applyQoderModelNames } from "@/shared/utils/providerCustomModels";
-// Model-set resolution for dashboard callers that need "the models a user can
-// currently route to". The rules mirror ModelSelectModal's picker memo (kept in
-// sync by hand for now — adopting this module there is the follow-up that would
-// make it a single source). Promoting them out of the CLI tool card is what
-// stops "Add All Active Models" from drifting away from the picker: anything
-// the picker knows from runtime data (no-auth free providers, user aliases,
-// registered custom models, live provider catalogs, disabled models) used to
-// be invisible to other callers.
-import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
+import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
+import { ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion } from "open-sse/config/alibabaStudio.js";
+import { NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
+import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
+import { applyQoderModelNames, getCustomSystemoneModels } from "@/shared/utils/providerCustomModels";
+import { getModelsByProviderId, getModelKind, isNonChatModel } from "@/shared/constants/models";
 import {
   OAUTH_PROVIDERS,
   APIKEY_PROVIDERS,
@@ -42,16 +38,21 @@ export const REGISTRY_MODEL_ENDPOINTS = [
   "sensenova", "sensenova-intl", "tencent", "tokenrouter", "venice", "xiaomi-mimo",
 ];
 
+// Account entitlements, regions, and endpoints must not share a catalog snapshot.
+const ACCOUNT_CATALOG_PROVIDERS = new Set([
+  "cursor", "cline", "clinepass", "zed", "claude", "commandcode", "antigravity", "cohere", "pollinations",
+  "cloudflare-ai", "sail", "inference-net", "ollama-local", "kimi", "openrouter",
+  ...CONNECTION_MODEL_CATALOG_PROVIDERS, ...NANO_GPT_PROVIDERS, ...ALIBABA_CATALOG_PROVIDERS,
+]);
+
 export const LIVE_CATALOG_PROVIDERS = [
-  ...REGISTRY_MODEL_ENDPOINTS,
-  "cursor", "cline", "clinepass", "zed", "claude", "commandcode", "codebuddy-cn", "codebuddy-intl",
-  "antigravity", "codex", "gemini-cli", "github", "grok-cli", "kiro", "kimchi", "qoder", "qoder-cn",
-  "agnes", "alicode", "alicode-intl", "alims-intl", "anthropic", "atria", "bai", "byteplus",
-  "cerebras", "chutes", "cohere", "dahl", "deepseek", "fireworks", "gemini", "groq", "hyperbolic",
-  "minimax", "mistral", "muse", "nebius", "nous", "nvidia", "ollama", "ollama-local", "openai",
-  "openrouter", "perplexity", "perplexity-agent", "siliconflow", "synthetic", "together",
-  "tokenharbor", "vercel-ai-gateway", "volcengine-ark", "xai", "blackbox", "xiaomi-tokenplan",
-  "glm", "glm-cn", "kimi", "minimax-code", "minimax-code-global", "opencode-go", "opencode-zen", "kilocode", "alitp-intl",
+  ...ACCOUNT_CATALOG_PROVIDERS,
+  ...REGISTRY_MODEL_ENDPOINTS.filter((id) => !ACCOUNT_CATALOG_PROVIDERS.has(id)),
+  "codebuddy-cn", "codebuddy-intl", "codex", "gemini-cli", "github", "grok-cli", "kiro", "kimchi", "qoder", "qoder-cn",
+  "anthropic", "atria", "byteplus", "cerebras", "chutes", "deepseek", "fireworks", "gemini", "groq", "hyperbolic",
+  "minimax", "mistral", "muse", "nebius", "nous", "nvidia", "ollama", "openai", "perplexity", "siliconflow", "together",
+  "volcengine-ark", "xai", "blackbox", "xiaomi-tokenplan", "glm", "glm-cn", "minimax-code", "minimax-code-global",
+  "opencode-go", "opencode-zen", "kilocode",
 ];
 
 const BAD_STATUSES = new Set(["error", "expired", "failed", "invalid"]);
@@ -75,6 +76,49 @@ export function supportsLiveCatalog(connection) {
   return LIVE_CATALOG_PROVIDERS.includes(connection.provider) && connection.isActive !== false;
 }
 
+export function supportsSharedCatalog(connection) {
+  return supportsLiveCatalog(connection) && !ACCOUNT_CATALOG_PROVIDERS.has(connection.provider);
+}
+
+export async function loadAccountCatalogs(connections, { kind, signal } = {}) {
+  const accounts = connections.filter((connection) => connection?.id && connection.isActive !== false
+    && ACCOUNT_CATALOG_PROVIDERS.has(connection.provider) && connection.provider !== "openrouter"
+    && (!kind || (AI_PROVIDERS[connection.provider]?.serviceKinds || ["llm"]).includes(kind)));
+  const catalogs = await Promise.all(accounts.map(async (connection) => {
+    const { provider } = connection;
+    const scopedKind = kind && (NANO_GPT_PROVIDERS.includes(provider) || provider === "inference-net" || provider === "sail");
+    const query = scopedKind ? `?kind=${encodeURIComponent(kind)}` : "";
+    try {
+      const response = await fetch(`/api/providers/${encodeURIComponent(connection.id)}/models${query}`, { cache: "no-store", signal });
+      if (!response.ok) return null;
+      const { models } = await response.json();
+      return Array.isArray(models) ? models : null;
+    } catch (error) {
+      if (!signal?.aborted) console.warn("Could not load account models", provider, error.name);
+      return null;
+    }
+  }));
+
+  const grouped = new Map();
+  catalogs.forEach((models, index) => {
+    if (!models) return;
+    const { provider, providerSpecificData } = accounts[index];
+    if (!models.length && !["cohere", "pollinations", ALIBABA_STUDIO_PROVIDER].includes(provider) && !NANO_GPT_PROVIDERS.includes(provider)) return;
+    const region = provider === ALIBABA_STUDIO_PROVIDER ? getAlibabaStudioRegion(providerSpecificData?.region) : null;
+    let byId = grouped.get(provider);
+    if (!byId) grouped.set(provider, byId = new Map());
+    for (const model of models) {
+      if (!model?.id) continue;
+      const id = region ? formatAlibabaStudioModel(region.id, model.id) : model.id;
+      if (!byId.has(id)) byId.set(id, id === model.id ? model : { ...model, id });
+    }
+  });
+  return Object.fromEntries([...grouped].map(([provider, byId]) => {
+    const models = [...byId.values()];
+    return [provider, provider === "cloudflare-ai" ? mergeCatalogModels(provider, models) : models];
+  }));
+}
+
 export function mergeCatalogModels(provider, models) {
   const byId = new Map(models.map((model) => [model.id, model]));
   if (!byId.size) return [];
@@ -90,7 +134,7 @@ export function mergeCatalogModels(provider, models) {
 }
 
 export function activeCatalogProviders(connections) {
-  return new Set(connections.filter(supportsLiveCatalog).map((conn) => conn.provider));
+  return new Set(connections.filter(supportsSharedCatalog).map((conn) => conn.provider));
 }
 
 export function catalogModelsByProvider(catalogs) {
@@ -105,27 +149,31 @@ export function catalogModelsByProvider(catalogs) {
  */
 export const liveModelCaps = (model) => {
   if (!model) return undefined;
-  const { isVL, isReasoning, contextLength, maxTokens, thinking_levels } = model;
+  const { isVL, isReasoning, contextLength, maxTokens, maxOutputTokens, thinking_levels } = model;
+  const declared = model.capabilities && !Array.isArray(model.capabilities) ? model.capabilities : undefined;
   const hasLevels = Array.isArray(thinking_levels) && thinking_levels.length > 0;
   if (
     isVL === undefined &&
     isReasoning === undefined &&
     contextLength === undefined &&
     maxTokens === undefined &&
+    maxOutputTokens === undefined &&
+    !declared &&
     !hasLevels
   ) {
     return undefined;
   }
   return {
-    vision: isVL === true,
-    reasoning: isReasoning === true,
-    contextWindow: contextLength,
-    maxOutput: model.maxOutputTokens ?? maxTokens,
+    ...declared,
+    vision: isVL ?? declared?.vision ?? false,
+    reasoning: isReasoning ?? declared?.reasoning ?? false,
+    contextWindow: contextLength ?? declared?.contextWindow,
+    maxOutput: maxOutputTokens ?? maxTokens ?? declared?.maxOutput,
     ...(hasLevels ? { thinking_levels } : {}),
   };
 };
 
-export const TYPED_KINDS = new Set(["image", "video", "tts", "stt", "embedding", "imageToText", "systemone", "realtime"]);
+export const TYPED_KINDS = new Set(["image", "video", "tts", "stt", "embedding", "imageToText", "systemone", "realtime", "rerank", "parse", "async"]);
 
 export function buildStandardProviderModels({ alias, hardcodedModels, customModels, modelAliases, kindFilter, modelDisplayNames }) {
   const typed = TYPED_KINDS.has(kindFilter);
@@ -317,14 +365,12 @@ export function buildModelGroups({
           isCustom: true,
         }));
 
-      const catalog = asArray(live[providerId]).length ? live[providerId] : getModelsByProviderId(providerId);
-      // Aliases lack type information.
       let combined = aliasModels;
       if (kindFilter && TYPED_KINDS.has(kindFilter)) {
         const registeredTyped = customRegisteredModels.filter((m) => getModelKind(m) === kindFilter);
         combined = [
           ...registeredTyped,
-          ...catalog
+          ...providerModels
           .filter((m) => getModelKind(m) === kindFilter)
           .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m) }))
           .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
@@ -335,9 +381,11 @@ export function buildModelGroups({
           if (supports) combined = [{ id: providerId, name: providerInfo.name, value: alias }];
         }
       } else {
-        const registeredLlms = customRegisteredModels.filter((m) => !getModelKind(m) || getModelKind(m) === "llm");
-        const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
-        const hardcoded = catalog
+        const registeredLlms = customRegisteredModels.filter((m) => (!m.kind || m.kind === "llm") && !isNonChatModel(providerId, m.id));
+        const seen = new Set(registeredLlms.map((m) => m.value));
+        const chatAliases = aliasModels.filter((m) => !seen.has(m.value) && !isNonChatModel(providerId, m.id));
+        for (const m of chatAliases) seen.add(m.value);
+        const hardcoded = providerModels
           .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
           .map((m) => ({ id: m.id, name: builtInName(alias, m), value: `${alias}/${m.id}`, kind: getModelKind(m), caps: liveModelCaps(m) }))
           .filter((m) => !seen.has(m.value));
@@ -406,11 +454,11 @@ export function buildModelGroups({
         hasModels: mergedModels.length > 0,
       };
     } else {
-      const liveModels = asArray(live[providerId]);
-      const hardcodedModels = liveModels.length > 0
-        ? liveModels
-        : getModelsByProviderId(providerId);
       const nanoGptCatalog = NANO_GPT_PROVIDERS.includes(providerId);
+      const liveRows = live[providerId];
+      const catalogOwnsEmpty = nanoGptCatalog || ["cohere", "pollinations", ALIBABA_STUDIO_PROVIDER].includes(providerId);
+      const hardcodedModels = Array.isArray(liveRows) && (liveRows.length > 0 || catalogOwnsEmpty)
+        ? liveRows : getModelsByProviderId(providerId);
       let allModels = buildStandardProviderModels({
         alias, hardcodedModels, kindFilter, modelDisplayNames,
         customModels: nanoGptCatalog ? [] : customModelsSafe,
@@ -419,7 +467,7 @@ export function buildModelGroups({
 
       // Provider-as-model fallback: providers that support the kind but have no hardcoded models
       // can still be picked (value = providerAlias). Skips embedding (always needs model).
-      if (!nanoGptCatalog && allModels.length === 0 && kindFilter && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
+      if (!catalogOwnsEmpty && allModels.length === 0 && kindFilter && ALLOW_PROVIDER_FALLBACK_KINDS.has(kindFilter)) {
         const supports = (providerInfo.serviceKinds || ["llm"]).includes(kindFilter);
         if (supports) {
           allModels = [{ id: providerId, name: providerInfo.name, value: alias }];
@@ -444,6 +492,10 @@ export function buildModelGroups({
       ...(disabledModelsSafe[aliasKey] || []),
       ...(disabledModelsSafe[providerId] || []),
     ]);
+    if (disabledIds.has("*")) {
+      delete groups[providerId];
+      return;
+    }
     if (disabledIds.size === 0) return;
     group.models = group.models.filter((m) => !disabledIds.has(m.id));
     if (group.models.length === 0) delete groups[providerId];
@@ -451,6 +503,7 @@ export function buildModelGroups({
 
   // Filter by enabledModels if explicitly configured on any active connection for this provider
   Object.entries(groups).forEach(([providerId, group]) => {
+    if (NANO_GPT_PROVIDERS.includes(providerId) || providerId === ALIBABA_STUDIO_PROVIDER) return;
     const providerConns = filteredActiveProviders.filter((p) => p.provider === providerId);
     const explicitEnabled = [];
     for (const conn of providerConns) {

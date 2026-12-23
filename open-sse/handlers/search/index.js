@@ -84,7 +84,10 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
     return { success: false, status: 401, error: `No credentials for provider: ${provider.id}` };
   }
 
-  const search = webAdapters.get(provider.id)?.search;
+  // Keep Jina's paginated POST for plain web queries and its native GET for news and filters.
+  const jinaGet = provider.id === "jina-reader" && (providerConfig.method === "GET" || body.search_type === "news"
+    || body.country != null || body.language != null || body.domain_filter != null);
+  const search = jinaGet ? null : webAdapters.get(provider.id)?.search;
   const parallel = provider.id === "parallel" || provider.id === "parallel-api";
   if ((search || parallel) && body.max_results != null && (!Number.isSafeInteger(body.max_results) || body.max_results < 1)) {
     return { success: false, status: 400, error: "max_results must be a positive integer" };
@@ -121,7 +124,9 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
         if (body[field] != null && !providerConfig.params.includes(field)) throw new Error(`Unsupported search parameter: ${field}`);
       }
     } else {
-      ({ url, init } = buildSearchRequest({ id: provider.id, ...providerConfig }, params));
+      if (jinaGet && body.offset != null && body.offset !== 0) throw new Error("Jina news and filtered searches do not support offset");
+      const config = jinaGet ? { ...providerConfig, baseUrl: providerConfig.baseUrl.replace(/\/$/, "") } : providerConfig;
+      ({ url, init } = buildSearchRequest({ id: provider.id, ...config }, params));
     }
   } catch (err) {
     return { success: false, status: 400, error: err?.message || `Invalid request for ${provider.id}` };

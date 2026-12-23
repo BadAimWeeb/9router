@@ -45,6 +45,9 @@ import {
   CODEBUDDY_STATIC_CAPABILITIES,
   normalizeCodeBuddyProvider,
 } from "./codebuddyCatalog.js";
+import cohere from "./registry/cohere.js";
+import sail from "./registry/sail.js";
+import inferenceNet from "./registry/inference-net.js";
 
 /**
  * Safe floor — every resolved result is merged over this so consumers
@@ -299,7 +302,7 @@ export const PROVIDER_CAPABILITIES = {
     ...Object.fromEntries(AG_HELIUM_MODELS.map(({ id }) => [id, AG_HELIUM_CAPS])),
   },
   "openai": {
-    "gpt-6.3-astra": { ...GPT_6_API_CAPS, audioInput: true },
+    "gpt-6.3-astra": { ...GPT_6_API_CAPS, audioInput: true, videoInput: true },
     "gpt-6.2-astra": GPT_6_API_CAPS,
     "gpt-6.2-sol": GPT_6_API_CAPS,
     "gpt-6.1-terra": GPT_6_OPTIONAL_CAPS,
@@ -422,13 +425,6 @@ export const PROVIDER_CAPABILITIES = {
     "mistral-large-latest": { vision: true, contextWindow: 1048576 },
     "mistral-large-4": { vision: true, contextWindow: 1048576 },
     "mistral-large-4-0": { vision: true, contextWindow: 1048576 },
-  },
-  // Public API docs: https://developers.openai.com/api/docs/models/gpt-6.2-sol
-  // and /gpt-6.2-astra. These limits are not a Codex OAuth guarantee.
-  openai: {
-    "gpt-6.2-sol": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
-    "gpt-6.2-astra": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
-    "gpt-6.3-astra": { vision: true, audioInput: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1050000, maxOutput: 128000 },
   },
   sail: Object.fromEntries(sail.models.map(model => [model.id, model.capabilities])),
   "inference-net": Object.fromEntries(inferenceNet.models.map(model => [model.id, model.capabilities])),
@@ -1248,8 +1244,10 @@ function resolveCapabilitiesForModel(provider, model, catalogProvider = provider
 
   // 1. Provider-specific override
   if (provider) {
-    const providerCaps = PROVIDER_CAPABILITIES[provider];
-    const providerEntry = providerCaps?.[model] || providerCaps?.[baseModel];
+    const isCodex = provider === "codex" || provider === "cx";
+    const providerCaps = PROVIDER_CAPABILITIES[isCodex ? "codex" : provider];
+    const normalized = isCodex ? baseModel.replace(/\([^()]+\)\s*$/, "").replace(/\[1m\]$/i, "-1m") : baseModel;
+    const providerEntry = providerCaps?.[model] || providerCaps?.[normalized];
     if (providerEntry) {
       return applyDeclaredCaps(
         { ...DEFAULT_CAPABILITIES, ...providerEntry },
@@ -1283,10 +1281,8 @@ function resolveCapabilitiesForModel(provider, model, catalogProvider = provider
 }
 
 export function getCapabilitiesForModel(provider, model, route = null) {
-  return {
-    ...resolveCapabilitiesForModel(provider, model, typeof route === "string" ? route : provider),
-    ...(route?.capabilities || {}),
-  };
+  const resolved = resolveCapabilitiesForModel(provider, model, typeof route === "string" ? route : provider);
+  return route?.capabilities ? { ...resolved, ...route.capabilities } : resolved;
 }
 
 // Gemini 4 (Hydrogen/Carbon/Argon) drops sampling params and requires functionResponse-last merged user turns.

@@ -14,12 +14,10 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
-import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectableModels";
+import { mergeCatalogModels, supportsLiveCatalog, supportsSharedCatalog } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-import { ALIBABA_CATALOG_PROVIDERS } from "open-sse/config/alibabaCatalog.js";
 import { NANO_GPT_PAYG_PROVIDER, NANO_GPT_PROVIDERS } from "open-sse/config/nanogpt.js";
-import { CONNECTION_MODEL_CATALOG_PROVIDERS } from "open-sse/config/connectionModelCatalog.js";
 import { ALIBABA_STUDIO_DEFAULT_REGION, ALIBABA_STUDIO_PROVIDER, formatAlibabaStudioModel, getAlibabaStudioRegion, splitAlibabaStudioModel } from "open-sse/config/alibabaStudio.js";
 import ModelRow from "./ModelRow";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -94,10 +92,8 @@ export default function ProviderDetailPage() {
   const [autoPing, setAutoPing] = useState({ enabled: false, connections: {}, schedules: {} });
   const [scheduleConnection, setScheduleConnection] = useState(null);
   const [suggestedModels, setSuggestedModels] = useState([]);
-  const [liveModels, setLiveModels] = useState([]);
-  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [liveModels, setLiveModels] = useState(null);
   const [lastModelSync, setLastModelSync] = useState(null);
-  const catalogRequest = useRef(0);
   const [liveModelsError, setLiveModelsError] = useState(null);
   const [nanoGptAutoSync, setNanoGptAutoSync] = useState(true);
   const [savingNanoGptSync, setSavingNanoGptSync] = useState(false);
@@ -191,14 +187,34 @@ export default function ProviderDetailPage() {
   const supportsReconnect = isOAuth && !RECONNECT_UNSUPPORTED_PROVIDERS.has(providerId);
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
-  const catalogConnection = connections.find((conn) => conn.provider === providerId && supportsLiveCatalog(conn));
-  const catalogId = catalogConnection?.id;
-  const catalogUpdatedAt = catalogConnection?.updatedAt;
-  const models = applyQoderModelNames(
-    catalogId && liveModels.length ? liveModels : staticModels, customModels, getProviderAlias(providerId)
-  );
   const providerAlias = getProviderAlias(providerId);
-  
+  const isNanoGpt = NANO_GPT_PROVIDERS.includes(providerId);
+  const upstreamProviderSettingsKey = providerId === "openrouter" ? "openrouterProviderDefaults"
+    : providerId === NANO_GPT_PAYG_PROVIDER ? "nanoGptPaygProviderDefaults" : null;
+  const isAlibabaStudio = providerId === ALIBABA_STUDIO_PROVIDER;
+  const studioCatalogConnection = isAlibabaStudio
+    ? (connections.find((item) => item.id === studioCatalogConnectionId && item.isActive !== false) || connections.find((item) => item.isActive !== false)) : null;
+  const activeCatalogConnection = studioCatalogConnection || connections.find((item) => item.provider === providerId && item.isActive !== false);
+  const activeConnectionId = activeCatalogConnection?.id;
+  const catalogConnectionVersion = activeCatalogConnection?.updatedAt;
+  const isLiveCatalog = supportsLiveCatalog({ provider: providerId });
+  const sharedCatalog = supportsSharedCatalog({ provider: providerId });
+  const studioCatalogRegion = studioCatalogConnection && getAlibabaStudioRegion(studioCatalogConnection.providerSpecificData?.region);
+  const regionalStudioCatalog = studioCatalogRegion && studioCatalogRegion.id !== ALIBABA_STUDIO_DEFAULT_REGION;
+  const studioRouteModel = (id) => studioCatalogRegion ? formatAlibabaStudioModel(studioCatalogRegion.id, id) : id;
+  const isCurrentStudioModel = (id) => !isAlibabaStudio || (splitAlibabaStudioModel(id).region || ALIBABA_STUDIO_DEFAULT_REGION) === (studioCatalogRegion?.id || ALIBABA_STUDIO_DEFAULT_REGION);
+  const studioCatalogKey = studioCatalogConnection ? `${studioCatalogConnection.id}:${studioCatalogConnection.updatedAt}:${studioCatalogRegion?.id}` : null;
+  const catalogModels = isLiveCatalog && liveModels !== null && (!isAlibabaStudio || (studioCatalogKey && studioLiveCatalogKey === studioCatalogKey))
+    ? liveModels
+    : regionalStudioCatalog ? [] : staticModels;
+  const models = applyQoderModelNames(catalogModels, customModels, providerAlias).map((model) => {
+    const routeModel = studioRouteModel(model.id);
+    return {
+      ...model,
+      displayName: modelDisplayNames[`${providerAlias}/${routeModel}`]
+        || modelDisplayNames[`${providerId}/${routeModel}`] || model.displayName || null,
+    };
+  });
   const isOpenAICompatible = isOpenAICompatibleProvider(providerId);
   const isAnthropicCompatible = isAnthropicCompatibleProvider(providerId);
   const isCompatible = isOpenAICompatible || isAnthropicCompatible;
@@ -346,12 +362,12 @@ export default function ProviderDetailPage() {
 
   // Fetch free models from Kilo API for kilocode provider
   useEffect(() => {
-    if (providerId !== "kilocode" || loading || catalogId) return;
+    if (providerId !== "kilocode" || loading || activeConnectionId) return;
     fetch("/api/providers/kilo/free-models")
       .then((res) => res.json())
       .then((data) => { if (data.models?.length) setKiloFreeModels(data.models); })
       .catch((error) => console.warn("Failed to load free models", error.name));
-  }, [providerId, loading, catalogId]);
+  }, [providerId, loading, activeConnectionId]);
 
   const fetchConnections = useCallback(async () => {
     try {
@@ -548,53 +564,55 @@ export default function ProviderDetailPage() {
     fetchModelDisplayNames();
   }, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels, fetchModelDisplayNames]);
 
-  const loadCatalog = useCallback(async (force = false) => {
-    const requestId = ++catalogRequest.current;
-    setRefreshingModels(!!catalogId);
-    setLiveModelsError(null);
-    if (!force) {
-      setLiveModels([]);
+  useEffect(() => {
+    if (loading || !isLiveCatalog || (!activeConnectionId && providerId !== "pollinations")) {
+      setLiveModels(null);
+      setLastModelSync(null);
+      setLiveModelsError(null);
+      setRefreshingCatalog(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const forceRefresh = forceCatalogRefresh.current;
+    forceCatalogRefresh.current = false;
+    if (!forceRefresh) {
+      setLiveModels(null);
       setLastModelSync(null);
     }
-    if (!catalogId) return;
-    try {
-      const response = await fetch(`/api/providers/${encodeURIComponent(catalogId)}/models`, {
-        method: force ? "POST" : "GET", cache: "no-store",
-      });
-      const data = await response.json();
-      if (requestId !== catalogRequest.current) return;
-      if (!response.ok || data.provider !== providerId) throw new Error(data.error || "Could not load models");
-      if (data.warning) setLiveModelsError(data.warning);
-      if (data.syncedAt) setLastModelSync(data.syncedAt);
-      if (!data.models?.length) return;
-      const prefixed = ["nous", "qoder", "qoder-cn"].includes(providerId);
-      const models = data.models.map((model) => prefixed && model.id.startsWith(`${providerId}/`)
-        ? { ...model, id: model.id.slice(providerId.length + 1) }
-        : model);
-      setLiveModels(mergeCatalogModels(providerId, models));
-    } catch (error) {
-      if (requestId === catalogRequest.current) setLiveModelsError(error.message);
-    } finally {
-      if (requestId === catalogRequest.current) setRefreshingModels(false);
-    }
-  }, [catalogId, providerId]);
+    setLiveModelsError(null);
+    fetch(`/api/providers/${encodeURIComponent(activeConnectionId || providerId)}/models`, {
+      method: forceRefresh ? "POST" : "GET", cache: "no-store", signal: controller.signal,
+    })
+      .then(async (response) => ({ ok: response.ok, data: await response.json() }))
+      .then(({ ok, data }) => {
+        if (controller.signal.aborted) return;
+        if (!ok || data.provider !== providerId) throw new Error(data.error || "Could not load models");
+        if (data.warning) setLiveModelsError(data.warning);
+        if (data.syncedAt) setLastModelSync(data.syncedAt);
+        if (providerId === "pollinations") setSuggestedModels((data.suggestedModels || []).filter((model) => model.kind === "llm"));
+        if (!data.models?.length && !isNanoGpt && !["cohere", "pollinations"].includes(providerId)) return;
+        if (isAlibabaStudio) setStudioLiveCatalogKey(studioCatalogKey);
+        const prefixed = ["nous", "qoder", "qoder-cn"].includes(providerId);
+        const rows = data.models.map((model) => prefixed && model.id.startsWith(`${providerId}/`)
+          ? { ...model, id: model.id.slice(providerId.length + 1) } : model);
+        setLiveModels(sharedCatalog || providerId === "cloudflare-ai" ? mergeCatalogModels(providerId, rows) : rows);
+      })
+      .catch((error) => { if (!controller.signal.aborted) setLiveModelsError(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setRefreshingCatalog(false); });
 
-  useEffect(() => {
-    loadCatalog();
-    return () => { catalogRequest.current++; };
-  }, [loadCatalog, catalogUpdatedAt]);
+    return () => controller.abort();
+  }, [providerId, activeConnectionId, catalogConnectionVersion, catalogRefresh, loading, isLiveCatalog, sharedCatalog, studioCatalogKey, isAlibabaStudio, isNanoGpt]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
     const fetcher = (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId])?.modelsFetcher;
     setSuggestedModels([]);
-    if (loading || !fetcher || catalogId) return;
+    if (loading || !fetcher || (isLiveCatalog && activeConnectionId) || providerId === "pollinations") return;
     let cancelled = false;
-    fetchSuggestedModels(fetcher).then((models) => {
-      if (!cancelled) setSuggestedModels(models);
-    });
+    fetchSuggestedModels(fetcher).then((models) => { if (!cancelled) setSuggestedModels(models); });
     return () => { cancelled = true; };
-  }, [providerId, loading, catalogId]);
+  }, [providerId, loading, isLiveCatalog, activeConnectionId]);
 
   const handleSetAlias = async (modelId, alias, providerAliasOverride = providerAlias) => {
     const fullModel = `${providerAliasOverride}/${modelId}`;
@@ -1971,15 +1989,19 @@ export default function ProviderDetailPage() {
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id) && !(regionalStudioCatalog && disabledModelIds.includes(splitAlibabaStudioModel(id).model)));
             return (
               <div className="flex flex-wrap items-center gap-2">
-                {catalogId && (
+                {isLiveCatalog && (activeConnectionId || providerId === "pollinations") && (
                   <>
                     {lastModelSync && (
                       <span className="text-xs text-text-muted">
                         {translate("Last sync")} {new Date(lastModelSync).toLocaleString()}
                       </span>
                     )}
-                    <Button size="sm" variant="secondary" icon="refresh" disabled={refreshingModels} onClick={() => loadCatalog(true)}>
-                      {refreshingModels ? translate("Syncing...") : translate("Refresh")}
+                    <Button size="sm" variant="secondary" icon="refresh" loading={refreshingCatalog} onClick={() => {
+                      forceCatalogRefresh.current = true;
+                      setRefreshingCatalog(true);
+                      setCatalogRefresh((value) => value + 1);
+                    }}>
+                      {translate("Refresh")}
                     </Button>
                   </>
                 )}

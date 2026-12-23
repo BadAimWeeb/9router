@@ -17,10 +17,38 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { handleComboChat } from "open-sse/services/combo.js";
 import * as log from "../utils/logger.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
-import { extractUsageCost } from "open-sse/utils/usageTracking.js";
 
 // Providers that don't require credentials (noAuth)
 const NO_AUTH_PROVIDERS = new Set(["sdwebui", "comfyui", "veoaifree-web"]);
+
+async function runImageGeneration(options, { provider, model, connectionId, apiKey, endpoint }) {
+  const startedAt = Date.now();
+  const requestId = randomUUID();
+  let tokens = {};
+  let recorded = false;
+  const complete = async (success) => {
+    if (recorded) return;
+    recorded = true;
+    await saveRequestUsage({
+      provider, model, connectionId: connectionId || undefined,
+      apiKey: apiKey || undefined, endpoint: endpoint || null,
+      requestId, timestamp: new Date(startedAt).toISOString(),
+      latencyMs: Date.now() - startedAt, tokens, status: success ? "success" : "error",
+    }).catch(() => log.warn("IMAGE", "Failed to save image usage"));
+  };
+  try {
+    const result = await handleImageGenerationCore({
+      ...options,
+      onUsage: (usage) => { tokens = usage; },
+      onRequestComplete: complete,
+    });
+    if (!result.usagePending) await complete(result.success);
+    return result;
+  } catch (error) {
+    await complete(false);
+    throw error;
+  }
+}
 
 /**
  * Handle image generation request
@@ -71,6 +99,8 @@ export async function handleImageGeneration(request) {
       comboName: modelStr,
       comboStrategy,
       comboStickyLimit,
+      autoSwitch: false,
+      checkEmpty: false,
     });
   }
 
@@ -87,12 +117,6 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
     if (denied) return denied;
   }
 
-  function recordUsage(tokens = {}, connectionId) {
-    return saveRequestUsage({
-      provider, model, connectionId, apiKey: apiKey || undefined, endpoint, tokens, status: "success",
-    }).catch(() => log.warn("IMAGE", "Failed to save image usage"));
-  }
-
   // noAuth providers — no credential needed
   if (NO_AUTH_PROVIDERS.has(provider)) {
     const result = await runImageGeneration({
@@ -100,8 +124,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
       modelInfo: { provider, model },
       credentials: null,
       binaryOutput,
-      onRequestSuccess: recordUsage,
-    });
+    }, { provider, model, apiKey, endpoint });
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Image generation failed");
   }
@@ -153,8 +176,7 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
           testStatus: "active"
         });
       },
-      onRequestSuccess: async (tokens) => {
-        await recordUsage(tokens, credentials.connectionId);
+      onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials, model);
         // Cookies that rotate on use (Clerk `__client`) are mutated in place by
         // the executor — persist the new value so the chain does not drift.

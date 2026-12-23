@@ -45,7 +45,11 @@ import {
   captureSignedTurns, cleanChatMessage, completeImportedToolHistory, isolateThinkingBlocks, prepareSignedTurns, reasoningScope,
 } from "../services/thoughtSignatureStore.js";
 import { captureClaudeThinking, prepareClaudeTurns } from "../services/claudeThinkingStore.js";
+import { resolveCohereModels } from "../services/cohereModels.js";
+import { resolvePollinationsModels } from "../services/pollinationsModels.js";
+import { requiresVisionWithTools, mixedModalityErrorMessage } from "../services/mixedModality.js";
 
+// Strip translator-only continuity fields before sending Chat-format messages upstream.
 export function stripContinuityFields(body) {
   if (Array.isArray(body?.messages)) body.messages = body.messages.map(cleanChatMessage);
   return body;
@@ -58,7 +62,7 @@ export function stripContinuityFields(body) {
  * @param {object} options.credentials - Provider credentials
  * @param {string} options.sourceFormatOverride - Override detected source format (e.g. "openai-responses")
  */
-export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides }) {
+export async function handleChatCore({ body, modelInfo, credentials, accountChanged = false, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, customPromptPairs, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, openrouterProviderDefaults, routeCapabilities = null, videoSignal }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -163,6 +167,9 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     );
   }
 
+  const promptRetentionContext = persistent || videoRead ? null : await createPromptRetentionContext(apiKey);
+  snapshotOriginalBody(promptRetentionContext, body);
+
   // Inject provider-level thinking config override (only if client hasn't set)
   // on/off → extended type (body.thinking), none/low/medium/high → effort type (body.reasoning_effort)
   if (!videoRead && !persistent && providerThinking?.mode && providerThinking.mode !== "auto") {
@@ -219,10 +226,6 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     stream = false;
   }
 
-  const promptRetentionContext = persistent || videoRead ? null : await createPromptRetentionContext(apiKey);
-  // Freeze the pristine client body before thinking injection / RTK / fingerprint
-  // tools / provider system rewrites mutate it in place. No-op without consent.
-  snapshotOriginalBody(promptRetentionContext, body);
   log?.debug?.("FORMAT", `${sourceFormat} → ${targetFormat} | stream=${stream}`);
 
   // Native passthrough: CLI tool and provider are the same ecosystem
@@ -258,6 +261,11 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
 
   const reasoning = reasoningScope({ provider, model: stripThinkingSuffix(upstreamModel), connectionId, credentials,
     headers: clientRawRequest?.headers, body, apiKey, sourceFormat, targetFormat, accountChanged });
+  if (videoRead) {
+    reasoning.capture = false;
+    reasoning.trackIssuer = false;
+    reasoning.replay = false;
+  }
   const claudeBinding = reasoning.policy.adapter === "claude" && reasoning.capture ? reasoning : null;
   body = isolateThinkingBlocks(body, reasoning);
   let translatedBody;
@@ -288,7 +296,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider, claudeBinding);
   } else {
     try {
-      translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, stream, credentials, provider, reqLogger, stripList, connectionId, clientTool, claudeBinding);
+      translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, stream, credentials, provider, null, stripList, connectionId, clientTool, claudeBinding);
     } catch (error) {
       if (error instanceof AntigravityInlineDataError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, error.message);
       throw error;
@@ -303,6 +311,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     translatedBody.model = stripThinkingSuffix(upstreamModel);
   }
   if (Array.isArray(body.input) || sourceFormat === FORMATS.OPENAI_RESPONSES) stripContinuityFields(translatedBody);
+  if (persistent) translatedBody.reasoning = body.reasoning;
 
   if (provider === "openrouter") {
     const modelId = stripThinkingSuffix(model);
@@ -505,7 +514,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   }
 
   // Execute request
-  let providerResponse, providerUrl, providerHeaders, finalBody;
+  let providerResponse, providerUrl, finalBody;
   // Most executors return their registry format. Cursor AgentService is an
   // exception: it is decoded by the executor into OpenAI-compatible output.
   let providerResponseFormat = targetFormat;
@@ -529,13 +538,8 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     });
     providerResponse = result.response;
     providerUrl = result.url;
-    providerHeaders = result.headers;
     finalBody = result.transformedBody;
     providerResponseFormat = result.responseFormat || targetFormat;
-    const renamedToolNames = takeRenamedToolNames(translatedBody);
-    if (renamedToolNames?.size) {
-      toolNameMap = new Map([...(toolNameMap || []), ...renamedToolNames]);
-    }
   } catch (error) {
     pending?.finish(true);
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${error.name === "AbortError" ? 499 : HTTP_STATUS.BAD_GATEWAY}` }).catch(() => { });
@@ -586,6 +590,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
         try {
           const retryResult = await executor.execute({
             model,
+            upstreamProvider: modelInfo.upstreamProvider,
             body: translatedBody,
             stream,
             sourceFormat,
@@ -603,6 +608,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
           if (retryResult.response.ok) {
             providerResponse = retryResult.response;
             providerUrl = retryResult.url;
+            finalBody = retryResult.transformedBody;
             providerResponseFormat = retryResult.responseFormat || targetFormat;
           }
         } catch { log?.warn?.("TOKEN", `${provider.toUpperCase()} | retry after refresh failed`); }
@@ -640,13 +646,16 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
   }
 
+  const renamedToolNames = takeRenamedToolNames(translatedBody);
+  if (renamedToolNames?.size) toolNameMap = new Map([...(toolNameMap || []), ...renamedToolNames]);
+
   // Claude OAuth and Codex observe their own responses after handling provider-specific retries.
   if ((reasoning.capture || reasoning.trackIssuer) && !reasoning.policy.captureInExecutor && providerResponseFormat === targetFormat) {
     if (reasoning.policy.adapter === "responses") providerResponse = captureReasoning(providerResponse, reasoning);
     else if (claudeBinding) providerResponse = captureClaudeThinking(providerResponse, claudeBinding);
     else providerResponse = captureSignedTurns(providerResponse, reasoning);
   }
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
+  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, promptRetentionContext };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   pending?.touch();
 

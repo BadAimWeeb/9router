@@ -19,14 +19,17 @@ export default {
     "webSearch"
   ],
   searchConfig: {
-    baseUrl: "https://s.jina.ai",
-    method: "GET",
+    baseUrl: "https://s.jina.ai/",
+    method: "POST",
+    validateUrl: "https://api.jina.ai/v1/batches?limit=1",
+    validateMethod: "GET",
     authType: "apikey",
     authHeader: "bearer",
     searchTypes: [
       "web",
       "news"
     ],
+    params: ["query", "search_type", "max_results", "offset", "country", "language", "domain_filter"],
     defaultMaxResults: 5,
     maxMaxResults: 20,
     timeoutMs: 20000,

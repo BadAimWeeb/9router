@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({ connection: null }));
@@ -14,10 +13,10 @@ vi.mock("@/models", () => ({
 }));
 
 const { GET } = await import("../../src/app/api/providers/[id]/models/route.js");
+const { clearProviderModelListCache } = await import("../../src/lib/modelCatalog/discovery.js");
 const { clearCodeBuddyModelCache } = await import("../../open-sse/services/codebuddyModels.js");
 const { setProviderCapsSource } = await import("../../open-sse/providers/capabilities.js");
 const { setProviderThinkingLevelsSource } = await import("../../open-sse/providers/thinkingLevels.js");
-const { LIVE_CATALOG_PROVIDERS } = await import("../../src/shared/utils/selectableModels.js");
 
 const liveModels = [{
   id: "minimax-m4",
@@ -32,6 +31,7 @@ const liveModels = [{
 }];
 
 beforeEach(() => {
+  clearProviderModelListCache();
   clearCodeBuddyModelCache();
   db.connection = {
     id: "cb-conn-1",
@@ -81,15 +81,5 @@ describe("CodeBuddy dashboard live catalog", () => {
     const data = await res.json();
     expect(data.models).toEqual([]);
     expect(data.warning).toMatch(/CodeBuddy returned no models/i);
-  });
-
-  it("registers both CodeBuddy providers in the shared and provider-page live catalog lists", () => {
-    expect(LIVE_CATALOG_PROVIDERS).toEqual(expect.arrayContaining(["codebuddy-cn", "codebuddy-intl"]));
-    const pageSource = fs.readFileSync(
-      new URL("../../src/app/(dashboard)/dashboard/providers/[id]/page.js", import.meta.url),
-      "utf-8"
-    );
-    expect(pageSource).toContain('"codebuddy-cn"');
-    expect(pageSource).toContain('"codebuddy-intl"');
   });
 });

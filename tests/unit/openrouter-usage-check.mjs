@@ -26,9 +26,17 @@ body = { data: { limit: null, limit_remaining: null } };
 creditsStatus = 403;
 result = await getUsageForProvider(connection);
 assert.equal(result.quotas["Account credit balance"].emptyMessage, "Requires management key");
-body = { data: { budgets: [{ scope: "member", limit_usd: 10, spend_usd: 3 }, { scope: "workspace", limit_usd: 20, spend_usd: 5 }] } };
+const resetAt = "2030-01-01T00:00:00.000Z";
+body = { data: { budgets: [
+  { scope: "member", limit_usd: 10, spend_usd: 3 },
+  { scope: "workspace", limit_usd: 20, spend_usd: 5, resets_at: resetAt, reset_interval: "daily" },
+] } };
 result = await getUsageForProvider(connection);
 assert.equal(result.quotas["Budget 2 (workspace)"].used, 5);
+assert.equal(result.quotas["Budget 2 (workspace)"].resetAt, resetAt);
+assert.equal(result.quotas["Account credit balance"].emptyMessage, "Requires management key");
+result = await getUsageForProvider({ provider: "openrouter", accessToken: "test-key" });
+assert.equal(result.quotas["Budget 1 (member)"].used, 3);
 status = 401;
 assert.match((await getUsageForProvider(connection)).message, /401/);
 assert.match((await getUsageForProvider({ provider: "openrouter" })).message, /key/i);

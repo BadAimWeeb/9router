@@ -301,9 +301,10 @@ function buildRecentRequests(rows) {
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
 
-    // Distinct image requests often have identical or missing token counts.
-    if (!IMAGE_GENERATION_ENDPOINT.test(row.endpoint)) {
-      if (promptTokens === 0 && completionTokens === 0) continue;
+    const requestId = row.requestId ?? parseJson(row.meta, {})?.requestId;
+    // New requests carry IDs; legacy requests use counts, except images.
+    if (!requestId && !IMAGE_GENERATION_ENDPOINT.test(row.endpoint)) {
+      if (!promptTokens && !completionTokens) continue;
       const minute = timestamp ? timestamp.slice(0, 16) : "";
       const key = `${model}|${provider}|${promptTokens}|${completionTokens}|${minute}`;
       if (seen.has(key)) continue;
@@ -313,6 +314,7 @@ function buildRecentRequests(rows) {
     recent.push({
       timestamp, model, provider, promptTokens, completionTokens,
       cachedTokens: tokens.cached_tokens || tokens.cache_read_input_tokens || 0,
+      requestId, endpoint: row.endpoint,
       status: row.status || "ok",
     });
     if (recent.length === RECENT_REQUEST_LIMIT) break;
@@ -345,8 +347,12 @@ export async function saveRequestUsage(entry) {
     // Debit the selected quotas only once, atomically with the history row.
     // better-sqlite3 is sync → no JS yield mid-transaction → no race in same process.
     db.transaction(() => {
-      // Each image completion is already reported once, even when two finish in the same millisecond.
-      const existing = !IMAGE_GENERATION_ENDPOINT.test(entry.endpoint) && db.get(
+      // Claim stable async receipts in the usage transaction; replays can have different timestamps.
+      if (entry.asyncReceipt && !db.run(`INSERT OR IGNORE INTO asyncUsageReceipts(id) VALUES (?)`, [entry.asyncReceipt]).changes) return;
+      const existing = entry.asyncReceipt ? null : entry.requestId ? db.get(
+        `SELECT id, endpoint FROM usageHistory WHERE timestamp = ? AND json_extract(meta, '$.requestId') = ? LIMIT 1`,
+        [entry.timestamp, entry.requestId]
+      ) : !IMAGE_GENERATION_ENDPOINT.test(entry.endpoint) && db.get(
         `SELECT id, endpoint FROM usageHistory
          WHERE timestamp = ?
            AND COALESCE(provider, '') = COALESCE(?, '')
@@ -514,7 +520,7 @@ export async function getUsageStats(period = "all", keyId = null) {
   const pending = selected ? { byAccount: {}, byModel: {} } : pendingRequests;
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
-  const recentRows = db.all(`SELECT timestamp, provider, model, endpoint, tokens, status FROM usageHistory
+  const recentRows = db.all(`SELECT timestamp, provider, model, endpoint, tokens, status, meta FROM usageHistory
     ${selected ? "WHERE apiKey = ?" : ""} ORDER BY id DESC LIMIT 100`, keyParams);
   const recentRequests = buildRecentRequests(recentRows);
 
@@ -703,7 +709,7 @@ export async function getUsageStats(period = "all", keyId = null) {
   } else {
     // Daily totals do not preserve the connection and endpoint for each key.
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ? ${selected ? "AND apiKey = ?" : ""}`,
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens, meta FROM usageHistory WHERE timestamp >= ? ${selected ? "AND apiKey = ?" : ""}`,
       [usageStart(period), ...keyParams]
     );
 

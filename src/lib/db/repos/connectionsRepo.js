@@ -351,6 +351,7 @@ export async function updateProviderConnection(id, data) {
     const changed = catalogSourceChanged(existing, merged);
     if (changed) clearUnusedCatalog(db, existing.provider, id);
     resync = changed || (!existing.isActive && merged.isActive);
+    if (data.providerSpecificData !== undefined) clearUnavailableStudioQuota(db, merged);
     if (data.priority !== undefined) reorderInTx(db, existing.provider);
     result = merged;
   });

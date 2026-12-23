@@ -275,6 +275,9 @@ export const PROVIDER_PRICING = {
   "minimax-code": minimaxCodePricing,
   "minimax-code-global": minimaxCodePricing,
   "openai": {
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+    "gpt-6.3-astra": MODEL_PRICING["gpt-6.3-astra"],
     "gpt-6.1-sol": MODEL_PRICING["gpt-6.2-sol"],
     "gpt-6.1-terra": gpt61TerraPricing,
     "gpt-6-luna": { ...MODEL_PRICING["gpt-6-luna"], long_context: { threshold: 272000, input: 0.2, output: 0.75, cached: 0.02, reasoning: 0.75, cache_creation: 0.25 } },
@@ -376,6 +379,168 @@ export const PROVIDER_PRICING = {
     "recursive/flint-v1.1:free": ZERO_PRICING,
     "nvidia/nemotron-3.5-super-vl:free": ZERO_PRICING,
     "nvidia/nemotron-3.5-lightning:free": ZERO_PRICING,
+  },
+  // https://docs.sailresearch.com/pricing - core defaults to ASAP; Qwen is Flex-only.
+  sail: {
+    "moonshotai/Kimi-K3.1-Pro": {
+      input: 1.5, output: 10, cached: 0.2, reasoning: 10,
+      service_tiers: {
+        balanced: { input: 1.2, output: 8, cached: 0.15, reasoning: 8 },
+        flex: { input: 0.7, output: 6, cached: 0.1, reasoning: 6 },
+      },
+    },
+    "moonshotai/Kimi-K3": {
+      input: 1.5, output: 10, cached: 0.2, reasoning: 10,
+      service_tiers: {
+        balanced: { input: 1.2, output: 8, cached: 0.15, reasoning: 8 },
+        flex: { input: 0.7, output: 6, cached: 0.1, reasoning: 6 },
+      },
+    },
+    "zai-org/GLM-5.3": {
+      input: 0.98, output: 3.08, cached: 0.18, reasoning: 3.08,
+      service_tiers: {
+        balanced: { input: 0.5, output: 2.5, cached: 0.12, reasoning: 2.5 },
+        flex: { input: 0.4, output: 1.8, cached: 0.08, reasoning: 1.8 },
+      },
+    },
+    "zai-org/GLM-5.3-Flash": {
+      input: 0.11, output: 0.5, cached: 0.02, reasoning: 0.5,
+      service_tiers: {
+        balanced: { input: 0.08, output: 0.5, cached: 0.02, reasoning: 0.5 },
+        flex: { input: 0.07, output: 0.5, cached: 0.01, reasoning: 0.5 },
+      },
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      input: 0.09, output: 0.3, cached: 0.006, reasoning: 0.3,
+      service_tiers: {
+        balanced: { input: 0.07, output: 0.22, cached: 0.005, reasoning: 0.22 },
+        flex: { input: 0.05, output: 0.15, cached: 0, reasoning: 0.15 },
+      },
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      input: 0.09, output: 0.3, cached: 0.006, reasoning: 0.3,
+      service_tiers: {
+        balanced: { input: 0.07, output: 0.22, cached: 0.005, reasoning: 0.22 },
+        flex: { input: 0.05, output: 0.15, cached: 0, reasoning: 0.15 },
+      },
+    },
+    "deepseek-ai/DeepSeek-V4-Flash-0731": {
+      input: 0.09, output: 0.18, cached: 0.02, reasoning: 0.18,
+      service_tiers: {
+        balanced: { input: 0.07, output: 0.14, cached: 0.02, reasoning: 0.14 },
+        flex: { input: 0.05, output: 0.09, cached: 0.01, reasoning: 0.09 },
+      },
+    },
+    "google/gemma-4-31B-it": {
+      input: 0.4, output: 0.6, cached: 0.2, reasoning: 0.6,
+      service_tiers: {
+        balanced: { input: 0.12, output: 0.6, cached: 0.08, reasoning: 0.6 },
+        flex: { input: 0.06, output: 0.3, cached: 0.02, reasoning: 0.3 },
+      },
+    },
+    "nvidia/Gemma-4-31B-IT-NVFP4": {
+      input: 0.14, output: 0.4, cached: 0.07, reasoning: 0.4,
+      service_tiers: {
+        balanced: { input: 0.11, output: 0.32, cached: 0.06, reasoning: 0.32 },
+        flex: { input: 0.07, output: 0.2, cached: 0.04, reasoning: 0.2 },
+      },
+    },
+    "thinkingmachines/Inkling-2-Mini": {
+      input: 0.08, output: 0.3, cached: 0.01, reasoning: 0.3,
+      service_tiers: {
+        balanced: { input: 0.07, output: 0.24, cached: 0.01, reasoning: 0.24 },
+        flex: { input: 0.04, output: 0.15, cached: 0.007, reasoning: 0.15 },
+      },
+    },
+    "Amazon-FMR/Ergo": {
+      input: 0.9, output: 2.7, cached: 0.03, reasoning: 2.7,
+      service_tiers: {
+        balanced: { input: 0.82, output: 2.47, cached: 0.03, reasoning: 2.47 },
+        flex: { input: 0.52, output: 1.55, cached: 0.03, reasoning: 1.55 },
+      },
+    },
+    "Qwen/Qwen3.6-35B-A3B": { input: 0.05, output: 0.4, cached: 0.02, reasoning: 0.4 },
+  },
+  // https://api.inference.net/v1/models - per-token prices converted to USD per million.
+  "inference-net": {
+    "ergo-1.0": { input: 0.9, output: 2.7, cached: 0.027, reasoning: 2.7 },
+    "claude-fable-5": { input: 10, output: 50, cached: 1, reasoning: 50 },
+    "claude-haiku-4-5": { input: 1, output: 5, cached: 0.1, reasoning: 5 },
+    "claude-opus-4-6": { input: 5, output: 25, cached: 0.5, reasoning: 25 },
+    "claude-opus-4-7": { input: 5, output: 25, cached: 0.5, reasoning: 25 },
+    "claude-opus-4-8": { input: 5, output: 25, cached: 0.5, reasoning: 25 },
+    "claude-opus-5": { input: 5, output: 25, cached: 0.5, reasoning: 25 },
+    "claude-opus-5-5": { input: 4, output: 20, cached: 0.2, reasoning: 20 },
+    "claude-sonnet-4-6": { input: 3, output: 15, cached: 0.3, reasoning: 15 },
+    "deepseek-v3.2": { input: 0.7, output: 2, cached: 0.35, reasoning: 2 },
+    "deepseek-v4-flash": { input: 0.23, output: 0.62, cached: 0.0028, reasoning: 0.62 },
+    "deepseek-v4-flash-0731": { input: 0.53, output: 1.58, cached: 0.017, reasoning: 1.58 },
+    "deepseek-v4-pro": { input: 2.1, output: 4.2, cached: 0.003625, reasoning: 4.2 },
+    "deepseek-v4-pro-0813": { input: 1.32, output: 3.96, cached: 0.044, reasoning: 3.96 },
+    "deepseek-v4.1-flash": { input: 0.103, output: 0.6, cached: 0.007, reasoning: 0.6 },
+    "deepseek-v4.1-flash-1017": { input: 0.07, output: 0.5, cached: 0.006, reasoning: 0.5 },
+    "deepseek-v4.1-flash-1017-cyber": { input: 0.3, output: 1, cached: 0.007, reasoning: 1 },
+    "deepseek-v4.1-flash-1214": { input: 0.07, output: 0.5, cached: 0.007, reasoning: 0.5 },
+    "deepseek-v4.1-flash-1214-cyber": { input: 0.3, output: 1, cached: 0.007, reasoning: 1 },
+    "deepseek-v4.1-flash-with-ads": { input: 0.09785, output: 0.57, cached: 0.00665, reasoning: 0.57 },
+    "gemini-2.5-flash": { input: 0.3, output: 2.5, cached: 0.03, reasoning: 2.5 },
+    "gemini-2.5-flash-lite": { input: 0.1, output: 0.4, cached: 0.01, reasoning: 0.4 },
+    "gemini-2.5-pro": { input: 1.25, output: 10, cached: 0.125, reasoning: 10 },
+    "gemini-3-flash-preview": { input: 0.5, output: 3, cached: 0.05, reasoning: 3 },
+    "gemini-3.1-flash-lite": { input: 0.25, output: 1.5, cached: 0.025, reasoning: 1.5 },
+    "gemini-3.1-pro-preview": { input: 2, output: 12, cached: 0.2, reasoning: 12 },
+    "gemini-3.5-flash": { input: 1.5, output: 9, cached: 0.15, reasoning: 9 },
+    "gemini-3.5-flash-lite": { input: 0.3, output: 2.5, cached: 0.03, reasoning: 2.5 },
+    "gemini-3.6-flash": { input: 1.5, output: 7.5, cached: 0.15, reasoning: 7.5 },
+    "gemini-3.7-flash": { input: 1.5, output: 7.5, cached: 0.15, reasoning: 7.5 },
+    "gemma-3-27b-it": { input: 0.09, output: 0.25, reasoning: 0.25 },
+    "gemma-3-4b-it": { input: 0.05, output: 0.1, reasoning: 0.1 },
+    "glm-5": { input: 0.95, output: 2.55, cached: 0.2, reasoning: 2.55 },
+    "glm-5.3": { input: 0.32, output: 2.8, cached: 0.064, reasoning: 2.8 },
+    "glm-5.3-flash": { input: 0.1, output: 0.4, cached: 0.026, reasoning: 0.4 },
+    "glm-5.3-with-ads": { input: 0.304, output: 2.66, cached: 0.0608, reasoning: 2.66 },
+    "gpt-4.1": { input: 2, output: 8, cached: 0.5, reasoning: 8 },
+    "gpt-4.1-mini": { input: 0.4, output: 1.6, cached: 0.1, reasoning: 1.6 },
+    "gpt-4.1-nano": { input: 0.1, output: 0.4, cached: 0.025, reasoning: 0.4 },
+    "gpt-4o": { input: 2.5, output: 10, cached: 1.25, reasoning: 10 },
+    "gpt-4o-mini": { input: 0.15, output: 0.6, cached: 0.075, reasoning: 0.6 },
+    "gpt-5-mini": { input: 0.25, output: 2, cached: 0.025, reasoning: 2 },
+    "gpt-5-nano": { input: 0.05, output: 0.4, cached: 0.005, reasoning: 0.4 },
+    "gpt-5.4": { input: 2.5, output: 15, cached: 0.25, reasoning: 15 },
+    "gpt-5.5": { input: 5, output: 30, cached: 0.5, reasoning: 30 },
+    "gpt-5.6-luna": { input: 0.2, output: 1.2, cached: 0.02, reasoning: 1.2 },
+    "gpt-5.6-sol": { input: 5, output: 30, cached: 0.5, reasoning: 30 },
+    "gpt-5.6-terra": { input: 2, output: 12, cached: 0.2, reasoning: 12 },
+    "gpt-6-astra": { input: 10, output: 50, cached: 1, reasoning: 50 },
+    "gpt-6-luna": { input: 0.1, output: 0.5, cached: 0.01, reasoning: 0.5 },
+    "gpt-6-sol": { input: 2, output: 10, cached: 0.2, reasoning: 10 },
+    "gpt-6.1-sol": { input: 2, output: 10, cached: 0.1, reasoning: 10 },
+    "gpt-6.2-astra": { input: 8, output: 40, cached: 0.4, reasoning: 40 },
+    "gpt-6.3-astra": { input: 8, output: 40, cached: 0.4, reasoning: 40 },
+    "grok-4.5": { input: 2, output: 6, cached: 0.3, reasoning: 6 },
+    "grok-4.6": { input: 2, output: 6, cached: 0.5, reasoning: 6 },
+    "kimi-k2.5": { input: 0.8, output: 3.95, cached: 0.13, reasoning: 3.95 },
+    "kimi-k2.6": { input: 1.25, output: 5.3, cached: 0.21, reasoning: 5.3 },
+    "moonshotai/kimi-k3": { input: 1.18, output: 15, cached: 0.118, reasoning: 15 },
+    "moonshotai/kimi-k3-fast": { input: 1.87, output: 18, cached: 0.187, reasoning: 18 },
+    "kimi-k3-fast": { input: 4.5, output: 22.5, cached: 0.45, reasoning: 22.5 },
+    "moonshotai/kimi-k3.1-pro": { input: 1.35, output: 6.75, cached: 0.135, reasoning: 6.75 },
+    "moonshotai/kimi-k3.1-pro-fast": { input: 2, output: 10, cached: 0.2, reasoning: 10 },
+    "kimi-k3.1-pro-cyber": { input: 2, output: 10, cached: 0.2, reasoning: 10 },
+    "moonshotai/kimi-k3.1-pro-with-ads": { input: 1.08, output: 5.4, cached: 0.108, reasoning: 5.4 },
+    "llama-3.2-1b-instruct": { input: 0.027, output: 0.201, reasoning: 0.201 },
+    "llama-3.2-3b-instruct": { input: 0.05, output: 0.33, reasoning: 0.33 },
+    "llama-3.3-70b-instruct": { input: 0.13, output: 0.4, reasoning: 0.4 },
+    "minimax-m3.1-flash": { input: 0.1, output: 0.5, cached: 0.005, reasoning: 0.5 },
+    "qwen3-14b": { input: 0.2275, output: 0.91, reasoning: 0.91 },
+    "qwen3-30b-a3b": { input: 0.12, output: 0.5, reasoning: 0.5 },
+    "inference-net/schematron-v2-small": { input: 0.05, output: 0.23, cached: 0.05, reasoning: 0.23 },
+    "inference-net/schematron-v2-turbo": { input: 0.03, output: 0.15, cached: 0.03, reasoning: 0.15 },
+  },
+  codex: {
+    "gpt-6.2-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.2-astra": MODEL_PRICING["gpt-6.2-astra"],
+    "gpt-6.3-astra": MODEL_PRICING["gpt-6.3-astra"],
   },
   // GitHub Copilot (gh) — explicit override, matches canonical gpt-5.3-codex rate
   gh: {
@@ -640,13 +805,15 @@ export function getPricingForModel(provider, model) {
   if (MODEL_PRICING[baseModel]) return MODEL_PRICING[baseModel];
   if (MODEL_PRICING[model]) return MODEL_PRICING[model];
   if (provider === "codex" || provider === "cx") {
-    const variant = baseModel.replace(/\[1m\]$/i, "-1m");
+    const variant = baseModel.replace(/\([^()]+\)\s*$/, "").replace(/\[1m\]$/i, "-1m");
     const upstreamModelId = codexExtendedPricingModels.get(variant);
     if (upstreamModelId) {
       return getPricingForModel("codex", upstreamModelId) ?? getPricingForModel("openai", upstreamModelId);
     }
-    const normalized = baseModel.replace(/^(gpt-6\.(?:2-(?:sol|astra)|3-astra))\((?:low|medium|high|xhigh|max)\)$/, "$1");
-    if (normalized !== baseModel && MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
+    if (variant !== baseModel || provider === "cx") {
+      const exact = PROVIDER_PRICING.codex[variant] || MODEL_PRICING[variant];
+      if (exact) return exact;
+    }
   }
 
   // 4. Pattern match

@@ -7,22 +7,23 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
-import { getSettings } from "@/lib/localDb";
+import { getSettings, getCustomModels } from "@/lib/localDb";
 import { getCombos } from "@/lib/db/index.js";
+import { isCustomSystemoneProvider } from "@/shared/constants/providers";
+import { sailTierError } from "open-sse/config/sail.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
-import { hasQuotaRules } from "@/shared/utils/keyLimits.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import {
   augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy,
-  createCapabilityRanker, CAPABILITY_TIER,
+  getCapacityAdapterModels, createCapabilityRanker, CAPABILITY_TIER,
 } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { hasAstraPersistence } from "open-sse/services/astraPersistence.js";
@@ -38,7 +39,7 @@ import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
-import { normalizeChatModel } from "open-sse/utils/modelMarkers.js";
+import { normalizeChatModel, stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { extractClientApiKey, buildKeyAccessContext, enforceKeyAccess, enforceModelBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
@@ -85,7 +86,8 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
       headers: Object.fromEntries(request.headers.entries())
     };
   }
-  const originalModel = normalizeChatModel(body.model);
+  const clientModel = body.model;
+  const originalModel = normalizeChatModel(clientModel);
   if (originalModel !== body.model) body.model = originalModel;
   const compactModel = getClaudeCompactModel(clientRawRequest, body);
   // This per-client preference is private to the gateway, including on normal turns.
@@ -149,40 +151,63 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
     ? null : handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
-  const context = { clientRawRequest, request, apiKey, settings, keyAccess, sessionId };
+  const context = { clientRawRequest, request, apiKey, settings, keyAccess, keyRecord, sessionId, nativeCompaction, videoRead };
   const comboModels = await getComboModels(modelStr);
   if (comboModels) return handleChatCombo(body, modelStr, comboModels, context);
 
-  // Single model request — may still switch to a capacity-adapter model if the
-  // target lacks a capability the request needs (e.g. no vision, request has an image).
-  const requiredCapabilities = detectRequiredCapabilities(body);
-  const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
-  if (soloAugmented.length > 1) {
-    const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
-    log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
+  // Opaque checkpoints and client video references cannot move to an adapter.
+  const requiredCapabilities = nativeCompaction || videoRead ? new Set() : detectRequiredCapabilities(body);
+  const adapterSettings = requiredCapabilities.size ? getCapacityAdapterModels(settings) : [];
+  if (adapterSettings.length) {
     const routeCapabilities = requiredCapabilities.has("visionWithTools")
-      ? await resolveComboRouteCapabilities(soloAugmented)
+      ? await resolveComboRouteCapabilities([modelStr, ...adapterSettings])
       : null;
-    return handleComboChat({
-      body,
-      models: soloAugmented,
-      routeCapabilities,
-      handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, context),
-        adapterAdded
-      ),
-      log,
-      comboName: modelStr,
-      comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings)
-    });
+    const capabilityRank = createCapabilityRanker(requiredCapabilities, null, null, routeCapabilities);
+    const augmented = augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings, capabilityRank);
+    const soloAugmented = await filterAdapterModels(keyAccess, augmented, [modelStr]);
+    if (soloAugmented.length > 1) {
+      const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
+      log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
+      const child = { ...context, routeCapabilities };
+      return handleComboChat({
+        body,
+        models: soloAugmented,
+        routeCapabilities,
+        capabilityRank,
+        handleSingleModel: withCapacityAdapterStripping((b, m) => handleSingleModelChat(b, m, child), adapterAdded),
+        log,
+        comboName: modelStr,
+        comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings),
+      });
+    }
+    context.routeCapabilities = routeCapabilities;
   }
 
-  return handleSingleModelChat(body, modelStr, context, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  const { model: baseModel, contextMarker } = stripModelContextMarker(compactModel || clientModel);
+  const requestedModel = contextMarker && baseModel === modelStr
+    ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null;
+  return handleSingleModelChat(body, modelStr, context, { requestedModel, budgetChecked: true });
+}
+
+function comboLeafModels(models, comboLookup) {
+  const seen = new Set();
+  const leaves = [];
+  function visit(model) {
+    if (typeof model !== "string" || !model || seen.has(model)) return;
+    seen.add(model);
+    const members = comboLookup && Object.hasOwn(comboLookup, model) && !model.includes("/") ? comboLookup[model] : null;
+    if (Array.isArray(members)) members.forEach(visit);
+    else leaves.push(model);
+  }
+  models.forEach(visit);
+  return leaves;
 }
 
 // Top-level and nested combos share one request snapshot, but never share an active path.
 async function handleChatCombo(body, modelStr, comboModels, context) {
-  const { clientRawRequest, settings, keyAccess, sessionId, deferUnsupported } = context;
+  const { clientRawRequest, settings, keyAccess, apiKey, sessionId, deferUnsupported, nativeCompaction, videoRead } = context;
+  if (nativeCompaction) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Compaction requires a single model, not a combo.");
+  if (videoRead) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Client video reads require a single model, not a combo.");
   if (!Array.isArray(comboModels)) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid combo members");
   const path = new Set(context.path).add(modelStr);
   const members = comboModels.filter((m) => typeof m === "string" && m && !path.has(m));
@@ -191,12 +216,16 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
   const comboCfg = settings.comboStrategies?.[modelStr] || {};
   const comboStrategy = comboCfg.fallbackStrategy || settings.comboStrategy || "fallback";
   const required = detectRequiredCapabilities(body);
+  const candidates = required.has("visionWithTools") && !context.routeCapabilities
+    ? [...members, ...getCapacityAdapterModels(settings)] : members;
   let comboLookup = context.comboLookup;
-  if (!comboLookup && required.size && members.some((m) => !m.includes("/"))) {
+  if (!comboLookup && required.size && candidates.some((m) => !m.includes("/"))) {
     comboLookup = Object.fromEntries((await getCombos()).map((c) => [c.name, c.models]));
   }
-  const capabilityRank = required.size ? createCapabilityRanker(required, comboLookup, path) : null;
-  const child = { ...context, path, comboLookup, deferUnsupported: null };
+  const routeCapabilities = context.routeCapabilities || (required.has("visionWithTools")
+    ? await resolveComboRouteCapabilities(comboLeafModels(candidates, comboLookup)) : null);
+  const capabilityRank = required.size ? createCapabilityRanker(required, comboLookup, path, routeCapabilities) : null;
+  const child = { ...context, path, comboLookup, routeCapabilities, deferUnsupported: null };
   if (comboStrategy === "fusion") {
     const panel = [];
     const remaining = [];
@@ -232,7 +261,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
         later.push({
           model: modelStr,
           lastResort: true,
-          run: (b) => handleChatCombo(b, modelStr, remaining, { ...context, comboLookup, deferUnsupported: null }),
+          run: (b) => handleChatCombo(b, modelStr, remaining, { ...context, comboLookup, routeCapabilities, deferUnsupported: null }),
         });
       }
       if (later.length) deferUnsupported(later);
@@ -246,7 +275,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
   const comboStickyLimit = settings.comboStickyRoundRobinLimit;
   log.info("CHAT", `Combo "${modelStr}" with ${models.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
   return handleComboChat({
-    body, models, comboLookup, capabilityRank, deferUnsupported,
+    body, models, comboLookup, capabilityRank, routeCapabilities, deferUnsupported,
     handleSingleModel: withCapacityAdapterStripping(
       (b, m, defer) => handleSingleModelChat(b, m, defer ? { ...child, deferUnsupported: defer } : child),
       adapterAdded
@@ -260,13 +289,41 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
     sessionSticky: comboCfg.sessionSticky !== false,
     confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
     resolveSmartChoice: comboStrategy === "smart"
-      ? (b, m) => resolveSmartChoice({ body: b, models: m, routerModel: comboCfg.routerModel, log })
+      ? (b, m) => resolveSmartChoice({
+          body: b,
+          models: m,
+          routerModel: comboCfg.routerModel,
+          routingInstructions: comboCfg.routingInstructions,
+          modelHints: comboCfg.modelHints,
+          log,
+          apiKey,
+          budget: keyAccess?.budget,
+          endpoint: clientRawRequest?.endpoint,
+        })
       : null,
   });
 }
 
-async function handleSingleModelChat(body, modelStr, context, requestedModel = null) {
-  const { clientRawRequest, request, apiKey, comboLookup, path } = context;
+/** Resolve per-key token saver and system prompt overrides. */
+export function resolveKeyFeatureFlags(keyRecord, chatSettings) {
+  const tokenSaverForcedOff = keyRecord?.tokenSaverOverride === "off";
+  const keyPromptOverride = keyRecord?.customPromptOverride || null;
+  const { active, presets } = chatSettings.customPromptConfig || {};
+  const promptPreset = !keyPromptOverride && chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
+  return {
+    tokenSaverForcedOff,
+    rtkEnabled: !tokenSaverForcedOff && !!chatSettings.rtkEnabled,
+    headroomEnabled: !tokenSaverForcedOff && !!chatSettings.headroomEnabled,
+    cavemanEnabled: !tokenSaverForcedOff && !!chatSettings.cavemanEnabled,
+    ponytailEnabled: !tokenSaverForcedOff && !!chatSettings.ponytailEnabled,
+    customPromptEnabled: keyPromptOverride ? keyPromptOverride.enabled === true : !!chatSettings.customPromptEnabled,
+    customPrompt: keyPromptOverride ? keyPromptOverride.prompt || "" : promptPreset?.system ?? chatSettings.customPrompt ?? "",
+    customPromptPairs: promptPreset?.pairs,
+  };
+}
+
+async function handleSingleModelChat(body, modelStr, context, { requestedModel, budgetChecked = false } = {}) {
+  const { clientRawRequest, request, apiKey, keyAccess, keyRecord, comboLookup, path, videoRead } = context;
   if (path?.has(modelStr)) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Circular combo reference");
   if (comboLookup && Object.hasOwn(comboLookup, modelStr) && !modelStr.includes("/")) {
     return handleChatCombo(body, modelStr, comboLookup[modelStr], context);
@@ -284,13 +341,13 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     const invalid = sailTierError(model, body, false);
     if (invalid) return errorResponse(HTTP_STATUS.BAD_REQUEST, invalid);
   }
-  if (!budgetChecked && hasQuotaRules(keyRecord)) {
-    const denied = await enforceModelBudget(keyRecord, provider, model);
+  if (!budgetChecked && keyAccess?.budget) {
+    const denied = await enforceModelBudget(keyAccess.budget, provider, model);
     if (denied) return denied;
   }
   const mixedModalityRequest = requiresVisionWithTools(body);
   const routeCapabilities = mixedModalityRequest
-    ? await resolveRouteCapabilities(provider, model)
+    ? context.routeCapabilities?.get(modelStr) || await resolveRouteCapabilities(provider, model)
     : getCapabilitiesForModel(provider, model);
   if (mixedModalityRequest && routeCapabilities.visionWithTools === false) {
     return errorResponse(
@@ -322,7 +379,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   let lastHeaders = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: model, region: modelInfo.region });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, region: modelInfo.region });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
@@ -368,12 +425,13 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       ? nanoGptDefaults[nanoGptModelId] : null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
-      modelInfo: { provider, model },
+      modelInfo: nanoGptDefault && !modelInfo.upstreamProvider ? { ...modelInfo, upstreamProvider: nanoGptDefault } : modelInfo,
       accountChanged: excludeConnectionIds.size > 0,
+      openrouterProviderDefaults: provider === "openrouter" ? chatSettings.openrouterProviderDefaults : undefined,
       credentials: refreshedCredentials,
       log,
       clientRawRequest,
-      videoSignal: usesVideoRead(body) ? request.signal : undefined,
+      videoSignal: videoRead ? request.signal : undefined,
       connectionId: credentials.connectionId,
       userAgent,
       apiKey,
@@ -418,7 +476,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     });
 
     if (result.success) return result.response;
-    if (request?.signal?.aborted && usesVideoRead(body)) return result.response;
+    if (videoRead && request.signal?.aborted) return result.response;
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling

@@ -5,6 +5,7 @@ import { getCapabilitiesForModel } from "./capabilities.js";
 import { matchPattern } from "./pricing.js";
 import { resolveKiroEffortPath } from "../config/kiroConstants.js";
 import { getProviderModels } from "../config/providerModels.js";
+import { supportsGrokCliReasoningEffort } from "../config/grokCli.js";
 import {
   getStaticCodeBuddyThinkingLevels,
   normalizeCodeBuddyProvider,
@@ -60,14 +61,12 @@ const CLAUDE_NO_XHIGH = ["none", "low", "medium", "high", "max"];
 
 // Model-name pattern overrides (glob, first match wins) — more precise than format default.
 const PATTERN_THINKING = [
+  { provider: "cohere", pattern: "*", levels: ["none", "high"] },
   { provider: "antigravity", pattern: "*gemini-helium*", levels: AG_HELIUM_LEVELS },
   { pattern: "*gemini-helium*", levels: [...L.gemini, "xhigh"] },
   // Gemini 4 Neon & Hydrogen support xhigh in addition to low/medium/high (no minimal/none).
   { pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
-  // Gemini 4 Hydrogen adds "xhigh" on top of low/medium/high (default high); "minimal" is
-  // still a 400 ("Thinking level MINIMAL is not supported"). Must precede the family entry.
   { pattern: "*gemini-4-hydrogen*", levels: ["low", "medium", "high", "xhigh"] },
-  { pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
   // Gemini 4 (Carbon/Argon) rejects "minimal" with 400 — LOW is the floor; cannot disable thinking.
   { pattern: "*gemini-4*", levels: ["low", "medium", "high"] },
   { pattern: "*claude*4.6*", levels: CLAUDE_NO_XHIGH },
@@ -141,15 +140,17 @@ const isOpenAICompatibleNode = (provider) => String(provider || "").startsWith("
 // Returns valid thinking levels for a model, or null when the model has no reasoning.
 export function getThinkingLevels(provider, model, precomputedCaps = null) {
   const normalizedProvider = normalizeCodeBuddyProvider(provider)
-    || (provider === "ag" ? "antigravity" : provider);
+    || (provider === "ag" ? "antigravity" : provider === "cx" ? "codex" : provider);
   if (normalizedProvider === "kiro" && resolveKiroEffortPath(model) === null) return null;
+  const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
+  if (normalizedProvider === "grok-cli") {
+    return supportsGrokCliReasoningEffort(baseId) ? ["low", "medium", "high", "xhigh"] : null;
+  }
   const caps = precomputedCaps || getCapabilitiesForModel(normalizedProvider, model);
   if (!caps.reasoning) return null;
-  if (Array.isArray(caps.reasoningEfforts)) return caps.reasoningEfforts;
-  const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
-  const modelLevels = provider === "codex"
-    ? getProviderModels("cx").find((entry) => entry.id === baseId)?.thinkingLevels
-    : null;
+  const modelLevels = normalizedProvider === "codex"
+    ? getProviderModels("cx").find((entry) => entry.id === baseId.replace(/\[1m\]$/i, "-1m"))?.thinkingLevels
+    : caps.reasoningEfforts;
   const isCodeBuddy = Boolean(normalizeCodeBuddyProvider(normalizedProvider));
   const liveLevels = isCodeBuddy
     ? (getProviderThinkingLevelsSource()?.getLevels(normalizedProvider, model)
@@ -165,7 +166,7 @@ export function getThinkingLevels(provider, model, precomputedCaps = null) {
       || (entry.provider === "codebuddy-cn" && normalizedProvider === "codebuddy-intl")
       || (entry.provider === "codebuddy-intl" && normalizedProvider === "codebuddy-cn")
     )
-    && matchPattern(entry.pattern, model)
+    && matchPattern(entry.pattern, baseId)
   );
   let levels = modelLevels
     || (Array.isArray(liveLevels) && liveLevels.length ? liveLevels : null)

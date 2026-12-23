@@ -33,7 +33,7 @@ afterEach(() => {
 
 describe("import caches node-reported context windows", () => {
   it("withModelCapabilities reads every known runtime window shape", async () => {
-    const { withModelCapabilities } = await import("@/app/api/providers/[id]/models/route.js");
+    const { withModelCapabilities } = await import("@/lib/modelCatalog/discovery.js");
     const rows = withModelCapabilities("openai-compatible-chat-n1", [
       { id: "vllm-model", max_model_len: 131072 },
       { id: "openrouter-model", context_length: 98304 },

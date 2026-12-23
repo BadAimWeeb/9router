@@ -7,7 +7,7 @@ import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.js";
 import { PROVIDERS } from "../../config/providers.js";
 import { buildRequestDetail, extractRequestConfig, resolveUsageCost, saveUsageStats, formatDoneLine } from "./requestDetail.js";
-import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
+import { ROLE, RESPONSES_ITEM, RESPONSES_MESSAGE_PHASE } from "../../translator/schema/index.js";
 import { responsesToolCalls } from "../../translator/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
 import { applyUsageCost, filterUsageForFormat } from "../../utils/usageTracking.js";
@@ -378,6 +378,12 @@ async function readForcedSSE({ providerResponse, sourceFormat, targetFormat, pro
     const finalBody = sourceFormat === FORMATS.OPENAI_RESPONSES
       ? chatCompletionToResponses(parsed, customToolNames, toolNameMap)
       : restoreToolNames(sourceFormat === FORMATS.CLAUDE ? openAICompletionToClaudeMessage(parsed) : parsed, toolNameMap);
+    if (finalBody.usage) {
+      finalBody.usage = filterUsageForFormat(
+        applyUsageCost(finalBody.usage, { cost: usage.cost, costSource: usage.cost_source }),
+        sourceFormat
+      );
+    }
 
     return { success: true, response: new Response(JSON.stringify(finalBody), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
   } catch (err) {

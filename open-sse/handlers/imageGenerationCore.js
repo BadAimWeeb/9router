@@ -4,6 +4,7 @@ import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { readImageUsage, urlToBase64 } from "./imageProviders/_base.js";
+import { extractUsageCost } from "../utils/usageTracking.js";
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -24,9 +25,9 @@ function serializeRequestBody(requestBody) {
  * @param {boolean} [options.binaryOutput] - Return raw image bytes
  * @param {function} [options.onCredentialsRefreshed]
  * @param {function} [options.onRequestSuccess]
- * @param {function} [options.onUsage] - Receives exact provider-reported usage when available
- * @param {function} [options.onRequestComplete] - Receives the terminal streaming outcome
- * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string }>}
+ * @param {function} [options.onUsage] - Receives verified counters and provider-specific charge metadata
+ * @param {function} [options.onRequestComplete] - Receives the actual image outcome when HTTP status alone is insufficient
+ * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string, usagePending?: boolean }>}
  */
 export async function handleImageGenerationCore({
   body,
@@ -65,8 +66,12 @@ export async function handleImageGenerationCore({
     // Some adapters return a prompt-only placeholder when no image was generated.
     const hasImage = Array.isArray(result?.data) && result.data.some((item) => item?.b64_json || item?.url);
     if (hasImage && !raw.error && !raw.response?.error) {
-      const usage = readImageUsage(raw.usageMetadata ?? raw.response?.usageMetadata ?? raw.usage);
-      await reportSuccess(usage?.tokens);
+      const usage = raw.usageMetadata ?? raw.response?.usageMetadata ?? raw.usage;
+      const tokens = usage?.estimated === true ? undefined : readImageUsage(usage)?.tokens;
+      const charge = extractUsageCost(raw.usage);
+      await reportSuccess(tokens ? Object.assign(tokens, charge) : Object.keys(charge).length ? charge : undefined);
+    } else {
+      await onRequestComplete?.(false);
     }
     return result;
   }
@@ -211,6 +216,8 @@ export async function handleImageGenerationCore({
         log,
         streamToClient,
         onRequestSuccess: reportSuccess,
+        onUsage,
+        onRequestComplete,
         url,
         requestBody,
         model,

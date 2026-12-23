@@ -8,7 +8,7 @@ import BaseUrlSelect from "./BaseUrlSelect";
 import { rememberEndpoint } from "./cliEndpointPresets";
 import ApiKeySelect from "./ApiKeySelect";
 import { matchKnownEndpoint } from "./cliEndpointMatch";
-import { buildModelGroups, collectModelValues } from "@/shared/utils/selectableModels";
+import { buildModelGroups, collectModelValues, loadAccountCatalogs } from "@/shared/utils/selectableModels";
 import {
   PI_CONTEXT_WINDOWS,
   PI_MAX_TOKENS,
@@ -256,7 +256,7 @@ export default function GenericCliToolCard({
       }
     };
 
-    const [providersData, aliasData, customData, disabledData] = await Promise.all([
+    const [providersData, aliasData, customData, disabledData, nodesData, displayNamesData] = await Promise.all([
       readJson("/api/providers?include=models"),
       readJson("/api/models/alias"),
       readJson("/api/models/custom"),
@@ -268,7 +268,7 @@ export default function GenericCliToolCard({
     const allConnections = providersData?.connections ?? activeProviders ?? [];
     const connections = allConnections.filter((conn) => conn && conn.isActive !== false);
 
-    const liveModels = providersData?.liveModels || {};
+    const liveModels = { ...providersData?.liveModels, ...await loadAccountCatalogs(connections) };
 
     const groups = buildModelGroups({
       connections,

@@ -5,15 +5,14 @@
  *
  * - Tools: free-tier requests must declare OpenCode's own core tools
  *   (`edit`/`glob`/`grep`/`read`/`shell`); `read` and `shell` keep the exact
- *   descriptions and parameter schemas captured from v2.0.26 (stubbed
+ *   descriptions and parameter schemas captured from the CLI. Stubbed
  *   descriptions, renamed schemas or tool_choice "none" are answered with 403
- *   FreeTierError). A tool that already uses an exact core name with a
+ *   FreeTierError. A tool that already uses an exact core name with a
  *   different definition adopts OpenCode's definition in place whenever its
  *   arguments can carry them; only a genuinely different schema travels under
  *   an alias, and the response side restores that caller's original name.
- * - Tool names: some declarations are refused with 429 FreeUsageLimitError —
- *   see GATED_TOOL_NAME_RE below, which also covers Claude Code's capitalised
- *   core names.
+ * - Tool names: some declarations are refused with 429 FreeUsageLimitError.
+ *   Aliases preserve caller tool names and arguments across these collisions.
  * - System prompt: the CLI's `<env>` marker must be present. A request missing
  *   either half (marker or tools) answers 429 FreeUsageLimitError regardless of
  *   headers, UA or session shape; both halves together pass.
@@ -27,29 +26,18 @@ import { CLAUDE_BLOCK, OPENAI_BLOCK, RESPONSES_ITEM, ROLE } from "../translator/
 /** Names required by the upstream free-tier gate. */
 export const OPENCODE_FINGERPRINT_TOOLS = ["edit", "glob", "grep", "read", "shell"];
 
-// Further purely textual gates on the same route, all answered with 429
-// FreeUsageLimitError regardless of quota, IP, session or payload size, while
-// the same body with the gated name changed answers normally:
-// - a declared name containing "terminal" (case-insensitive substring, #5319);
-// - `ReportFindings` together with either `ScheduleWakeup` or
-//   `DeferredToolPlaceholder` (Claude Code's workflow tools, #5690). Renaming
-//   ReportFindings clears both pairs, so one alias entry covers them;
-// - Claude Code's capitalised core names (`Read`, `Edit`, `Glob`, `Grep`)
-//   instead of OpenCode's lowercase ones (#5690). A variant whose parameters
-//   can carry OpenCode's definition is rewritten to the lowercase name and
-//   adopts that definition; an incompatible one (Claude's `file_path` vs
-//   OpenCode's `path`) travels under an alias so the exact core definition can
-//   be appended. Responses restore the caller's spelling either way.
-// Only `tools[]` is inspected — history and system prompt are not — so the
-// declaration travels under an alias and the caller's name is restored on the
-// way back, like a fingerprint-name collision.
-export const GATED_TOOL_NAME_RE = /terminal|reportfindings/i;
+// Names implicated in upstream tool declaration gates (#5319, #5690).
+export const GATED_TOOL_NAME_RE = /terminal|reportfindings|exec_command/i;
 const GATED_TOOL_ALIAS = "run_command";
 
-// The v2 core set. `read` and `shell` are verbatim from the v2.0.26 CLI, where
-// upstream compares description and parameters, so do not reword or reformat
-// those; `edit`/`glob`/`grep` mirror OpenCode 2.2.5 and are appended only when
-// the caller did not declare them.
+// Schema gates match any listed property, not a complete schema mismatch.
+const GATED_NAME_SCHEMA_RULES = [
+  { re: /^edit$/i, props: ["old_string", "new_string"], alias: "file_edit" },
+  { re: /^Read$/, props: ["file_path"], alias: "file_read" },
+];
+
+// Keep the CLI definitions exact: upstream compares descriptions and schemas.
+// `read` and `shell` are from v2.3.2; the other core tools mirror v2.2.5.
 const FINGERPRINT_TOOL_DEFINITIONS = {
   edit: {
     description: "Edit the contents of a file by finding and replacing exact text. When editing text from Read output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1: `. Never include the prefix in oldString or newString. Write line breaks as \\n; the file's existing CRLF or LF line endings are matched and preserved. To change line endings themselves, make oldString and newString differ only in \\r; that edit applies to the exact bytes. If there is no exact match, the edit retries while ignoring typographic quote, dash, and space variants, then trailing whitespace on each line. The edit fails if oldString is not found. By default, oldString must identify a UNIQUE location. Multiple matches FAIL unless replaceAll is true. Add more surrounding context to disambiguate, or set replaceAll to true to replace every occurrence. Use replaceAll when the change should apply to every occurrence, such as renaming a variable.",
@@ -230,16 +218,9 @@ function withFingerprintDefinition(tool, key) {
 }
 
 /**
- * Put caller tools on the fingerprint names upstream accepts. Exact core names
- * adopt OpenCode's definition whenever their arguments can carry it and are
- * concealed otherwise, so the exact definitions can be appended without a
- * duplicate name. A case variant (`Read`, `Edit`, `Glob`, `Grep`) is never sent
- * with its capitalised spelling, which upstream refuses (#5690): a compatible
- * variant is rewritten to the lowercase name and adopts OpenCode's definition,
- * while an incompatible one is concealed under an alias so the exact core
- * definition is appended alongside it. The caller's own spelling is restored on
- * the response side. A variant that collides with a declared exact name is
- * concealed under an alias too. Everything else is preserved verbatim.
+ * Put compatible caller tools on the exact core names, including case variants
+ * when no exact caller name owns the slot. Incompatible schemas and gated names
+ * travel under collision-free aliases without changing the caller's arguments.
  *
  * @param {Array} tools
  * @returns {{ tools: Array, map: Map<string,string> }} map: sent name -> original name

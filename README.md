@@ -693,13 +693,17 @@ Combo: "my-coding-stack"
 
 Under **Endpoint & Key → API Keys → Manage key quotas**, combine personal quotas with multiple reusable templates. Each key has independent balances. Personal pricing rules come first, followed by templates in the listed order. The first set supplies the base weight and missing-price fallback. Editing a linked template changes the rules for everyone using it, not previously recorded charges. Scope each quota to all models, specific `provider/model` IDs, `provider/*`, or model groups. Combos are metered by the models actually used. Limits can reset daily, weekly (Monday), monthly in server time, or never.
 
-Set a **weight** from 0 to 1,000,000 for each quota and for the base budget. Higher weights go first. Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity, requests return HTTP 429. Keys without a base limit skip the base budget.
+Use **Manage key quotas** for the key's own budget, personal quotas and linked templates. Existing key limits remain weighted. Choose **Hard cap** on the key budget to count all successful billed requests in its current period, including earlier requests paid by other tiers. A $100 monthly key cap and a $20 weighted allowance permit at most $100 before blocking, not $120. A final or in-flight request can still cross the threshold.
+
+Personal and template quotas can also be **hard caps**. Leave the scope empty for a global cap, or select models, providers or groups for a conditional cap. Each matching cap tracks the full charge independently of the selected weighted tier. For example, a daily Codex token cap blocks only Codex, while a monthly key-wide USD cap applies to every model. A new personal or template cap starts at zero; editing an existing quota keeps its recorded usage. Caps never act as extra spending balances.
+
+For **weighted budgets**, higher weights go first (0 to 1,000,000). Matching budgets with equal weight form one tier: each receives the full charge. If any matching budget in that tier is exhausted, the entire tier is skipped. Check **Block matching requests** on a quota to stop instead of falling back when that quota runs out. When no matching tier has capacity or any matching hard cap is exhausted, requests return HTTP 429.
 
 For example, set two model quotas to weight 100, the base budget to 50 and a reserve to 10. Both matching model quotas are charged together until one runs out, then the base budget is charged, then the reserve. A single request is never split between tiers. Changing weights does not reset usage.
 
 The first matching pricing rule sets a fixed USD charge per successful invocation, custom input/output rates per million tokens, or a multiplier on the original price. If neither the provider nor the price catalog has a price, the set's synthetic input/output rates apply before the multiplier. Explicit zero prices remain zero. Rates affect USD budgets, not token counts or provider spend reports. Use fixed charges for models without token counts. Usage is recorded on completion: concurrent requests or a final large request can cross a limit.
 
-**Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it allows background and batch submissions even when a budget is exhausted. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
+**Allow async jobs with quotas** is off by default under **Key settings & access**. Enabling it permits background and batch submissions even when weighted budgets are exhausted, but exhausted hard caps still block new matching submissions. No funds are reserved. A completed response (JSON or stream), an incomplete response reporting usage, or a successful batch result row debits the key's current balances on first return. Repeated reads do not charge again. Unretrieved results are not charged; outstanding jobs may exceed limits. Key expiry and model access rules still apply.
 
 #### Quota API
 
@@ -774,26 +778,90 @@ providers:
 
 **9Router extension for omp.** Install once in your omp profile to sync native compaction for the active model and see permitted balances in `/usage`. Compaction works without quota access. No 9Router checkout is required.
 
-1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/v0.6.3-beta.2/integrations/9router-usage). Install the two files from the same release, keeping `quotas.js` next to `omp.js`:
+1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage). Download all three files from your trusted gateway. Save `omp.js` as `index.js` so [omp loads it automatically](https://github.com/can1357/oh-my-pi/blob/main/docs/extension-loading.md). For `omp --profile NAME`, set `agent` below to that profile’s agent directory (normally `~/.omp/profiles/NAME/agent`) and use the same profile for the remaining steps.
 
    ```bash
    (
      set -eu
-     dir="$HOME/.local/share/9router/v0.6.3-beta.2"
+     agent="${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}"
+     dir="$agent/extensions/9router-usage"
      mkdir -p "$dir"
-     for file in omp.js quotas.js; do
-       curl -fsSL "https://raw.githubusercontent.com/BadAimWeeb/9router/v0.6.3-beta.2/integrations/9router-usage/$file" -o "$dir/$file"
+     tmp=$(mktemp -d "$dir/.install.XXXXXX")
+     trap 'rm -rf "$tmp"' EXIT
+     for file in quotas.js compaction.js omp.js; do
+       curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$tmp/$file"
      done
      mv "$tmp/quotas.js" "$tmp/compaction.js" "$dir/"
      mv "$tmp/omp.js" "$dir/index.js"
    )
    ```
 
-2. Merge the `9router` provider above into `~/.omp/agent/models.yml`, using `discovery.type: openai-models-list` instead of `litellm` for model discovery. Keep your other providers. Export `NINEROUTER_API_KEY` in the shell that starts omp.
-3. Run `omp usage --provider 9router -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"`. Compare the balances with the key's dashboard. An uncapped key shows spend only. For interactive use, start `omp -e "$HOME/.local/share/9router/v0.6.3-beta.2/omp.js"` and enter `/usage`.
-4. On HTTP 401, check that the key is active and unexpired. On 403, enable **Show local quotas** for that key. Both extensions read `GET /api/v1/key` and fall back to `GET /key/info` when the detailed endpoint is absent, not on an authorization error.
+2. Register the installed entry once in your profile’s `config.yml` so it loads even when automatic discovery is disabled. Append to any existing `extensions` list and adjust the path for a named profile.
 
-**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. Install `pi.js` instead of `omp.js` alongside `quotas.js` as above. Run `pi -e "$HOME/.local/share/9router/v0.6.3-beta.2/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
+   ```yaml
+   extensions:
+     - ~/.omp/agent/extensions/9router-usage/index.js
+   ```
+
+   If `9router` already uses `openai-models-list`, no new provider configuration is necessary. Otherwise, merge this provider into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Export `NINEROUTER_API_KEY` in the shell that starts omp. If migrating from a static setup, remove only generated 9Router compaction entries under `models` and `modelOverrides`. Keep hand-written settings and explicit opt-outs.
+
+   ```yaml
+   providers:
+     9router:
+       baseUrl: http://localhost:20127/v1
+       apiKey: NINEROUTER_API_KEY
+       api: openai-completions
+       authHeader: true
+       disableStrictTools: true
+       discovery:
+         type: openai-models-list
+   ```
+
+   omp discovers the models visible to the key. The extension refreshes the active model’s compaction settings at startup, on session switches and before the next prompt after a model change or five minutes. No YAML regeneration is needed.
+
+3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Open `/usage` and press `r` for fresh 9Router balances without turning off background polling. Select a 9router model and use `/9router-sync` to refresh usage and native compaction together. Upstream quota windows are shown independently, so an exhausted account does not mark another account as blocked. To update the extension itself, repeat step 1 and restart omp.
+4. Enter `/usage` in omp. The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
+
+   ```bash
+   omp usage --provider 9router -e "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-usage/index.js"
+   ```
+
+   On HTTP 401, check that the key is active and unexpired. The extensions read `GET /api/v1/key` and only fall back to `GET /key/info` if the detailed endpoint is absent.
+
+**Client-side video understanding.** With an omp build that supports `video_read` and the current 9Router extension, select `openai/gpt-6.3-astra` or `cx/gpt-6.3-astra` and attach a video. The original file stays with the harness. The selected upstream receives only the requested metadata, frames and audio; Codex uses a compatibility translation rather than the hosted Video Understanding app.
+
+Other harnesses can check `capabilities.videoRead` on the exact `/v1/models` row. The `client` execution mode uses the [OpenAI client video protocol](https://developers.openai.com/api/docs/guides/tools-video-understanding): use `store: false` and replay the response output with your tool results. For Codex video history, use local compaction instead of the standalone `/v1/responses/compact` endpoint.
+
+**Gateway-executed video understanding.** Set `NINEROUTER_HOSTED_VIDEO=1` and install `ffmpeg` and `ffprobe` on the gateway's `PATH`. Supported Astra routes then advertise `server` in `capabilities.videoRead.execution`. A valid 9Router API key is required, even if the gateway normally permits unauthenticated chat.
+
+1. Upload a local video with `POST /v1/files`, multipart fields `file=@clip.mp4` and `purpose=user_data`.
+2. Use the returned ID in `/v1/responses` with `tools: [{"type":"video_read","execution":"server"}]` and a user content part `{"type":"input_video_reference","execution":"server","file_id":"<uploaded ID>"}`. 9Router handles decoding and returns the tool results and answer as JSON or Responses events.
+3. Keep the file ID for follow-ups, or remove the upload early with `DELETE /v1/files/<id>`. Uploads expire after 24 hours by default. For a shorter lifetime, send `expires_after[anchor]=created_at` and `expires_after[seconds]` between `3600` and `86400` with the upload. Reads never extend the expiry.
+
+The original recording is stored temporarily on the gateway; selected frames and audio go to the routed upstream. Uploads are API-key scoped and local to one gateway process. Limits are 32 MiB per file, four files per key, and 128 MiB total. This is the video subset of the Files API, not general-purpose file storage. Remote video URLs, stored or background Responses, and `previous_response_id` are not supported. Replay inline history and include the uploaded reference for follow-ups. omp can keep decoding locally without uploading the original.
+
+**Gemini-compatible video clients.** Clients that submit video inline to the Gemini API (including custom-endpoint integrations for [Antigravity CLI](https://antigravity.google/docs/install#point-the-cli-to-a-custom-endpoint) and [Antigravity SDK](https://antigravity.google/docs/sdk/authentication#advanced-endpoint-options-with-geminiapiendpoint)) can use 9Router's Gemini-compatible `POST /v1beta/models/<gemini-model>:generateContent` or `:streamGenerateContent?alt=sse`. Set the client base URL to the 9Router origin, supply a 9Router API key, and configure a Gemini API connection on the gateway. Use a video-capable Gemini model. The entire inline video (up to 32 MiB decoded per request) goes to Google unchanged, including native video options. No hosted upload or FFmpeg is needed. Google Files references and Antigravity OAuth upstream routing are not part of this path.
+
+The same Gemini-compatible endpoints can route inline video to `openai/gpt-6.3-astra` or `cx/gpt-6.3-astra` with hosted video enabled. 9Router stages the attachment for that request, runs Astra's read loop internally, and returns a Gemini-format answer or function call. Only sampled media goes upstream, and the staged clip is retired when the request ends. Astra controls sampling; trim the clip before sending it if you need to restrict access to a specific time range.
+
+Antigravity CLI can reject unknown model names before contacting the gateway. For that client, keep its recognized model selection and set `GOOGLE_GEMINI_BASE_URL` to `http://127.0.0.1:20128/gemini-astra/cx/gpt-6.3-astra` (adjust the origin as needed). Enable its `gemini` model provider and set `GEMINI_API_KEY` to your 9Router key. The base URL pins the upstream, including auxiliary text requests; the CLI's displayed model name does not choose the upstream. Video streaming returns a completed candidate after the internal reads, not token-by-token output.
+
+**Optional processing tools for MCP and omp.** The [9Router processing integration](integrations/9router-processing/README.md) adds speech synthesis and transcription, image generation and editing, video generation and job polling, decisions, web search/fetch, embeddings, reranking, and document parsing. Run it as a local stdio MCP server in other harnesses, or load the separate omp extension. The MCP server also samples registered local videos with FFmpeg; omp can keep using its native video tool.
+
+**pi extension.** Use this `~/.pi/agent/models.json` example, replacing the model ID with one served by your router. Current pi uses `$NINEROUTER_API_KEY`; on the older `@mariozechner` release omit the `$`. For pi, download [pi.js and quotas.js](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage) from your trusted gateway into a separate directory:
+
+```bash
+(
+  set -eu
+  dir="$HOME/.local/share/9router/usage"
+  mkdir -p "$dir"
+  for file in pi.js quotas.js; do
+    curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$dir/$file"
+  done
+)
+```
+
+Run `pi -e "$HOME/.local/share/9router/usage/pi.js" --provider 9router --model openai/gpt-4o` and enter `/9router-usage`.
 
 ```json
 {
@@ -1143,6 +1211,28 @@ Models:
 ```
 
 **Pro Tip:** Use Opus for complex tasks, Sonnet for speed. 9Router tracks quota per model!
+
+### Provider-native context compaction
+
+**Discovery.** `GET /v1/models` and `GET /v1/models/{provider}/{model}` publish `capabilities.compaction` for each visible language model. `protocol` selects the wire format. `endpoint` is the gateway path for an explicit request, or `null` for automatic-only or unsupported models. `trigger` indicates Responses V2, `streaming` indicates streaming compaction, and `automatic` indicates threshold support. A combo never advertises native compaction: different seats may not be able to read each other's checkpoints.
+
+**Providers → Available Models** shows these capabilities. Select **Auto** for the gateway's provider/model defaults, **Off** to block native compaction for that model, or **On** to opt in a compatible deployment. Only opt in after confirming upstream support. Discovery is not a live probe and does not guarantee your account has access. Custom OpenAI-compatible Responses providers are off by default because many gateways (for example Sail Research) implement `/v1/responses` without `/v1/responses/compact`.
+
+**CLI Tools → Oh My Pi → Manual Config** offers two setups. Choose **omp · 9Router extension** for automatic discovery and compaction updates. **Standard model setup**, Apply Settings and `9router connect` generate static settings for use without the extension. Regenerate static profiles after changing keys or overrides. omp uses Responses for eligible models, streaming V2 only with a trigger, and Anthropic Messages for Claude. Other models keep local summarization. Pi uses its Responses adapter where supported, not omp's `remoteCompaction` options.
+
+Send `POST /v1/responses/compact` (also `/v1/compact`) before the history exceeds the model's context window. Use a single provider/model, not a combo. The gateway requests a checkpoint from the provider; it does not generate a text summary or switch to a chat model. Model permissions, key budgets and usage accounting apply.
+
+```bash
+curl -fsS http://localhost:20127/v1/responses/compact \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"openai/gpt-5.4","input":[{"role":"user","content":"Remember the deployment is blue."},{"role":"assistant","content":"Understood."}]}'
+```
+
+Use `cx/gpt-5.4` for Codex OAuth. Keep the returned `output` array intact, including opaque `compaction` items. Use that array plus your next message as `input` on `/v1/responses` with the same provider, account and model. Never log or decode checkpoints. For stored history, only gateway-owned `resp_9r_…` IDs are accepted as `previous_response_id`. Standalone compact returns JSON; use the normal Responses route for streaming.
+
+- [OpenAI](https://developers.openai.com/api/docs/guides/compaction): `/v1/responses` also accepts `context_management: [{"type":"compaction","compact_threshold":200000}]` or a final `{"type":"compaction_trigger"}` input item. [Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/compact_remote_v2_attempt.rs) can use the trigger when the standalone endpoint is unavailable.
+- [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses#compact-a-response), [xAI](https://docs.grok.com/developers/advanced-api-usage/context-compaction), [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/responses/compaction) and custom nodes configured for Responses use their own endpoints. Support depends on the deployment. Use standalone compaction for xAI. For OpenRouter, use `context_management` on `/v1/responses` with an OpenAI model pinned to OpenAI or Azure, not standalone compact.
+- [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand) and [Bedrock Claude](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-compaction.html) use `/v1/messages` instead. Send `"compaction":{"type":"summarize"}` or `"context_management":{"edits":[{"type":"compact_20260112"}]}` on supported models. For on-demand compaction, check `stop_reason` is `compaction` and a nonempty summary was returned before replacing history. Replay the exact signed block as assistant content. 9Router supplies the corresponding beta flag.
 
 ### OpenAI Codex (Plus/Pro)
 
@@ -1681,6 +1771,216 @@ Content-Type: application/json
   ],
   "stream": true
 }
+```
+
+### Free web providers
+
+In **Media Providers → Web**, choose a search or fetch provider. Use its ID as `model` with `POST /v1/search` or `POST /v1/web/fetch`. `GET /v1/models/web` lists the routes available to your 9Router key. Anonymous means no **upstream** key; 9Router authentication and model restrictions still apply.
+
+| Provider ID | Search | Fetch | Access |
+| --- | --- | --- | --- |
+| `exa-mcp` | Web | Markdown | [Anonymous MCP](https://exa.ai/docs/get-started/exa-mcp), one page segment per call |
+| `keenable` | Web | Markdown | [Keyless](https://docs.keenable.ai/guides/keyless-access), shared per-IP allowance |
+| `firecrawl-free` | Web, news | Markdown, HTML | [Anonymous v2](https://docs.firecrawl.dev/authentication), variable daily limits |
+| `jina-reader-free` | — | Markdown, text, HTML | [Anonymous](https://jina.ai/api-dashboard/rate-limit), 20 requests/minute per IP |
+| `hackernews` | Stories and comments | — | [Algolia](https://hn.algolia.com/api), up to two requests per search |
+| `duckduckgo`, `startpage` | Web | — | Public HTML forms; results depend on site layout and blocking policies |
+| `keenable-api` | Web | Markdown | [Free key](https://docs.keenable.ai/pricing), up to 100,000 requests/month per organization |
+| `sofya` | Web, news | Markdown | [2,000 credits every 30 days](https://sofya.co/pricing) for signup via a GitHub account at least one year old; not email signup |
+| `firecrawl` | Web, news | Markdown, HTML | [Free key](https://docs.firecrawl.dev/billing), 1,000 credits/month shared with scraping |
+| `jina-reader` | Web | Markdown, text, HTML | [Key required](https://jina.ai/reader/), one-time token grant shared with search |
+
+Only the selected provider receives your query or public URL. Anonymous adapters never switch to a connected key. A combo can explicitly fall back to another provider. Keyed accounts may spend purchased credits after free allowances; use anonymous IDs for no-billing access. On HTTP 429 wait before retrying. HTML challenges are not solved automatically.
+
+```bash
+curl "$NINEROUTER_URL/v1/search" -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"keenable","query":"IANA example domains","max_results":3}'
+curl "$NINEROUTER_URL/v1/web/fetch" -H "Authorization: Bearer $NINEROUTER_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"jina-reader-free","url":"https://example.com","format":"markdown"}'
+```
+
+### Sail Research and Inference.net
+
+On either provider page, **Refresh models** reloads the connected account's catalog. **Add Model** registers a custom ID alongside discovered models. The built-in catalog remains available if discovery fails.
+
+#### Batch processing
+
+Choose **Media Providers → Batch** or call `GET /v1/batches/models` with a 9Router key. Submit one model per job to `POST /v1/batches`. Poll `GET /v1/batches/{id}` with the same key and read `GET /v1/batches/{id}/results` using `next_cursor` as the next `cursor`.
+
+```json
+{"model":"sail/zai-org/GLM-5.3","requests":[{"custom_id":"first","body":{"input":"Summarize this article..."}}]}
+```
+
+[Sail batches](https://docs.sailresearch.com/batch) accept Responses inputs and always run on Flex. Sail does not support cancellation. [Inference.net batches](https://inference.net/docs/api/async/batch) require a project key without Zero Data Retention. Use `messages` for Chat Completions or `prompt` for Completions. Do not mix formats in one job. The gateway uploads JSONL to `batch.inference.net` (10 MB per upload); split larger inputs across jobs. Inference.net determines final batch eligibility and supports `POST /v1/batches/{id}/cancel`.
+
+```json
+{"model":"inference-net/kimi-k3-fast","requests":[{"custom_id":"first","body":{"messages":[{"role":"user","content":"Summarize this article..."}]}}]}
+```
+
+Batch usage uses Sail Flex pricing or the minimum documented Inference.net discount (25%) when the upstream response omits the charge. Reported costs take precedence.
+
+#### Connections and quotas
+
+Sail reports organization-wide credit and spend for the available reporting period. Inference Pass reports allowance windows, resets and overage. For Inference.net prepaid keys, check the provider billing dashboard; the Pass API does not return a prepaid balance.
+
+Add **Sail Research** or **Inference.net** under Providers using a project API key. Both support Chat Completions, Messages and Responses. Use the full model ID, including the model owner's namespace for Sail: `sail/zai-org/GLM-5.3` or `inference-net/deepseek-v4.1-flash-1017`. Model availability depends on your account. Connection tests use `GET /v1/models` rather than generating text.
+
+**[Sail service tiers](https://docs.sailresearch.com/service-tiers)** are per request. Read `service_tiers` and `pricing_by_tier` on each model from `GET /v1/models` (foreground) or `GET /v1/models/async` (background). Prices are USD per token. For an individual model, use `GET /v1/models/info?id=sail/zai-org/GLM-5.3&kind=async`. The foreground list also reports `background_service_tiers` and omits Flex-only models.
+
+| Request | Tiers | First-turn queue |
+|---|---|---|
+| Foreground Chat, Messages or Responses | `asap` (usual default), `balanced` | No queue for ASAP; up to 5 minutes for Balanced |
+| Background Responses | `balanced`, `flex` on supported models | Up to 1 hour for Flex |
+
+To use Balanced, set `"service_tier":"balanced"` in the request body. To queue a Flex job, submit an authenticated `POST /v1/responses` with a 9Router key. For keys with quotas, enable **Allow async jobs with quotas** first.
+
+```json
+{"model":"sail/Qwen/Qwen3.6-35B-A3B","input":"Summarize these notes...","background":true,"service_tier":"flex"}
+```
+
+Poll `GET /v1/responses/{id}` with the same 9Router key and the gateway ID returned on submission. Save the completed output when you receive it: [Sail may expire it after 10 minutes](https://docs.sailresearch.com/api-reference/responses-api/retrieve-a-response). Sail background jobs do not support streaming, cancellation, deletion or stored continuations through this endpoint.
+
+### Token Harbor usage costs
+
+When a response omits the billed amount, 9Router estimates usage from the public [Token Harbor model page](https://tokenharbor.ai/models) for that exact model ID, including published cache and long-context rates. If the page is unavailable, the existing estimate is used. An explicit pricing override still takes precedence. Token Harbor exact response-cache hits are recorded as **Billed $0.00**, not as estimates.
+
+### NanoGPT media, decisions and batches
+
+NanoGPT has two providers with separate keys. **NanoGPT Pro** uses a subscription key whose billing mode is **Subscription only**, so a request can't spend your balance. **NanoGPT Pay-As-You-Go** bills your balance and needs a key that isn't Subscription only.
+
+| Service | NanoGPT Pro | NanoGPT Pay-As-You-Go | 9Router endpoint |
+|---|---|---|---|
+| Text-to-image | Included models, daily image allowance | Balance-billed generation models | `POST /v1/images/generations` |
+| System One decisions | Included decision models, weekly input allowance | Balance-billed decision models | `POST /v1/systemone` |
+| Embeddings | Not included | All embedding models | `POST /v1/embeddings` |
+| Text to speech | Not included | Speech models | `POST /v1/audio/speech` |
+| Speech to text | Not included | Transcription models | `POST /v1/audio/transcriptions` |
+| Video generation | Not included | Balance-billed generation models | `POST /v1/videos/generations` |
+| Batch | Not included | Chat Completions, Responses and OpenAI embeddings | `POST /v1/batches` |
+
+Each service lists its own catalog, for example `GET /v1/models/image` or `GET /v1/models/systemone`. Use the full model ID: `nanogpt/hidream` or `nanogpt-payg/flux-pro`. Pro lists only included models. Before each request, the gateway checks the model against that list and the key's billing mode and remaining allowance. Nothing is sent if a check fails.
+
+Video submissions return a job ID. Poll `GET /v1/videos/{id}` with the same 9Router key to retrieve the result and settle usage. Batch submissions and results also require the same key. Keys with quotas must opt in to async jobs.
+
+For NanoGPT Batch, include `max_completion_tokens` (or `max_tokens`) on chat rows and `max_output_tokens` on Responses rows. Embedding rows need no output limit.
+
+If NanoGPT transcription is still pending after two minutes, 9Router returns HTTP 202 and a `run_id`. Poll `GET /v1/audio/transcriptions/{run_id}` with the same 9Router key. Resubmitting the audio starts a separate paid job.
+
+Usage uses the provider's reported USD charge where available, or a listed-price estimate when possible. The Pro quota view shows the weekly input allowance and daily images.
+
+### Custom System One endpoints
+
+Under **Media Providers → System One**, add a custom provider, choose a unique prefix and enter its API root (for example `https://host.example/v1`) or full `/systemone` endpoint. Add a Bearer key and your provider's decision model ID. The optional key test checks `/models`; if the provider does not list models, save the key and test the model itself. For [Inference.net System One](https://inference.net/docs/api/system-one), use the built-in provider and add a decision ID available to your account. Regular chat model IDs cannot answer decision requests.
+
+For a provider using prefix `scorer` and a registered model `rank`, send this to `POST /v1/systemone`:
+
+```json
+{"model":"scorer/rank","state":"I was charged twice.","questions":{"billing":{"type":"noul","instructions":"Is this a billing request?"}}}
+```
+
+Decision models are listed under `GET /v1/models/systemone`, not the chat catalog. Smart routing requires a model that accepts `choice` questions; selecting one sends prompt context to that provider.
+
+### Reranking and document parsing
+
+`POST /v1/rerank` accepts `{ "model", "query", "documents", "top_n" }`, with `top_n` optional. Find models in **Media Providers → Rerank** or `GET /v1/models/rerank`:
+
+| Provider | Example model | Documents |
+| --- | --- | --- |
+| [Cohere](https://docs.cohere.com/v2/reference/rerank) | `cohere/rerank-v5.0-pro` | Strings or `{ "text": "..." }`; optional `max_tokens_per_doc` and `relevant_spans` |
+| [OpenRouter](https://openrouter.ai/docs/api/api-reference/rerank/submit-a-rerank-request) | `openrouter/cohere/rerank-v3.5` | Strings or `{ "text": "...", "image": "..." }` as supported by the model |
+| [NVIDIA](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3_5-rerank-8b-infer) | `nvidia/nemotron-3.5-rerank-8b` | Text and/or PNG or JPEG data URLs; optional `truncate: "NONE"` or `"END"` |
+
+Results retain the zero-based index of each original document. NVIDIA returns raw logits in `relevance_score` and marks them with `score_type: "logit"`. Scores are not comparable across providers. Reranking is not streamed.
+
+`POST /v1/parse` accepts a JSON `model` and `document` (for example `{"type":"document_url","document_url":"https://example.com/report.pdf"}`), or a multipart `model` and `file`. Use `image_url` as both the type and field name for images. Find models in **Media Providers → Document Parse** or `GET /v1/models/parse`.
+
+| Provider | Example model | Input |
+| --- | --- | --- |
+| [Cohere Parse](https://docs.cohere.com/reference/parse) | `cohere/parse-v5.1` | Images only; URL, data URL, or upload. Supports `output_format: "blocks"`. |
+| [Mistral OCR](https://docs.mistral.ai/api/endpoint/ocr) | `mistral/mistral-ocr-latest` | Images, PDFs and supported office documents. Supports zero-based `pages` selection and `output_format: "blocks"`. |
+| [Firecrawl Parse](https://docs.firecrawl.dev/api-reference/endpoint/parse) | `firecrawl/parse` | PDF, HTML and supported office documents; multipart upload or public document URL. Markdown only. |
+
+```sh
+curl http://localhost:20127/v1/parse \
+  -H "Authorization: Bearer $ROUTER_KEY" \
+  -F model=mistral/mistral-ocr-latest -F file=@report.pdf
+```
+
+Parsing is synchronous and returns `pages` with zero-based source indices and plain Markdown or provider-specific blocks. If Firecrawl only returns whole-document Markdown, the response has `markdown` instead of invented page boundaries. Files and URLs are sent to the selected provider; 9Router does not download document URLs itself.
+
+For [Open WebUI External Extraction](https://docs.openwebui.com/features/knowledge/external-extraction), set **Settings → Documents → Content Extraction Engine** to **External**:
+
+- **Document Loader URL:** `http://<9router-host>:20127/v1/parse` (use an address reachable from the Open WebUI server; do not add `/process`).
+- **API Key:** a 9Router API key with access to the selected parse model.
+- **Headers:** `{"X-9Router-Model":"mistral/mistral-ocr-latest"}`. Use Mistral for PDFs and images, Cohere for images only, or Firecrawl for supported document uploads.
+
+Open WebUI sends raw bytes to `PUT /v1/parse/process`; 9Router returns one `page_content` entry per non-blank parsed page, or one entry for whole-document Markdown.
+
+### Parallel Decisions Fast via System One
+
+Select **Media Providers → System One → Parallel → Decisions Fast** or use `parallel/decisions-fast` directly. This built-in model uses the anonymous `web_decisions` MCP tool. No Parallel key or model configuration is required. **Only send public information:** Parallel uses the state and questions for web research. This also applies if you explicitly choose this model for smart routing, which shares prompt context.
+
+```bash
+curl "$NINEROUTER_URL/v1/systemone" \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel/decisions-fast","state":{"website":"example.com"},"questions":{
+    "reserved":{"type":"noul","instructions":"Is this domain reserved for documentation?"},
+    "owner":{"type":"choice","instructions":"Who maintains the domain?","criteria":{"iana":"IANA","other":"Another organization"}},
+    "fit":{"type":"score","instructions":"Rate suitability for documentation.","criteria":["Unsuitable","Intended for examples"]}
+  }}'
+```
+
+Send 1–100 [named questions](https://docs.parallel.ai/decisions/question-types) together. Read `answers` by name: `noul` is a probability, `choice` selects one of 2–255 options, and `score` is a fractional zero-based index over 2–10 levels. A `refusal` is not a negative answer. Citations apply to the whole request. Optional `advanced_settings` supports `location`, `after_date` and `include_excerpts`. Anonymous limits apply; there is no paid fallback.
+
+### Free web search and fetch with Parallel
+
+Choose **Media Providers → Web → Parallel** under either Web Search or Web Fetch. No Parallel account, API key, or MCP client is needed. The optional **Proxy Pool** setting applies to both tools. Use your **9Router** key if your server requires one; it is not sent to Parallel.
+
+```bash
+curl http://localhost:20128/v1/search \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel","query":"IANA example domains","max_results":3}'
+
+curl http://localhost:20128/v1/web/fetch \
+  -H "Authorization: Bearer $NINEROUTER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"parallel","url":"https://example.com","format":"markdown","max_characters":5000}'
+```
+
+`GET /v1/models/web` lists `parallel/search` and `parallel/fetch`. Both use [Parallel's anonymous MCP tools](https://parallel.ai/mcp), not the billed REST APIs. Queries and public URLs go to Parallel. Search returns ranked `results` with excerpt snippets (default 5, up to 10 from one response); fetch returns Markdown in `content.text`. Anonymous access has variable limits. If you receive HTTP 429, wait before retrying. The adapter never retries through another proxy or switches to a paid API. A combo you configure can still fall back to its other providers.
+
+### Parallel search modes, images and verticals
+
+Use **Media Providers → Web Search** or send the JSON below to `POST /v1/search`. `parallel` stays anonymous. To use [other search modes](https://docs.parallel.ai/search/modes), add a **Parallel API** connection with your Parallel key and allow `parallel-api` on the calling 9Router key. These are separate providers: selecting a paid mode on the free provider returns HTTP 400, never an automatic upgrade. Authenticated calls can incur charges. The dashboard checks the key by listing tools, without running a search.
+
+| `search_type` | `parallel` | `parallel-api` |
+|---|---|---|
+| `web` (default) | `fast` | `turbo`, `fast`, `basic`, `advanced` |
+| `images` | `fast` | `fast`, `advanced` |
+| `verticals` | Discover available sources | Discover sources for your account |
+| `vertical` | Use a returned ID and schema | Use a returned ID and schema |
+
+Web and image searches default to `fast` on both providers. For web, `turbo` prioritizes latency, `basic` gives longer snippets, and `advanced` favors depth. `GET /v1/models/info?id=parallel-api/search` lists available modes. The `usage.search_cost_usd` field shows the account charge when reported; `cost_source: "estimate"` marks a list-price estimate. Decisions remain fast-only.
+
+```json
+{"model":"parallel-api","query":"London museum architecture","mode":"basic"}
+```
+
+For images, `results[].url` is the source page and `results[].metadata` contains `image_url`, `width` and `height`. Dimensions can be null. The gateway returns links rather than downloading images.
+
+```json
+{"model":"parallel","search_type":"images","query":"Mount Fuji spring flowers","max_results":3}
+```
+
+For structured data, first discover [Parallel verticals](https://docs.parallel.ai/integrations/mcp/quickstart) with an objective. Inspect `verticals[].id`, `input_schema` and `price_per_call_usd`, or click **Use vertical** in the dashboard. Only the best matches include an input schema. If it's null, try a more specific query. Availability and supported arguments depend on the source and account.
+
+```json
+{"model":"parallel","search_type":"verticals","query":"Find museums in London and their opening hours"}
+```
+
+Then send the chosen ID with its `arguments` instead of a top-level query. Put source-specific controls such as `mode` inside `arguments`. The response preserves `citations` and returns the source's `content` as structured JSON when available, otherwise as text. For `places.search`, read `content.results`.
+
+```json
+{"model":"parallel","search_type":"vertical","vertical_id":"places.search","arguments":{"query":"museums","location":{"near":"London","country_code":"GB"},"mode":"fast"}}
 ```
 
 ### List Models

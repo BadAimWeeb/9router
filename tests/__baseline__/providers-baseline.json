@@ -10,6 +10,9 @@
     "format": "openai"
   },
   "anthropic": {
+    "thinkingReplay": {
+      "protocol": "anthropic"
+    },
     "baseUrl": "https://api.anthropic.com/v1/messages",
     "format": "claude",
     "headers": {
@@ -21,6 +24,7 @@
       "https://daily-cloudcode-pa.googleapis.com"
     ],
     "format": "antigravity",
+    "thinkingReplay": {},
     "headers": {
       "User-Agent": "antigravity/hub/2.33.0 darwin/arm64"
     }
@@ -53,6 +57,11 @@
     "format": "openai"
   },
   "claude": {
+    "thinkingReplay": {
+      "protocol": "anthropic",
+      "recovery": "retry",
+      "captureInExecutor": true
+    },
     "baseUrl": "https://api.anthropic.com/v1/messages",
     "format": "claude",
     "headers": {
@@ -107,6 +116,12 @@
     "format": "openai"
   },
   "codex": {
+    "thinkingReplay": {
+      "scope": "session",
+      "recovery": "retry",
+      "protocol": "codex",
+      "captureInExecutor": true
+    },
     "baseUrl": "https://chatgpt.com/backend-api/codex/responses",
     "format": "openai-responses",
     "headers": {
@@ -148,6 +163,10 @@
     "format": "openai"
   },
   "deepseek": {
+    "thinkingReplay": {
+      "scope": "session",
+      "textOnly": true
+    },
     "baseUrl": "https://api.deepseek.com/chat/completions",
     "format": "openai",
     "transports": [
@@ -185,11 +204,13 @@
   },
   "gemini-cli": {
     "baseUrl": "https://cloudcode-pa.googleapis.com/v1internal",
-    "format": "gemini-cli"
+    "format": "gemini-cli",
+    "thinkingReplay": {}
   },
   "gemini": {
     "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
-    "format": "gemini"
+    "format": "gemini",
+    "thinkingReplay": {}
   },
   "github": {
     "baseUrl": "https://api.githubcopilot.com/chat/completions",
@@ -252,6 +273,9 @@
     ]
   },
   "grok-cli": {
+    "thinkingReplay": {
+      "protocol": "grok"
+    },
     "baseUrl": "https://cli-chat-proxy.grok.com/v1/responses",
     "format": "openai-responses",
     "modelsUrl": "https://cli-chat-proxy.grok.com/v1/models",
@@ -474,6 +498,7 @@
   },
   "openai": {
     "baseUrl": "https://api.openai.com/v1/chat/completions",
+    "responsesUrl": "https://api.openai.com/v1/responses",
     "format": "openai"
   },
   "opencode-go": {
@@ -499,7 +524,8 @@
           "scheme": "raw",
           "anthropicVersion": true
         },
-        "thinkingFormat": "claude-adaptive"
+        "thinkingFormat": "claude-adaptive",
+        "thinkingReplay": {}
       },
       {
         "format": "openai-responses",
@@ -566,7 +592,11 @@
     "format": "openai"
   },
   "openrouter": {
+    "thinkingReplay": {
+      "preserveDetails": true
+    },
     "baseUrl": "https://openrouter.ai/api/v1/chat/completions",
+    "responsesUrl": "https://openrouter.ai/api/v1/responses",
     "thinkingFormat": "openai",
     "headers": {
       "HTTP-Referer": "https://endpoint-proxy.local",
@@ -614,6 +644,8 @@
   },
   "vercel-ai-gateway": {
     "baseUrl": "https://ai-gateway.vercel.sh/v1/chat/completions",
+    "modelsUrl": "https://ai-gateway.vercel.sh/v1/models",
+    "responsesUrl": "https://ai-gateway.vercel.sh/v1/responses",
     "thinkingFormat": "openai",
     "format": "openai"
   },
@@ -623,7 +655,8 @@
   },
   "vertex": {
     "baseUrl": "https://aiplatform.googleapis.com",
-    "format": "vertex"
+    "format": "vertex",
+    "thinkingReplay": {}
   },
   "volcengine-ark": {
     "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions",
@@ -631,6 +664,9 @@
     "format": "openai"
   },
   "xai": {
+    "thinkingReplay": {
+      "protocol": "grok"
+    },
     "baseUrl": "https://api.x.ai/v1/chat/completions",
     "responsesUrl": "https://api.x.ai/v1/responses",
     "refreshUrl": "https://auth.x.ai/oauth2/token",
@@ -798,7 +834,38 @@
   },
   "tokenharbor": {
     "baseUrl": "https://tokenharbor.ai/v1/chat/completions",
-    "format": "openai"
+    "format": "openai",
+    "transports": [
+      {
+        "format": "openai",
+        "baseUrl": "https://tokenharbor.ai/v1/chat/completions",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        }
+      },
+      {
+        "format": "claude",
+        "baseUrl": "https://tokenharbor.ai/v1/messages",
+        "auth": {
+          "combined": true,
+          "header": "x-api-key",
+          "scheme": "raw",
+          "anthropicVersion": true
+        }
+      },
+      {
+        "format": "openai-responses",
+        "baseUrl": "https://tokenharbor.ai/v1/responses",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        },
+        "thinkingFormat": "openai-responses"
+      }
+    ]
   },
   "dahl": {
     "baseUrl": "https://inference.dahl.global/v1/chat/completions",
@@ -913,6 +980,7 @@
   },
   "synthetic": {
     "baseUrl": "https://api.synthetic.new/openai/v1/chat/completions",
+    "modelsUrl": "https://api.synthetic.new/openai/v1/models",
     "format": "openai"
   },
   "opendesign-go": {
@@ -1031,9 +1099,113 @@
       "User-Agent": "opencode/2.5.1"
     }
   },
+  "chatgpt": {
+    "baseUrl": "https://api.openai.com/v1/responses",
+    "format": "openai-responses",
+    "headers": {
+      "User-Agent": "9Router"
+    }
+  },
   "pollinations": {
     "baseUrl": "https://gen.pollinations.ai/v1/chat/completions",
     "thinkingFormat": "openai",
     "format": "openai"
+  },
+  "nanogpt": {
+    "baseUrl": "https://api.nano-gpt.com/api/subscription/v1/chat/completions",
+    "modelsUrl": "https://api.nano-gpt.com/api/subscription/v1/models?detailed=true",
+    "format": "openai"
+  },
+  "nanogpt-payg": {
+    "baseUrl": "https://api.nano-gpt.com/api/v1/chat/completions",
+    "responsesUrl": "https://api.nano-gpt.com/api/v1/responses",
+    "modelsUrl": "https://api.nano-gpt.com/api/v1/models?detailed=true",
+    "format": "openai"
+  },
+  "sail": {
+    "baseUrl": "https://api.sailresearch.com/v1/chat/completions",
+    "timeoutMs": 360000,
+    "stallTimeoutMs": 360000,
+    "modelsFetcher": {
+      "url": "https://api.sailresearch.com/v1/models",
+      "type": "openai"
+    },
+    "format": "openai",
+    "thinkingFormat": "openai",
+    "transports": [
+      {
+        "format": "openai",
+        "baseUrl": "https://api.sailresearch.com/v1/chat/completions",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        },
+        "thinkingFormat": "openai"
+      },
+      {
+        "format": "claude",
+        "baseUrl": "https://api.sailresearch.com/v1/messages",
+        "auth": {
+          "combined": true,
+          "header": "x-api-key",
+          "scheme": "raw",
+          "anthropicVersion": true
+        },
+        "thinkingFormat": "claude-adaptive"
+      },
+      {
+        "format": "openai-responses",
+        "baseUrl": "https://api.sailresearch.com/v1/responses",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        },
+        "thinkingFormat": "openai-responses"
+      }
+    ]
+  },
+  "inference-net": {
+    "baseUrl": "https://api.inference.net/v1/chat/completions",
+    "modelsFetcher": {
+      "url": "https://api.inference.net/v1/models",
+      "type": "openai"
+    },
+    "format": "openai",
+    "thinkingFormat": "openai",
+    "transports": [
+      {
+        "format": "openai",
+        "baseUrl": "https://api.inference.net/v1/chat/completions",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        },
+        "thinkingFormat": "openai"
+      },
+      {
+        "format": "claude",
+        "baseUrl": "https://api.inference.net/v1/messages",
+        "auth": {
+          "combined": true,
+          "header": "x-api-key",
+          "scheme": "raw",
+          "anthropicVersion": true
+        },
+        "thinkingFormat": "claude-adaptive"
+      },
+      {
+        "format": "openai-responses",
+        "baseUrl": "https://api.inference.net/v1/responses",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        },
+        "thinkingFormat": "openai-responses"
+      }
+    ]
   }
 }

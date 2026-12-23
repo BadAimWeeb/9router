@@ -11,7 +11,7 @@ import {
 } from "@/shared/constants/providers";
 import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
 import { readProviderCatalogs } from "@/lib/db/repos/connectionsRepo.js";
-import { activeCatalogProviders, catalogModelsByProvider, selectCatalogAccount, supportsLiveCatalog } from "@/shared/utils/selectableModels";
+import { activeCatalogProviders, catalogModelsByProvider, selectCatalogAccount, supportsSharedCatalog } from "@/shared/utils/selectableModels";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
@@ -180,7 +180,31 @@ const LIVE_MODEL_RESOLVERS = {
   "codebuddy-cn": codeBuddyLiveResolver("codebuddy-cn"),
   "codebuddy-intl": codeBuddyLiveResolver("codebuddy-intl"),
   minimax: (conn) => resolveMiniMaxModels(conn),
-  opencode: () => fetchOpencodeLiveModels(),
+  "inference-net": resolveInferenceNetModels,
+  ...Object.fromEntries(CONNECTION_MODEL_CATALOG_PROVIDERS.map(id => [id, resolveConnectionModelCatalog])),
+  ...Object.fromEntries(NANO_GPT_PROVIDERS.map((id) => [id, async (conn, kindFilter = []) => {
+    const proxyOptions = await resolveConnectionProxyConfig(conn.providerSpecificData || {});
+    const media = nanoGptMediaKinds(id).filter((kind) => kindFilter.includes(kind));
+    const catalogs = await Promise.all([
+      ...(kindFilter.includes("llm") || kindFilter.includes("imageToText") ? [resolveNanoGptModels(id, { proxyOptions })] : []),
+      ...media.map((kind) => resolveNanoGptMediaModels(id, kind, { proxyOptions }).catch(() => ({ models: [] }))),
+    ]);
+    return { models: catalogs.flatMap(({ models }) => models) };
+  }])),
+  ...Object.fromEntries(ALIBABA_CATALOG_PROVIDERS.filter((id) => id !== ALIBABA_STUDIO_PROVIDER).map((id) => [id, resolveAlibabaModels])),
+  openrouter: async () => ({
+    models: (await resolveOpenRouterCatalog()).map((model) => {
+      const contextWindow = readOpenRouterContextWindow(model);
+      return { ...model, capabilities: { ...model.capabilities, ...(contextWindow ? { contextWindow } : {}) } };
+    }),
+  }),
+  opencode: fetchOpencodeLiveModels,
+  cohere: async (conn) => resolveCohereModels(conn, {
+    proxyOptions: await resolveConnectionProxyConfig(conn.providerSpecificData || {}),
+  }),
+  pollinations: async (conn) => resolvePollinationsModels(conn, {
+    proxyOptions: await resolveConnectionProxyConfig(conn.providerSpecificData || {}),
+  }),
   kiro: async (conn) => {
     const result = await resolveKiroModels({
       accessToken: conn.accessToken,
@@ -326,11 +350,11 @@ function modelKind(model, background = false) {
   return MODEL_TYPE_TO_KIND[k] || LLM_KIND;
 }
 
-function reasoningMetadata(provider, model) {
-  const levels = getThinkingLevels(provider, model);
-  if (!levels) return {};
-  // ponytail: these are gateway-supported levels; add live per-model metadata when available.
+function reasoningMetadata(provider, model, caps, liveLevels) {
+  const levels = liveLevels ?? getThinkingLevels(provider, model, caps);
+  if (!Array.isArray(levels) || !levels.length) return {};
   return {
+    thinking_levels: levels,
     supported_reasoning_efforts: levels,
     supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })),
   };
@@ -376,7 +400,7 @@ async function fetchJson(url, headers, timeoutMs) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { method: "GET", headers, cache: "no-store", signal: controller.signal });
+    const response = await fetch(url, { method: "GET", headers, cache: "no-store", redirect: "error", signal: controller.signal });
     if (!response.ok) return null;
     return await response.json();
   } finally {
@@ -429,9 +453,7 @@ async function fetchCompatibleModels(connection) {
     headers.Authorization = `Bearer ${connection.apiKey}`;
   } else if (isAnthropicCompatibleProvider(connection.provider)) {
     if (url.endsWith("/messages/models")) {
-      url = url.slice(0, -9);
-    } else if (url.endsWith("/messages")) {
-      url = `${url.slice(0, -9)}/models`;
+      url = `${baseUrl.slice(0, -9)}/models`;
     }
     headers["x-api-key"] = connection.apiKey;
     headers["anthropic-version"] = "2023-06-01";
@@ -783,8 +805,9 @@ export async function buildModelsList(kindFilter, options = {}) {
       if (isProviderDisabled(outputAlias) || isProviderDisabled(staticAlias) || isProviderDisabled(providerId)) {
         continue;
       }
-      const providerModels = PROVIDER_MODELS[staticAlias] || [];
-      let enabledModels = conn?.providerSpecificData?.enabledModels;
+      const regionalStudio = studio && studio.region !== ALIBABA_STUDIO_DEFAULT_REGION;
+      const providerModels = regionalStudio ? [] : PROVIDER_MODELS[staticAlias] || [];
+      let enabledModels = nanoGptCatalog ? null : conn?.providerSpecificData?.enabledModels;
       if (providerId === "azure") {
         const pooledModels = connections.filter((connection) => connection.provider === providerId)
           .flatMap((connection) => getAzureDeploymentPool(connection.providerSpecificData));
@@ -802,8 +825,17 @@ export async function buildModelsList(kindFilter, options = {}) {
       );
       const staticNamesById = new Map(providerModels.map(({ id, name }) => [id, name]));
       const liveNamesById = new Map();
-      let liveModelKindById = new Map();
-      let liveById = new Map();
+      const liveModelKindById = new Map();
+      const liveById = new Map();
+      const catalogId = (id) => {
+        // These providers expose IDs containing their own upstream namespace.
+        if (nanoGptCatalog || providerId === "inference-net") return id;
+        const slash = id.indexOf("/");
+        if (slash < 0) return id;
+        const prefix = id.slice(0, slash);
+        return prefix === outputAlias || prefix === staticAlias || prefix === providerId ? id.slice(slash + 1) : id;
+      };
+      let livePricingById = new Map();
 
       // Compatible providers mirror the GUI list ("Add OpenAI-compatible models
       // manually or import them from the /models endpoint."): the connection's
@@ -832,58 +864,56 @@ export async function buildModelsList(kindFilter, options = {}) {
       // Runtime context windows reported by a compatible node itself (e.g. the window
       // LM Studio loaded). They beat the static table, which can only guess from the id.
       let liveContextById = new Map();
-      if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch) {
-        const account = selectCatalogAccount(connections.filter((c) =>
-          c.provider === providerId && c.apiKey && c.providerSpecificData?.baseUrl
-        ));
-        rawModelIds = await fetchCompatibleModelIds(account);
+      if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch && !guiOnly) {
+        const account = selectCatalogAccount(connections.filter((c) => c.provider === providerId && c.apiKey && c.providerSpecificData?.baseUrl));
+        const compatibleModels = await fetchCompatibleModels(account);
+        rawModelIds = compatibleModels.map((m) => m.id);
+        liveContextById = new Map(
+          compatibleModels
+            .filter((m) => Number.isFinite(m.contextLength))
+            .map((m) => [catalogId(m.id), m.contextLength])
+        );
+        livePricingById = new Map(compatibleModels.filter((m) => m.pricing).map((m) => [catalogId(m.id), m.pricing]));
+        for (const { id, name } of compatibleModels) if (name) liveNamesById.set(catalogId(id), name);
       }
 
       // Config-driven live catalog override (e.g. Kiro returns dynamic
       // -thinking/-agentic variants per account). On failure, fall back to
       // whatever rawModelIds already holds.
-      // The scheduler owns initial discovery and retries for active accounts.
-      const scheduled = globalThis.__routerModelSync && supportsLiveCatalog(conn);
+      const connectionCatalog = CONNECTION_MODEL_CATALOG_PROVIDERS.includes(providerId);
+      const scheduled = globalThis.__routerModelSync && conn && supportsSharedCatalog(conn);
       const liveResolver = scheduled ? null : LIVE_MODEL_RESOLVERS[providerId];
       const saved = savedModels[providerId];
-      if ((saved?.length || liveResolver) && !hasExplicitEnabledModels) {
+      const useLiveCatalog = !hasExplicitEnabledModels && !guiOnly && !(skipDynamicFetch &&
+        (providerId === "inference-net" || connectionCatalog || ALIBABA_CATALOG_PROVIDERS.includes(providerId)));
+      if (studio?.models || (saved?.length && useLiveCatalog) || (liveResolver && (providerId === "openrouter" || useLiveCatalog))) {
         try {
-          const live = saved?.length ? { models: saved } : await liveResolver(conn);
-          if (live?.models?.length) {
-            rawModelIds = live.models.map((m) => m.id);
-            liveModelKindById = new Map(
-              live.models
-                .filter((m) => m?.id)
-                .map((m) => {
-                  // Live catalogs often omit `type`. Keep a known non-LLM
-                  // static classification (e.g. oc/jev-1.13-free is
-                  // systemone-only) instead of treating every live id as chat.
-                  const staticKind = staticModelKindById.get(m.id);
-                  return [m.id, staticKind && staticKind !== LLM_KIND ? staticKind : modelKind(m)];
-                })
-            );
-            liveById = new Map(live.models.map((m) => [m.id, m]));
+          const openRouterRerank = providerId === "openrouter" && kindFilter.includes("rerank") && !skipDynamicFetch;
+          const live = studio || (openRouterRerank ? { models: await resolveOpenRouterRerankModels() }
+            : saved?.length ? { models: saved }
+            : await (nanoGptCatalog ? liveResolver(conn, kindFilter) : liveResolver(conn)));
+          if (Array.isArray(live?.models) && (live.models.length || providerId === "cohere" || providerId === "pollinations")) {
+            const liveRows = live.models.filter((m) => typeof m?.id === "string" && m.id.trim());
+            if (openRouterRerank) rawModelIds = [...rawModelIds, ...liveRows.map(model => model.id)];
+            else if (providerId !== "openrouter") rawModelIds = liveRows.map((m) => m.id);
+            for (const row of liveRows) {
+              const id = catalogId(row.id);
+              if (openRouterRerank || providerId !== "openrouter") {
+                // A live row without type metadata cannot reclassify a dedicated endpoint.
+                const registeredKind = staticModelKindById.get(id);
+                liveModelKindById.set(id, registeredKind && registeredKind !== LLM_KIND ? registeredKind : modelKind(row, background));
+              }
+              liveById.set(id, row);
+              if (row.pricing) livePricingById.set(id, row.pricing);
+              if (row.name && row.name !== row.id) liveNamesById.set(id, row.name);
+            }
           }
         } catch (err) {
           console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
         }
       }
 
-      // Inference.net uses its own provider ID as a real upstream namespace (Schematron).
-      const modelIds = nanoGptCatalog || providerId === "inference-net" ? rawModelIds : rawModelIds
-        .map((modelId) => {
-          if (modelId.startsWith(`${outputAlias}/`)) {
-            return modelId.slice(outputAlias.length + 1);
-          }
-          if (modelId.startsWith(`${staticAlias}/`)) {
-            return modelId.slice(staticAlias.length + 1);
-          }
-          if (modelId.startsWith(`${providerId}/`)) {
-            return modelId.slice(providerId.length + 1);
-          }
-          return modelId;
-        })
-        .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
+      const modelIds = rawModelIds.filter((id) => typeof id === "string" && id.trim()).map(catalogId);
 
       const idInCatalog = (id) => {
         if (!studio) return id;
@@ -1002,20 +1032,16 @@ export async function buildModelsList(kindFilter, options = {}) {
         const liveModel = liveById.get(modelId);
         const liveCaps = Array.isArray(liveModel?.capabilities) ? null : liveModel?.capabilities;
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
-        let staticCaps = null;
-        if (!liveCaps && !serviceCaps && kind === LLM_KIND) {
-          staticCaps = getCapabilitiesForModel(providerId, modelId, catalogProvider);
-        }
-        const caps = liveCaps || serviceCaps || staticCaps;
-        if (caps) {
-          model.capabilities = liveModel && kind === LLM_KIND ? {
-            ...caps,
-            ...(Number.isFinite(liveModel.contextLength) && { contextWindow: liveModel.contextLength }),
-            ...(Number.isFinite(liveModel.maxOutputTokens) && { maxOutput: liveModel.maxOutputTokens }),
-            ...(typeof liveModel.isVL === "boolean" && { vision: liveModel.isVL }),
-            ...(typeof liveModel.isReasoning === "boolean" && { reasoning: liveModel.isReasoning }),
-          } : caps;
-        }
+        const staticCaps = kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider)
+          : kind === "systemone" ? providerModels.find(entry => entry.id === modelId)?.capabilities : null;
+        const caps = liveCaps && staticCaps ? { ...staticCaps, ...liveCaps } : liveCaps || serviceCaps || staticCaps;
+        if (caps) model.capabilities = liveModel && kind === LLM_KIND ? {
+          ...caps,
+          ...(Number.isFinite(liveModel.contextLength) && { contextWindow: liveModel.contextLength }),
+          ...(Number.isFinite(liveModel.maxOutputTokens) && { maxOutput: liveModel.maxOutputTokens }),
+          ...(typeof liveModel.isVL === "boolean" && { vision: liveModel.isVL }),
+          ...(typeof liveModel.isReasoning === "boolean" && { reasoning: liveModel.isReasoning }),
+        } : caps;
         // Token limits under the snake_case names the OpenAI/OpenRouter
         // convention uses. `capabilities.contextWindow` is camelCase and nested,
         // so clients matching context_length find nothing, fall back to guessing
@@ -1024,23 +1050,19 @@ export async function buildModelsList(kindFilter, options = {}) {
         // Emitted at top level because not every client recurses into nested
         // objects; the camelCase `capabilities` block stays for compatibility.
         if (kind === LLM_KIND || allowAsLlm) {
-          let contextWindow = model.capabilities?.contextWindow;
-          let maxOutput = model.capabilities?.maxOutput;
-          // Live-catalog and service-kind capabilities are usually partial
-          // (often just { tools: true }), so fill the gaps from the static
-          // table rather than emitting null and leaving clients to guess.
-          if ((!Number.isFinite(contextWindow) || !Number.isFinite(maxOutput)) && !staticCaps) {
-            staticCaps = getCapabilitiesForModel(providerId, modelId, catalogProvider);
-            if (!Number.isFinite(contextWindow)) contextWindow = staticCaps.contextWindow;
-            if (!Number.isFinite(maxOutput)) maxOutput = staticCaps.maxOutput;
-          }
+          const liveContext = customContextById.get(modelId) ?? liveContextById.get(modelId);
+          if (Number.isFinite(liveContext)) model.capabilities = { ...model.capabilities, contextWindow: liveContext };
+          model.capabilities = { ...model.capabilities,
+            compaction: modelCompaction(providerId, modelId, compactionOverrides, conn?.providerSpecificData?.apiType),
+            videoRead: modelVideoRead(providerId, modelId, hostedVideo) };
+          const limits = model.capabilities;
+          const fallback = staticCaps || ((!Number.isFinite(limits.contextWindow) || !Number.isFinite(limits.maxOutput))
+            ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
+          const contextWindow = Number.isFinite(limits.contextWindow) ? limits.contextWindow : fallback?.contextWindow;
+          const maxOutput = Number.isFinite(limits.maxOutput) ? limits.maxOutput : fallback?.maxOutput;
           if (Number.isFinite(contextWindow)) model.context_length = contextWindow;
           if (Number.isFinite(maxOutput)) model.max_completion_tokens = maxOutput;
-          // Selectable reasoning levels (the set the dashboard picker shows) so clients
-          // can build their effort selector from the gateway instead of keeping a
-          // per-model table. Omitted when the model has no reasoning.
-          const thinkingLevels = getThinkingLevels(providerId, modelId, staticCaps);
-          if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) model.thinking_levels = thinkingLevels;
+          Object.assign(model, reasoningMetadata(providerId, modelId, limits, liveModel?.thinking_levels));
         }
         models.push(model);
       }
