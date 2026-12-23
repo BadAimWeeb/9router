@@ -1,4 +1,4 @@
-# Unreleased (fork)
+# v0.6.6-beta.1 (2026-12-23)
 
 - Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.
 - Offer optional MCP processing tools and native omp media discovery. Support per-model context compaction, quota reporting, and on-demand usage refresh in the omp and Pi integrations.
