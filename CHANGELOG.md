@@ -1,3 +1,7 @@
+# Unreleased (fork)
+
+- Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.
+
 # v0.6.6-beta.1 (2026-12-23)
 
 - Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.

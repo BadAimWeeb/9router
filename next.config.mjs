@@ -96,6 +96,7 @@ const nextConfig = {
         source: "/responses",
         destination: "/api/v1/responses"
       },
+      { source: "/realtime/sd", destination: "/api/v1/skydive" },
       {
         source: "/systemone",
         destination: "/api/v1/systemone"
