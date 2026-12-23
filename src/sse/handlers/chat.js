@@ -377,6 +377,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       credentials: refreshedCredentials,
       log,
       clientRawRequest,
+      videoSignal: usesVideoRead(body) ? request.signal : undefined,
       connectionId: credentials.connectionId,
       userAgent,
       apiKey,
@@ -422,6 +423,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     });
 
     if (result.success) return result.response;
+    if (request?.signal?.aborted && usesVideoRead(body)) return result.response;
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling

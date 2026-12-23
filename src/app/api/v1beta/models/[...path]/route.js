@@ -12,11 +12,21 @@ import { initTranslators } from "open-sse/translator/index.js";
 import { extractClientApiKey, getKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
 import { extractUsage } from "open-sse/utils/usageTracking.js";
+import { modelVideoRead } from "open-sse/providers/videoRead.js";
+import { getModelInfo } from "@/sse/services/model.js";
+import { getModelInfoCore } from "open-sse/services/model.js";
+import { handleGeminiAstraVideo } from "@/sse/handlers/geminiAstraVideo.js";
 
 let initialized = false;
 const GEMINI_NATIVE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 // Gemini model id charset (matches sanitizeGeminiFunctionName); blocks path traversal in upstream URL.
 const GEMINI_NATIVE_MODEL_PATTERN = /^[a-zA-Z0-9_.:-]+$/;
+const MAX_GEMINI_INLINE_VIDEO_BYTES = 32 * 1024 * 1024;
+const GEMINI_VIDEO_TYPES = new Set([
+  "video/mp4", "video/mpeg", "video/mov", "video/quicktime", "video/avi", "video/x-msvideo",
+  "video/x-flv", "video/mpg", "video/webm", "video/wmv", "video/x-ms-wmv", "video/3gpp",
+]);
+const BASE64_VIDEO_DATA = /^[A-Za-z0-9+/]+={0,2}(?![\s\S])/;
 
 /**
  * Initialize translators once
@@ -87,14 +97,26 @@ export async function POST(request, { params }) {
 
     const body = await request.json();
 
+    const video = inspectGeminiVideo(body);
+    if (video?.error) return Response.json({ error: { code: video.status, message: video.error } }, { status: video.status });
+    const stream = action === ":streamGenerateContent";
+    const modelId = normalizeGeminiNativeModel(model);
+    const geminiNative = (model.startsWith("gemini/") || (!model.includes("/") && modelId.startsWith("gemini-"))) &&
+      /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(modelId);
+    if (!geminiNative) {
+      const target = await (video ? getModelInfo : getModelInfoCore)(model);
+      if (modelVideoRead(target.provider, target.model)) {
+        return await handleGeminiAstraVideo(request, body, model, target, video?.parts ?? [], stream);
+      }
+    }
+    if (video) {
+      if (geminiNative) return await forwardGeminiNativeRequest(request, body, model, action);
+      return Response.json({ error: { code: 400, message: "Native inline video requires a Gemini API model or supported Astra route." } }, { status: 400 });
+    }
+
     if (isGeminiNativeTtsRequest(model, body)) {
       return await forwardGeminiNativeRequest(request, body, model, action);
     }
-
-    // Streaming is determined by URL action suffix:
-    //   :streamGenerateContent => stream: true  (SSE)
-    //   :generateContent       => stream: false (plain JSON)
-    const stream = action === ":streamGenerateContent";
 
     // Convert Gemini request format to OpenAI/internal format
     const convertedBody = convertGeminiToInternal(body, model, stream);
@@ -124,6 +146,39 @@ export async function POST(request, { params }) {
       { status: 500 }
     );
   }
+}
+
+function inspectGeminiVideo(body) {
+  let bytes = 0;
+  const parts = [];
+  let fileReference = false;
+  let videoReference = false;
+  const isVideo = type => typeof type === "string" && /^video\//i.test(type);
+  if (!Array.isArray(body?.contents)) return null;
+  for (const content of body.contents) {
+    if (!Array.isArray(content?.parts)) continue;
+    for (const part of content.parts) {
+      const file = part?.fileData ?? part?.file_data;
+      fileReference ||= file != null;
+      videoReference ||= isVideo(file?.mimeType ?? file?.mime_type) || (file != null && (part.videoMetadata != null || part.video_metadata != null));
+      const inline = part?.inlineData ?? part?.inline_data;
+      const type = inline?.mimeType ?? inline?.mime_type;
+      if (!isVideo(type)) continue;
+      if (!GEMINI_VIDEO_TYPES.has(type.toLowerCase())) return { status: 400, error: "Unsupported Gemini inline video MIME type." };
+      const data = inline.data;
+      if (typeof data !== "string" || !data.length || data.length % 4 !== 0) {
+        return { status: 400, error: "Gemini inline video requires base64 data." };
+      }
+      bytes += data.length * 3 / 4 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+      if (bytes > MAX_GEMINI_INLINE_VIDEO_BYTES) return { status: 413, error: "Gemini inline video exceeds the 32 MiB request limit." };
+      if (!BASE64_VIDEO_DATA.test(data)) return { status: 400, error: "Gemini inline video requires base64 data." };
+      parts.push(part);
+    }
+  }
+  if (videoReference || (bytes && fileReference)) {
+    return { status: 400, error: "Send Gemini video as inlineData. File and URL references are not supported for native video requests." };
+  }
+  return parts.length ? { parts } : null;
 }
 
 function normalizeGeminiNativeModel(model) {
@@ -292,6 +347,7 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
           ...authHeaders,
         },
         body: bodyText,
+        redirect: "error",
         signal: attemptController.signal,
       });
     } catch (error) {
@@ -333,8 +389,8 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
       await clearAccountError(credentials.connectionId, credentials, modelId);
       let responseBody = upstreamResponse.body;
       if (access?.meteredKey && responseBody) {
-        // Native audio bypasses chat. Forward bytes unchanged and retain only
-        // the trailing usage metadata, never a second copy of the audio body.
+        // Native media bypasses chat. Forward bytes unchanged and retain only
+        // trailing usage metadata, never a second copy of the response body.
         const decoder = new TextDecoder();
         let tail = "";
         responseBody = responseBody.pipeThrough(new TransformStream({

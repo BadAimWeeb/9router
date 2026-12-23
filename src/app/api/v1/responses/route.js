@@ -3,6 +3,7 @@ import { maybeCreateAsyncResponse } from "@/sse/handlers/asyncResponses.js";
 import { asyncError } from "@/sse/services/asyncProvider.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import { usesVideoRead } from "open-sse/translator/schema/videoRead.js";
+import { handleHostedVideo, usesHostedVideo } from "@/sse/handlers/hostedVideo.js";
 
 let initialized = false;
 
@@ -34,6 +35,10 @@ export async function POST(request) {
     return asyncError(400, "Invalid JSON body.");
   }
   if (body === null || typeof body !== "object" || Array.isArray(body)) return asyncError(400, "Expected a JSON object.");
+  if (usesHostedVideo(body)) {
+    await ensureInitialized();
+    return handleHostedVideo(request, body, handleChat);
+  }
   const nativeResponse = usesVideoRead(body) ? null : await maybeCreateAsyncResponse(request, body);
   if (nativeResponse) return nativeResponse;
   await ensureInitialized();

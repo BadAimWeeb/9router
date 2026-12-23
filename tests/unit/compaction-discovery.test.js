@@ -172,3 +172,13 @@ it("rewrites discovery and native inference to the existing v1 endpoints", async
     expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe(`/api/v1/${target}`);
   }
 });
+
+it("rewrites the Antigravity client model to the pinned Astra endpoint", async () => {
+  const { default: nextConfig } = await import("../../next.config.mjs");
+  const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server");
+  const clientModel = "gemini-3.1-flash-lite:streamGenerateContent";
+  const response = await unstable_getResponseFromNextConfig({ nextConfig,
+    url: `http://localhost/gemini-astra/cx/gpt-6.3-astra/v1beta/models/${clientModel}?alt=sse` });
+  expect(new URL(response.headers.get("x-middleware-rewrite")).pathname)
+    .toBe(`/api/v1beta/astra/cx/gpt-6.3-astra/models/${clientModel}`);
+});

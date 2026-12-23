@@ -110,6 +110,10 @@ const nextConfig = {
         source: "/v1beta",
         destination: "/api/v1beta"
       },
+      {
+        source: "/gemini-astra/:provider/:model/v1beta/models/:clientModel",
+        destination: "/api/v1beta/astra/:provider/:model/models/:clientModel",
+      },
       // omp's native discovery probes /models under the same base as its runners.
       { source: "/v1/omp-media/v1/models", destination: "/api/v1/models/omp-media" },
       ...["audio/speech", "audio/transcriptions", "images/generations", "images/edits"].map(endpoint => ({
