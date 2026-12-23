@@ -465,6 +465,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     onActivity: pending?.touch,
     log, provider, model, reqTag
   });
+  const upstreamSignal = videoSignal ? AbortSignal.any([streamController.signal, videoSignal]) : streamController.signal;
 
   const proxyOptions = {
     connectionProxyEnabled: credentials?.providerSpecificData?.connectionProxyEnabled === true,
@@ -521,7 +522,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
       ...(reasoning?.codex && { reasoningScope: reasoning }),
       ...(claudeBinding && { claudeBinding }),
       clientTool,
-      signal: streamController.signal,
+      signal: upstreamSignal,
       log,
       proxyOptions,
       providerOverrides,
@@ -594,7 +595,7 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
             ...(reasoning?.codex && { reasoningScope: reasoning }),
             ...(claudeBinding && { claudeBinding }),
             clientTool,
-            signal: streamController.signal,
+            signal: upstreamSignal,
             log,
             proxyOptions,
             providerOverrides,

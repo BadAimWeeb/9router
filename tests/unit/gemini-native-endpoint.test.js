@@ -56,6 +56,12 @@ function audioBody() {
   };
 }
 
+const videoBody = (part = { inlineData: { mimeType: "video/mp4", data: "AAEC" }, videoMetadata: { fps: 2 } }) => ({
+  contents: [{ role: "user", parts: [part, { text: "Describe this clip." }] }],
+  generationConfig: { temperature: 0.1 },
+  tools: [{ functionDeclarations: [{ name: "report_scene", description: "Save a scene description" }] }],
+});
+
 describe("Gemini native v1beta endpoint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -107,6 +113,53 @@ describe("Gemini native v1beta endpoint", () => {
     expect(JSON.parse(options.body)).toEqual(body);
     expect(options.headers["x-goog-api-key"]).toBe("real-gemini-key");
     expect(options.headers.Authorization).toBeUndefined();
+  });
+
+  it.each(["gemini-2.5-flash:generateContent", "gemini/gemini-2.5-flash:streamGenerateContent?alt=sse"])(
+    "preserves native video, sampling options and tool declarations for %s", async path => {
+      const stream = path.includes("streamGenerateContent");
+      const mime = stream ? "text/event-stream" : "application/json";
+      const reply = stream ? 'data: {"candidates":[{"content":{"parts":[{"text":"blue"}]}}]}\n\n' : '{"candidates":[{"content":{"parts":[{"text":"blue"}]}}]}';
+      global.fetch.mockResolvedValueOnce(new Response(reply, { headers: { "Content-Type": mime } }));
+      const body = videoBody();
+      const query = stream ? "&" : "?";
+      const response = await POST(makeGeminiRequest(`${path}${query}key=client-query-key`, body, {
+        Authorization: "", "x-goog-api-key": "client-header-key",
+      }), { params: { path: path.split("?", 1)[0].split("/") } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe(mime);
+      expect(await response.text()).toBe(reply);
+      expect(mocks.isValidApiKey).toHaveBeenCalledWith("client-header-key");
+      expect(mocks.handleChat).not.toHaveBeenCalled();
+      const [[upstream, options]] = global.fetch.mock.calls;
+      expect(upstream).toBe(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}`);
+      expect(options.headers["x-goog-api-key"]).toBe("real-gemini-key");
+      expect(options.redirect).toBe("error");
+      expect(JSON.parse(options.body)).toEqual(body);
+    },
+  );
+
+  it.each([
+    ["gemini-2.5-flash", { inlineData: { mimeType: "video/mp4", data: "!!!!" } }, /base64/],
+    ["gemini-2.5-flash", { inlineData: { mimeType: "video/unsupported", data: "AAEC" } }, /MIME type/],
+    ["gemini-2.5-flash", { fileData: { mimeType: "video/mp4", fileUri: "https://example.test/clip.mp4" } }, /inlineData/],
+    ["antigravity/gemini-2.5-flash", { inlineData: { mimeType: "video/mp4", data: "AAEC" } }, /Gemini API model/],
+  ])("rejects unsupported video input for %s instead of discarding it", async (id, part, error) => {
+    const path = `${id}:generateContent`;
+    const response = await POST(makeGeminiRequest(path, videoBody(part)), { params: { path: path.split("/") } });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toMatch(error);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(mocks.handleChat).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid router key before forwarding video", async () => {
+    mocks.isValidApiKey.mockResolvedValueOnce(false);
+    const path = "gemini-2.5-flash:generateContent";
+    const response = await POST(makeGeminiRequest(path, videoBody()), { params: { path: [path] } });
+    expect(response.status).toBe(401);
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("accepts Google-style client keys without forwarding them upstream", async () => {

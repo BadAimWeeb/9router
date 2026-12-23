@@ -8,6 +8,7 @@ export const VIDEO_READ = Object.freeze({
   METADATA_OUTPUT: "video_metadata_call_output",
   READ_OUTPUT: "video_read_call_output",
   CLIENT: "client",
+  SERVER: "server",
 });
 
 const INPUT_TYPES = new Set([

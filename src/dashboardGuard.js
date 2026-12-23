@@ -39,7 +39,7 @@ const PUBLIC_API_PATHS = [
 // Keep root-level rewrites here too: middleware runs before Next.js rewrites.
 // /api/quota is a dashboard journey but also accepts 9Router API keys (its
 // route handler picks output mode per the key's quotaAccess setting).
-const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses", "/api/quota"];
+const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses", "/api/quota", "/gemini-astra"];
 
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [

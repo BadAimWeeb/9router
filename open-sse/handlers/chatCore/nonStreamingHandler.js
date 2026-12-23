@@ -295,7 +295,9 @@ async function readNonStreamingResponse({ providerResponse, provider, model, sou
       costSource: usage?.cost_source,
     });
     const nativeIterations = isClaudeMessageResponse && Array.isArray(costedUsage.iterations);
-    translatedResponse.usage = filterUsageForFormat(nativeIterations ? costedUsage : addBufferToUsage(costedUsage), sourceFormat);
+    // Hosted orchestration sums these rounds; the generic client buffer is not billable usage.
+    const nativeVideo = isResponsesResponse && usesVideoRead(body);
+    translatedResponse.usage = filterUsageForFormat(nativeIterations || nativeVideo ? costedUsage : addBufferToUsage(costedUsage), sourceFormat);
   }
 
   // Strip reasoning_content only when content is non-empty.

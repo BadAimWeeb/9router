@@ -32,6 +32,7 @@ import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCap
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { modelCompaction } from "open-sse/providers/compaction.js";
 import { modelVideoRead } from "open-sse/providers/videoRead.js";
+import { hostedVideoAvailable } from "@/sse/handlers/hostedVideo.js";
 import { getSettings } from "@/lib/db/repos/settingsRepo.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
@@ -562,6 +563,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   // cross-instance recursive loops.
   const skipDynamicFetch = options.skipDynamicFetch === true;
   const includeKind = options.includeKind === true;
+  const hostedVideo = kindFilter.includes(LLM_KIND) && hostedVideoAvailable();
   let connections = [];
   try {
     connections = await getProviderConnections();
@@ -730,7 +732,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           owned_by: alias,
           ...listingName(displayNames[`${providerId}/${model.id}`] || displayNames[`${alias}/${model.id}`] || model.name),
           capabilities: { ...(modelKind(model) === "systemone" && model.capabilities || getCapabilitiesForModel(alias, model.id)),
-            ...(kind === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides), videoRead: modelVideoRead(providerId, model.id) }) },
+            ...(kind === LLM_KIND && { compaction: modelCompaction(providerId, model.id, compactionOverrides), videoRead: modelVideoRead(providerId, model.id, hostedVideo) }) },
           ...(modelKind(model) === LLM_KIND ? reasoningMetadata(providerId, model.id) : {}),
           ...(pricing ? { pricing } : {}),
         });
