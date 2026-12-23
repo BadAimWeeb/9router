@@ -1,5 +1,7 @@
 # Unreleased (fork)
 
+- Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.
+
 - Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.
 - Offer optional MCP processing tools and native omp media discovery. Support per-model context compaction, quota reporting, and on-demand usage refresh in the omp and Pi integrations.
 - Add per-key budgets and ordered quota templates, permission-scoped upstream quota views, and explicit opt-in to temporary prompt retention. Remove Google Analytics.

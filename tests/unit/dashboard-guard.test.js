@@ -232,6 +232,15 @@ describe("dashboard guard public LLM API access", () => {
     expect(mocks.validateApiKey).toHaveBeenCalledWith("sk-agy");
   });
 
+  it("requires a valid gateway key for remote native Skydive signaling", async () => {
+    const path = "/realtime/sd";
+    const headers = { host: "router.example.com" };
+    expect((await proxy(request(path, headers))).status).toBe(401);
+    mocks.validateApiKey.mockResolvedValueOnce(true);
+    expect(await proxy(request(path, { ...headers, authorization: "Bearer sk-valid" }))).toBe(mocks.nextResponse);
+    expect(mocks.validateApiKey).toHaveBeenCalledWith("sk-valid");
+  });
+
   it("allows remote beta public LLM API with valid Google key query parameter", async () => {
     mocks.validateApiKey.mockResolvedValue(true);
 

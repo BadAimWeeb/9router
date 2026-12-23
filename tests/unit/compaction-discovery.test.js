@@ -182,3 +182,10 @@ it("rewrites the Antigravity client model to the pinned Astra endpoint", async (
   expect(new URL(response.headers.get("x-middleware-rewrite")).pathname)
     .toBe(`/api/v1beta/astra/cx/gpt-6.3-astra/models/${clientModel}`);
 });
+
+it.each(["/v1/skydive", "/realtime/sd"])("rewrites %s to the signaling handler", async pathname => {
+  const { default: nextConfig } = await import("../../next.config.mjs");
+  const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server");
+  const response = await unstable_getResponseFromNextConfig({ nextConfig, url: `http://localhost${pathname}` });
+  expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe("/api/v1/skydive");
+});
