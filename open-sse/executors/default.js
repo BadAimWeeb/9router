@@ -12,6 +12,7 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { getGeminiLongDecodeHops, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { ALIBABA_STUDIO_PROVIDER, getAlibabaStudioEndpoints } from "../config/alibabaStudio.js";
 import { claudeTlsFetch, isClaudeTlsReady, isClaudeTlsCertError, disableClaudeTls } from "../services/claudeTlsClient.js";
 
 // wreq-js drives the proxy tunnel itself, so proxyAwareFetch hands it the resolved proxy URL.
@@ -173,6 +174,12 @@ export class DefaultExecutor extends BaseExecutor {
           ...existingKwargs,
           force_nonempty_content: true,
         };
+      }
+      if (this.provider === "anthropic" && (transformed.temperature !== undefined || transformed.top_p !== undefined || transformed.top_k !== undefined)) {
+        if (transformed === body) transformed = { ...body };
+        delete transformed.temperature;
+        delete transformed.top_p;
+        delete transformed.top_k;
       }
       // Sail Chat requires the new name; native Messages still needs max_tokens.
       if (this.provider === "sail" && (credentials?.runtimeTransport?.format ?? this.config.format) === "openai" && transformed.max_tokens !== undefined) {

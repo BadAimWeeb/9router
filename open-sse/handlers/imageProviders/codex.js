@@ -280,7 +280,7 @@ async function parseStream(response, log, callbacks = {}) {
 }
 
 // SSE Response that pipes codex progress + partial + done events to client
-function buildSseResponse(providerResponse, log, onSuccess) {
+function buildSseResponse(providerResponse, log, onSuccess, onUsage, onComplete) {
   const stream = new ReadableStream({
     async start(controller) {
       const enc = new TextEncoder();
@@ -292,16 +292,18 @@ function buildSseResponse(providerResponse, log, onSuccess) {
           onProgress: (info) => send("progress", info),
           onPartialImage: (info) => send("partial_image", info),
         });
-        if (usage && onUsage) await onUsage(usage.tokens);
+        const tokens = usage?.reported.estimated === true ? undefined : usage?.tokens;
         if (!b64) {
-          if (onComplete) await onComplete(false);
+          if (tokens) await onUsage?.(tokens);
+          await onComplete?.(false);
           send("error", { message: upstreamError || "Codex completed without an image. No upstream image result was provided." });
         } else {
-          await onSuccess?.(usage?.tokens);
+          await onSuccess?.(tokens);
+          await onComplete?.(true);
           send("done", imageResult(nowSec(), [{ b64_json: b64 }], usage));
         }
       } catch (err) {
-        if (onComplete) await onComplete(false);
+        await onComplete?.(false);
         send("error", {
           message: err?.message || "Stream failed",
           ...(err?.code ? { code: err.code } : {}),
@@ -388,7 +390,7 @@ export default {
     return { ...requestBody, model: CODEX_IMAGES_FALLBACK_MAIN_MODEL };
   },
   // Custom: codex parses SSE → either pipe to client or collect b64
-  async parseResponse(response, { log, streamToClient, onRequestSuccess, requestBody }) {
+  async parseResponse(response, { log, streamToClient, onRequestSuccess, onUsage, onRequestComplete, requestBody }) {
     if (requestBody?.prompt && !requestBody?.input) {
       let payload;
       try {
@@ -396,10 +398,10 @@ export default {
       } catch {
         throw new Error("Codex Images API returned invalid JSON.");
       }
-      const usage = readImageUsage(payload.usage);
-      if (usage && onUsage) await onUsage(usage.tokens);
+      const usage = readImageUsage(payload?.usage);
       const data = Array.isArray(payload?.data) ? payload.data : [];
       if (!data.some((item) => item?.b64_json || item?.url)) {
+        if (usage && usage.reported.estimated !== true) await onUsage?.(usage.tokens);
         const error = payload?.error || {};
         const err = new Error(error.message || "Codex Images API returned no image.");
         for (const key of ["code", "type", "param"]) {
@@ -409,18 +411,19 @@ export default {
       }
       const result = imageResult(payload.created || nowSec(), data, usage);
       if (streamToClient) {
-        await onRequestSuccess?.(usage?.tokens);
+        await onRequestSuccess?.(usage?.reported.estimated === true ? undefined : usage?.tokens);
+        await onRequestComplete?.(true);
         return { sseResponse: nativeImageSseResponse(result) };
       }
       return result;
     }
 
     if (streamToClient) {
-      return { sseResponse: buildSseResponse(response, log, onRequestSuccess) };
+      return { sseResponse: buildSseResponse(response, log, onRequestSuccess, onUsage, onRequestComplete) };
     }
     const { imageB64: b64, usage, error: upstreamError } = await parseStream(response, log);
-    if (usage && onUsage) await onUsage(usage.tokens);
     if (!b64) {
+      if (usage && usage.reported.estimated !== true) await onUsage?.(usage.tokens);
       throw new Error(upstreamError || "Codex completed without an image. No upstream image result was provided.");
     }
     return imageResult(nowSec(), [{ b64_json: b64 }], usage);

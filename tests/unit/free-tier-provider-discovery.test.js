@@ -18,7 +18,8 @@ vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: vi.fn(async () => 
 vi.mock("@/lib/network/connectionProxy", () => ({ resolveConnectionProxyConfig: mocks.proxy }));
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: mocks.fetch }));
 
-import { GET, clearProviderModelListCache } from "../../src/app/api/providers/[id]/models/route.js";
+import { GET } from "../../src/app/api/providers/[id]/models/route.js";
+import { clearProviderModelListCache } from "../../src/lib/modelCatalog/discovery.js";
 import { buildModelsList } from "../../src/app/api/v1/models/route.js";
 import { clearCohereCatalog } from "../../open-sse/services/cohereModels.js";
 import { clearPollinationsCatalog } from "../../open-sse/services/pollinationsModels.js";

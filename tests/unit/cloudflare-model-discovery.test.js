@@ -17,7 +17,8 @@ vi.mock("@/lib/network/connectionProxy", () => ({
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
   proxyAwareFetch: mocks.fetch
 }));
-import { clearProviderModelListCache, GET } from "../../src/app/api/providers/[id]/models/route.js";
+import { GET } from "../../src/app/api/providers/[id]/models/route.js";
+import { clearProviderModelListCache } from "../../src/lib/modelCatalog/discovery.js";
 const connection = {
   id: "fixture",
   provider: "cloudflare-ai",
@@ -108,6 +109,16 @@ describe("Cloudflare model discovery", () => {
     expect((await (await run()).json()).models).toHaveLength(1);
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
+  it("does not reuse a catalog from another Cloudflare account", async () => {
+    mocks.fetch.mockImplementation(async (url) => Response.json({ result: [{
+      name: String(url).includes("/fixture-account/") ? "@cf/meta/llama-3.3-70b-instruct" : "@cf/other/chat",
+    }] }));
+
+    expect((await (await run()).json()).models.map(({ id }) => id)).toEqual(["@cf/meta/llama-3.3-70b-instruct"]);
+    mocks.connection.mockResolvedValue({ ...connection, id: "second", providerSpecificData: { accountId: "other" } });
+    const response = await GET(new Request("https://router.fixture/api/providers/second/models"), { params: Promise.resolve({ id: "second" }) });
+    expect((await response.json()).models.map(({ id }) => id)).toEqual(["@cf/other/chat"]);
+  });
   it("coalesces concurrent model-list requests", async () => {
     let resolve;
     mocks.fetch.mockReturnValue(new Promise(done => { resolve = done; }));
@@ -126,17 +137,13 @@ describe("Cloudflare model discovery", () => {
       provider: "deepseek",
       providerSpecificData: {},
     });
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+    mocks.fetch.mockResolvedValue(Response.json({
       data: [{ id: "deepseek-chat" }]
     }));
 
-    try {
-      expect((await (await run()).json()).models).toHaveLength(1);
-      expect((await (await run()).json()).models).toHaveLength(1);
-      expect(fetch).toHaveBeenCalledTimes(1);
-    } finally {
-      fetch.mockRestore();
-    }
+    expect((await (await run()).json()).models).toHaveLength(1);
+    expect((await (await run()).json()).models).toHaveLength(1);
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
   it("falls back when an HTTP 200 carries API errors", async () => {
     mocks.fetch.mockResolvedValue(Response.json({

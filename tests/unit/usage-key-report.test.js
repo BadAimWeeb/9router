@@ -20,16 +20,16 @@ db.exec(`
   INSERT INTO apiKeys VALUES ('a','Team','secret-key-one','1'), ('b','Team','secret-key-two','2'), ('c','Idle','unused','3');
   CREATE TABLE usageHistory(id INTEGER PRIMARY KEY, apiKey TEXT, timestamp TEXT, model TEXT,
     provider TEXT, connectionId TEXT, endpoint TEXT, promptTokens INTEGER, completionTokens INTEGER,
-    cost REAL, tokens TEXT, status TEXT);
+    cost REAL, tokens TEXT, status TEXT, meta TEXT);
 `);
 const now = new Date().toISOString();
 const insert = db.prepare(`INSERT INTO usageHistory VALUES
-  (NULL, ?, ?, ?, 'provider', 'conn', '/chat', 10, 2, 0.25, '{"prompt_tokens":10,"completion_tokens":2}', 'ok')`);
-insert.run("secret-key-one", now, "first");
-insert.run("secret-key-one", now, "second");
-insert.run("secret-key-one", "2000-01-01T00:00:00.000Z", "old");
-insert.run("secret-key-two", now, "other");
-insert.run(null, now, "local");
+  (NULL, ?, ?, ?, 'provider', 'conn', '/chat', 10, 2, 0.25, '{"prompt_tokens":10,"completion_tokens":2}', 'ok', ?)`);
+insert.run("secret-key-one", now, "first", '{"requestId":"first-request","costSource":"upstream"}');
+insert.run("secret-key-one", now, "second", null);
+insert.run("secret-key-one", "2000-01-01T00:00:00.000Z", "old", null);
+insert.run("secret-key-two", now, "other", '{"requestId":"other-request","costSource":"upstream"}');
+insert.run(null, now, "local", null);
 
 const request = (query) => new Request("http://localhost/?" + query);
 
@@ -52,7 +52,9 @@ it.each(["today", "24h", "7d", "30d", "60d", "all"])("scopes summary and stats f
   expect(data.totalRequests).toBe(period === "all" ? 3 : 2);
   expect(data.totalCost).toBe(summary.keys[0].cost);
   expect(data.last10Minutes.reduce((n, row) => n + row.requests, 0)).toBe(2);
-  expect(data.recentRequests.length).toBeGreaterThan(0);
+  expect(data.recentRequests).toContainEqual(expect.objectContaining({ requestId: "first-request", endpoint: "/chat" }));
+  expect(data.byModel["first (provider)"]).toMatchObject({ cost: 0.25, costLabel: "billed" });
+  expect(data.byModel["second (provider)"]).toMatchObject({ cost: 0.25, costLabel: "estimated" });
   expect(JSON.stringify(data)).not.toMatch(/secret-key|other|local/);
 });
 

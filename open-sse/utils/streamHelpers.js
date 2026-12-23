@@ -32,7 +32,7 @@ export function parseSSELine(line, format = null) {
     return JSON.parse(data);
   } catch {
     if (data.length > 0 && data.length < 1000) {
-      console.log(`[WARN] Failed to parse SSE line (${data.length} chars)`);
+      console.warn(`[WARN] Failed to parse SSE data (${data.length} characters)`);
     }
     return null;
   }

@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button } from "@/shared/components";
-import { selectCatalogAccount } from "@/shared/utils/selectableModels";
-import { getModelsByProviderId, getModelKind } from "@/shared/constants/models";
+import { loadAccountCatalogs, selectCatalogAccount } from "@/shared/utils/selectableModels";
+import { getModelsByProviderId, getModelKind, isNonChatModel } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 
 const STORAGE_KEYS = {
@@ -120,7 +120,7 @@ function isChatModel(model) {
 }
 
 function normalizeStaticModel(model, connection) {
-  if (!model?.id || getModelKind(model, "llm") !== "llm") return null;
+  if (!model?.id || !isChatModel(model)) return null;
   return {
     id: `${connection.provider}/${model.id}`,
     requestModel: `${connection.provider}/${model.id}`,
@@ -134,7 +134,7 @@ function normalizeStaticModel(model, connection) {
 function normalizeLiveModel(model, connection) {
   const rawId = typeof model === "string" ? model : model?.id || model?.name || model?.model || "";
   if (!rawId || isNonChatModel(connection.provider, rawId)) return null;
-  if (["systemone", "decision", "embedding", "tts", "speech", "stt", "transcription", "video"].includes(getModelKind(model))) return null;
+  if (!isChatModel(model)) return null;
 
   const displayName = typeof model === "string"
     ? model
@@ -278,8 +278,9 @@ export default function BasicChatPageClient() {
           .filter(({ providerId }) => isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId))
           .map((group) => selectCatalogAccount(group.connections))
           .filter(Boolean);
-        const liveResults = await Promise.all(
-          compatible.map(async (connection) => {
+        const [accountCatalogs, liveResults] = await Promise.all([
+          loadAccountCatalogs(connections, { kind: "llm" }),
+          Promise.all(compatible.map(async (connection) => {
             try {
               const response = await fetch(`/api/providers/${connection.id}/models`, { cache: "no-store" });
               const data = await response.json().catch(() => ({}));
@@ -292,8 +293,14 @@ export default function BasicChatPageClient() {
             } catch {
               return { connection, models: [] };
             }
-          })
-        );
+          })),
+        ]);
+
+        for (const [providerId, models] of Object.entries(accountCatalogs)) {
+          const group = providerMap.get(providerId);
+          if (!group) continue;
+          group.models.push(...models.map(model => normalizeLiveModel(model, group.connections[0])).filter(Boolean));
+        }
 
         for (const result of liveResults) {
           const providerId = result.connection.provider || result.connection.id;

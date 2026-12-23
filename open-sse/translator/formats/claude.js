@@ -251,9 +251,10 @@ function hasForeignServerToolUseId(block) {
 // Newer Cowork/Claude Code clients emit beta-only shapes that OAuth endpoints reject:
 // 1. thinking.type "adaptive" → unsupported on Haiku
 // 2. output_config.effort → unsupported on Haiku
-// 3. bare content-block objects (content: {block} instead of [{block}]) → wrapped first
-// 4. role "system" messages (mid-conversation-system beta) → only top-level system is allowed
-// 5. server_tool_use blocks carrying a foreign (non-srvtoolu_) id → rejected outright
+// 3. top-level "safeguards" field is outside the Messages API schema
+// 4. bare content-block objects (content: {block} instead of [{block}]) need wrapping
+// 5. mid-conversation system turns require compatible models
+// 6. server_tool_use blocks with foreign (non-srvtoolu_) IDs are rejected
 const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-[56]|haiku-5-5)/;
 
 // Newer Claude models accept role:"system" turns behind the

@@ -2,12 +2,17 @@ import { describe, it, expect } from "vitest";
 import { CodexExecutor } from "open-sse/executors/codex.js";
 import { getModelUpstreamId, isValidModel } from "open-sse/config/providerModels.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
-import { hasOneMCatalogVariant } from "open-sse/utils/modelMarkers.js";
+import { hasOneMCatalogVariant, normalizeChatModel } from "open-sse/utils/modelMarkers.js";
 import { getPricingForModel } from "open-sse/providers/pricing.js";
 
 const credentials = { accessToken: "x", accountId: "a" };
 
 describe("codex 1m variants route to the same upstream", () => {
+  it("keeps the effort suffix after canonicalizing the context marker", () => {
+    expect(normalizeChatModel("cx/gpt-6.3-astra[1m](persistent)")).toBe("cx/gpt-6.3-astra-1m(persistent)");
+    expect(normalizeChatModel("claude-opus-5[1m](high)")).toBe("claude-opus-5(high)");
+  });
+
   it.each(["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra"])("advertises and dispatches %s in extended context mode", (base) => {
     const model = `${base}-1m`;
     expect(hasOneMCatalogVariant(base)).toBe(true);

@@ -9,7 +9,7 @@ import { resolveProviderAlias } from "./model.js";
 import { ROLE, GEMINI_ROLE, CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/index.js";
 
 const CAPABILITY_KEYS = ["vision", "pdf", "audioInput", "videoInput"];
-const HARD_CAPS = new Set(CAPABILITY_KEYS);
+const HARD_CAPS = new Set([...CAPABILITY_KEYS, "visionWithTools"]);
 const DEFAULT_FALLBACK_MODEL = "oc/mimo-v2.6-flash-free";
 const upgradeLegacyModel = (m) => (m === "oc/mimo-v2.5-free" ? DEFAULT_FALLBACK_MODEL : m);
 
@@ -66,7 +66,8 @@ export function getCapacityAdapterStrategy(cap, settings) {
 // whose adapter pool is enabled and can satisfy a hard requirement.
 export function getActiveAdapterStrategy(requiredCapabilities, settings) {
   const hard = [...(requiredCapabilities || [])].filter((c) => HARD_CAPS.has(c));
-  for (const cap of hard) {
+  for (const capability of hard) {
+    const cap = capability === "visionWithTools" ? "vision" : capability;
     const { enabled, models } = getCapacityAdapterConfig(cap, settings);
     if (!enabled || models.length === 0) continue;
     return getCapacityAdapterStrategy(cap, settings);
@@ -77,16 +78,17 @@ export function getActiveAdapterStrategy(requiredCapabilities, settings) {
 export const CAPABILITY_TIER = { FULL: 0, HARD_ONLY: 1, UNSUPPORTED: 2 };
 
 // Score each leaf separately; two partial matches cannot serve one multimodal request.
-export function createCapabilityRanker(required, comboLookup = null, ancestors = null) {
+export function createCapabilityRanker(required, comboLookup = null, ancestors = null, routeCapabilities = null) {
   const hard = [...required].filter((cap) => HARD_CAPS.has(cap));
   const soft = [...required].filter((cap) => !HARD_CAPS.has(cap));
   const scores = new Map();
 
   function leafTier(id) {
+    const override = routeCapabilities?.get(id);
     const slash = id.indexOf("/");
     const provider = slash > 0 ? resolveProviderAlias(id.slice(0, slash)) : "";
     const model = slash > 0 ? id.slice(slash + 1) : id;
-    const caps = getCapabilitiesForModel(provider, model);
+    const caps = override ?? getCapabilitiesForModel(provider, model);
     if (!hard.every((cap) => caps[cap] === true)) return CAPABILITY_TIER.UNSUPPORTED;
     return soft.every((cap) => caps[cap] === true) ? CAPABILITY_TIER.FULL : CAPABILITY_TIER.HARD_ONLY;
   }

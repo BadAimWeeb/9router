@@ -9,7 +9,21 @@ import CompactionBadge from "./CompactionBadge";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { translate } from "@/i18n/runtime";
-import { buildModelGroups } from "@/shared/utils/selectableModels";
+import { buildModelGroups, loadAccountCatalogs } from "@/shared/utils/selectableModels";
+
+const EMPTY_LIST = [];
+const EMPTY_MAP = {};
+
+async function loadPickerData(path, signal) {
+  try {
+    const response = await fetch(path, { cache: "no-store", signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    if (!signal.aborted) console.error(`Could not load model picker data from ${path}:`, error);
+    return null;
+  }
+}
 
 export default function ModelSelectModal({
   isOpen,
@@ -34,11 +48,11 @@ export default function ModelSelectModal({
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
-  const [liveModelsByProvider, setLiveModelsByProvider] = useState({});
+  const [savedModels, setSavedModels] = useState(EMPTY_MAP);
+  const [accountModels, setAccountModels] = useState(EMPTY_MAP);
 
-  const effectiveConnections = useMemo(() => {
-    return fetchedConnections !== null ? fetchedConnections : (activeProviders || []);
-  }, [fetchedConnections, activeProviders]);
+  const effectiveConnections = fetchedConnections ?? activeProviders;
+  const activeConnections = useMemo(() => effectiveConnections.filter((connection) => connection && connection.isActive !== false), [effectiveConnections]);
 
   const { getCaps } = useModelCaps();
   const [searchQuery, setSearchQuery] = useState("");
@@ -50,6 +64,16 @@ export default function ModelSelectModal({
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
+    setAccountModels(EMPTY_MAP);
+    void loadAccountCatalogs(activeConnections, { kind: kindFilter, signal: controller.signal }).then((models) => {
+      if (!controller.signal.aborted) setAccountModels(models);
+    });
+    return () => controller.abort();
+  }, [isOpen, activeConnections, kindFilter]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
     const { signal } = controller;
     const load = (path, apply) => {
       void loadPickerData(path, signal).then((data) => {
@@ -58,7 +82,7 @@ export default function ModelSelectModal({
     };
     load("/api/providers?include=models", (data) => {
       setFetchedConnections(data?.connections ?? null);
-      setLiveModelsByProvider(data?.liveModels ?? EMPTY_MAP);
+      setSavedModels(data?.liveModels ?? EMPTY_MAP);
     });
     if (!kindFilter && !capFilter) load("/api/combos", (data) => setCombos(data?.combos ?? EMPTY_LIST));
     load("/api/provider-nodes", (data) => setProviderNodes(data?.nodes ?? EMPTY_LIST));
@@ -69,6 +93,7 @@ export default function ModelSelectModal({
   }, [isOpen, kindFilter, capFilter]);
 
   const groupedModels = useMemo(() => isOpen ? buildModelGroups({
+    connections: activeConnections,
     allConnections: effectiveConnections,
     kindFilter,
     modelAliases,
@@ -76,8 +101,8 @@ export default function ModelSelectModal({
     customModels,
     modelDisplayNames,
     disabledModels,
-    liveModels: liveModelsByProvider,
-  }) : EMPTY_MAP, [isOpen, effectiveConnections, kindFilter, modelAliases, providerNodes, customModels, modelDisplayNames, disabledModels, liveModelsByProvider]);
+    liveModels: { ...savedModels, ...accountModels },
+  }) : EMPTY_MAP, [isOpen, activeConnections, effectiveConnections, kindFilter, modelAliases, providerNodes, customModels, modelDisplayNames, disabledModels, savedModels, accountModels]);
 
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);

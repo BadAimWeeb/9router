@@ -16,6 +16,7 @@ import { decloakToolNames } from "../../utils/claudeCloaking.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
 import { RESPONSES_NAMESPACES } from "../../translator/schema/blocks.js";
+import { usesVideoRead } from "../../translator/schema/videoRead.js";
 
 function openAICompletionToResponses(responseBody, customToolNames, toolNameMap) {
   const choice = responseBody?.choices?.[0];

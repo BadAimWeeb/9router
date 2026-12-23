@@ -366,13 +366,14 @@ function startToolCall(state, emit, idx) {
   if (state.funcItemAdded[idx] || !callId || !name) return;
   const item = responsesToolCall(callId, name, "", state.customToolNames, state.toolNameMap);
   state.funcItemAdded[idx] = item.type;
+  const outputIndex = state.funcOutputIndex[idx] = state.nextOutputIndex++;
   emit("response.output_item.added", {
-    type: "response.output_item.added", output_index: Number(idx), item,
+    type: "response.output_item.added", output_index: outputIndex, item,
   });
   if (state.funcArgsBuf[idx] && item.type === RESPONSES_ITEM.FUNCTION_CALL) {
     emit("response.function_call_arguments.delta", {
       type: "response.function_call_arguments.delta", item_id: item.id,
-      output_index: Number(idx), delta: state.funcArgsBuf[idx],
+      output_index: outputIndex, delta: state.funcArgsBuf[idx],
     });
   }
 }
@@ -418,7 +419,9 @@ function closeToolCall(state, emit, idx) {
   if (callId && !state.funcItemDone[idx]) {
     startToolCall(state, emit, idx);
     const args = state.funcArgsBuf[idx] || "{}";
-    const item = responsesToolCall(callId, state.funcNames[idx] || "", args, state.customToolNames, state.toolNameMap);
+    const outputIndex = state.funcOutputIndex[idx];
+    if (outputIndex === undefined) return; // A nameless call was never announced.
+    const item = responsesToolCall(callId, state.funcNames[idx], args, state.customToolNames, state.toolNameMap);
 
     if (item.type === RESPONSES_ITEM.CUSTOM_TOOL_CALL) {
       const input = item.input;

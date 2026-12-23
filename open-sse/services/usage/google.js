@@ -171,6 +171,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
       // Filter only recommended/important models (must match PROVIDER_MODELS ag ids)
       const importantModels = [
         ...AG_HELIUM_MODELS.map(({ id }) => id),
+        'gemini-4-neon',
         'gemini-4-hydrogen-xhigh',
         'gemini-4-hydrogen-high',
         'gemini-4-hydrogen-medium',

@@ -26,7 +26,7 @@ describe("Jina search provider", () => {
   it("registers webSearch next to webFetch without a cost claim", () => {
     const entry = REGISTRY.find((candidate) => candidate.id === "jina-reader");
     expect(entry.serviceKinds).toEqual(["webFetch", "webSearch"]);
-    expect(entry.searchConfig).toMatchObject({ baseUrl: "https://s.jina.ai", searchTypes: ["web", "news"], maxMaxResults: 20 });
+    expect(entry.searchConfig).toMatchObject({ searchTypes: ["web", "news"], maxMaxResults: 20 });
     expect(entry.searchConfig.costPerQuery).toBeUndefined();
     expect(getProvidersByKind("webSearch").map((p) => p.id)).toContain("jina-reader");
   });
@@ -86,6 +86,21 @@ describe("Jina search provider", () => {
     expect(fetchMock.mock.calls[0][0]).toContain("https://s.jina.ai/open%20source%20licensing");
     expect(payload.results).toHaveLength(1);
     expect(payload.usage.search_cost_usd).toBeNull();
+  });
+
+  it("uses native GET for news even when the registry defaults to POST", async () => {
+    const { searchConfig } = REGISTRY.find((entry) => entry.id === "jina-reader");
+    const fetchMock = vi.fn(async () => Response.json({ data: [{ title: "News", url: "https://example.com/news" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await handleSearchCore({
+      body: { query: PARAMS.query, search_type: "news" }, provider: { id: "jina-reader" },
+      providerConfig: searchConfig, credentials: { apiKey: "jina_test_key" },
+    });
+
+    expect(result.success).toBe(true);
+    expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get("type")).toBe("news");
+    expect(fetchMock.mock.calls[0][1].method).toBe("GET");
   });
 
   it("returns the upstream status and error body", async () => {

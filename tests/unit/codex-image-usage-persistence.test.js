@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getImageAdapter } from "../../open-sse/handlers/imageProviders/index.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
 import { handleImageGeneration } from "../../src/sse/handlers/imageGeneration.js";
 
 const mocks = vi.hoisted(() => ({
   saveRequestUsage: vi.fn(),
   clearAccountError: vi.fn(),
-  provider: "codex",
+  getComboModels: vi.fn(),
+  getApiKeyByKey: vi.fn(),
+  checkModelBudget: vi.fn(),
 }));
 
 vi.mock("../../src/sse/services/auth.js", () => ({
@@ -22,7 +25,7 @@ vi.mock("@/lib/localDb", () => ({
 
 vi.mock("../../src/sse/services/model.js", async () => ({
   getModelInfo: (await import("../../open-sse/services/model.js")).getModelInfoCore,
-  getComboModels: async () => null,
+  getComboModels: mocks.getComboModels,
 }));
 
 vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
@@ -31,15 +34,20 @@ vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
 }));
 
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: mocks.saveRequestUsage }));
+vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({ getApiKeyByKey: mocks.getApiKeyByKey }));
+vi.mock("@/lib/db/repos/quotaUsageRepo.js", () => ({ checkModelBudget: mocks.checkModelBudget }));
 
 const endpoint = "/v1/images/generations";
 const image = "aW1hZ2U=";
 const usageMetadata = { promptTokenCount: 7, candidatesTokenCount: 20, totalTokenCount: 27 };
 
-function generate(model, { stream = false, binary = false } = {}) {
+function generate(model, { stream = false, binary = false, useKey = false } = {}) {
   return handleImageGeneration(new Request(`http://localhost${endpoint}${binary ? "?response_format=binary" : ""}`, {
     method: "POST",
-    headers: { Accept: stream ? "text/event-stream" : "application/json" },
+    headers: {
+      Accept: stream ? "text/event-stream" : "application/json",
+      ...(useKey && { Authorization: "Bearer client-key" }),
+    },
     body: JSON.stringify({ model, prompt: "draw a cat" }),
   }));
 }
@@ -57,7 +65,9 @@ describe("Image usage persistence", () => {
     vi.stubGlobal("fetch", vi.fn());
     mocks.saveRequestUsage.mockResolvedValue(undefined);
     mocks.clearAccountError.mockResolvedValue(undefined);
-    mocks.provider = "codex";
+    mocks.getComboModels.mockResolvedValue(null);
+    mocks.getApiKeyByKey.mockResolvedValue(null);
+    mocks.checkModelBudget.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -73,10 +83,20 @@ describe("Image usage persistence", () => {
         input_tokens_details: { cached_tokens: 111 }, output_tokens_details: { reasoning_tokens: 22 },
       },
     };
-    fetch.mockResolvedValueOnce(new Response(`event: response.completed\ndata: ${JSON.stringify({ response })}\n\n`));
+    const event = `event: response.completed\ndata: ${JSON.stringify({ response })}\n\n`;
+    let upstream;
+    fetch.mockResolvedValueOnce(new Response(stream ? new ReadableStream({
+      start(controller) { upstream = controller; },
+    }) : event));
     const result = await generate("cx/gpt-6-sol-image", { stream });
+    if (stream) {
+      expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
+      upstream.enqueue(new TextEncoder().encode(event));
+      upstream.close();
+    }
     expect(await result.text()).toContain(image);
-    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      requestId: expect.any(String), timestamp: expect.any(String), latencyMs: expect.any(Number),
       provider: "codex", model: "gpt-6-sol-image", connectionId: "connection-a", apiKey: "client-key", endpoint,
       tokens: { prompt_tokens: 321, completion_tokens: 654, total_tokens: 975, cached_tokens: 111, reasoning_tokens: 22 },
       status: "success",
@@ -94,28 +114,54 @@ describe("Image usage persistence", () => {
     fetch.mockResolvedValueOnce(new Response('event: response.failed\ndata: {"error":{"message":"failed"}}\n\n'));
     const result = await generate("cx/gpt-6-sol-image", { stream: true });
     expect(await result.text()).toContain("event: error");
-    expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
-    reportUsage({ prompt_tokens: 3, completion_tokens: 7, secret: "data:image/png;base64,payload" });
-    await complete(false);
-    await complete(true);
-    expect(mocks.saveRequestUsage).toHaveBeenCalledTimes(1);
-    expect(mocks.saveRequestUsage.mock.calls[0][0]).toEqual(expect.objectContaining({
-      tokens: { prompt_tokens: 3, completion_tokens: 7 }, status: "error",
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      tokens: {}, status: "error",
+    }));
+    expect(mocks.clearAccountError).not.toHaveBeenCalled();
+  });
+
+  it("records an upstream error without persisting its payload", async () => {
+    fetch.mockResolvedValueOnce(Response.json({ error: { message: "secret base64 data" } }, { status: 502 }));
+    const result = await generate("cx/gpt-image-2");
+    expect(result.status).toBe(502);
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      tokens: {}, status: "error",
+    }));
+    expect(JSON.stringify(mocks.saveRequestUsage.mock.calls)).not.toContain("secret base64 data");
+  });
+
+  it.each(["upstream", "estimate"])("persists a NanoGPT image charge (%s) without exposing it", async (costSource) => {
+    vi.spyOn(getImageAdapter("nanogpt-payg"), "executeViaExecutor").mockResolvedValueOnce({
+      created: 1, data: [{ b64_json: image }],
+      usage: { cost: 0.05, cost_source: costSource },
+    });
+    const result = await generate("nanogpt-payg/flux-pro");
+    expect(await result.json()).toEqual({ created: 1, data: [{ b64_json: image }] });
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      provider: "nanogpt-payg", tokens: { cost: 0.05, cost_source: costSource }, status: "success",
     }));
   });
 
-  it("records no-auth image generation without a connection or invented tokens", async () => {
-    mocks.provider = "sdwebui";
-    mocks.handleImageGenerationCore.mockResolvedValue({
-      success: true, response: Response.json({ data: [{ b64_json: "image" }] }),
-    });
-    await handleImageGeneration(new Request("http://localhost/v1/images/generations", {
-      method: "POST", body: JSON.stringify({ model: "sdwebui/sdxl", prompt: "draw" }),
-    }));
-    expect(mocks.saveRequestUsage).toHaveBeenCalledTimes(1);
-    expect(mocks.saveRequestUsage.mock.calls[0][0]).toEqual(expect.objectContaining({
-      provider: "sdwebui", connectionId: undefined, tokens: {}, status: "success",
-    }));
+  it("does not dispatch another combo member after a completed image stream", async () => {
+    mocks.getComboModels.mockResolvedValueOnce(["cx/gpt-image-2", "sdwebui/local"]);
+    fetch.mockResolvedValueOnce(Response.json({ data: [{ b64_json: image }] }));
+    const result = await generate("image-combo", { stream: true });
+    expect(await result.text()).toContain("event: done");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ provider: "codex", status: "success" }));
+  });
+
+  it("skips an image combo member whose model budget is exhausted", async () => {
+    mocks.getComboModels.mockResolvedValue(["cx/gpt-image-2", "sdwebui/local"]);
+    mocks.getApiKeyByKey.mockResolvedValue({ id: "key-1", key: "client-key", quotaSetIds: ["quota-1"] });
+    mocks.checkModelBudget.mockImplementation(async (_key, provider) => provider === "codex"
+      ? { blocked: { limit: { type: "usd", value: 1, reset: "never" }, used: 1 } }
+      : {});
+    fetch.mockResolvedValueOnce(Response.json({ images: [image] }));
+    const result = await generate("image-combo", { useKey: true });
+    expect(await result.json()).toMatchObject({ data: [{ b64_json: image }] });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ provider: "sdwebui", status: "success" }));
   });
 
   it.each([true, false])("records Antigravity usage without changing the image (nested: %s)", async (nested) => {
@@ -123,10 +169,10 @@ describe("Image usage persistence", () => {
     const result = await generate("ag/gemini-3.1-flash-image", { binary: !nested });
     if (nested) expect((await result.json()).data).toEqual([{ b64_json: image }]);
     else expect(await result.text()).toBe("image");
-    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       provider: "antigravity", model: "gemini-3.1-flash-image", connectionId: "connection-a", apiKey: "client-key", endpoint,
       tokens: { prompt_tokens: 7, completion_tokens: 20, total_tokens: 27 }, status: "success",
-    });
+    }));
   });
 
   it.each([undefined, { promptTokenCount: 7 }, { ...usageMetadata, candidatesTokenCount: -1 }])(
@@ -134,26 +180,28 @@ describe("Image usage persistence", () => {
       antigravityResponse(metadata);
       const result = await generate("ag/gemini-3.1-flash-image");
       expect(result.ok).toBe(true);
-      expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith({
+      expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         provider: "antigravity", model: "gemini-3.1-flash-image", connectionId: "connection-a", apiKey: "client-key", endpoint,
         tokens: {}, status: "success",
-      });
+      }));
     },
   );
 
   it("does not log text-only Antigravity responses as generated images", async () => {
     antigravityResponse(usageMetadata, true, [{ text: "no image" }]);
     await generate("ag/gemini-3.1-flash-image");
-    expect(mocks.saveRequestUsage).not.toHaveBeenCalled();
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      tokens: {}, status: "error",
+    }));
   });
 
   it("counts multiple images from a local provider as one request", async () => {
     fetch.mockResolvedValueOnce(Response.json({ images: [image, image] }));
     const result = await generate("sdwebui/local");
     expect((await result.json()).data).toHaveLength(2);
-    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.saveRequestUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       provider: "sdwebui", model: "local", apiKey: "client-key", endpoint, tokens: {}, status: "success",
-    });
+    }));
   });
 
   it("keeps provider-reported counts from OpenAI image responses", async () => {

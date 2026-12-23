@@ -1,5 +1,7 @@
 import { getAdapter } from "../driver.js";
-import { redactReasoning } from "../../../../open-sse/utils/requestLogger.js";
+import {
+  CHAT_SIGNATURE, CLAUDE_SIGNATURE_FIELDS, DETAIL_SIGNATURE_FIELDS, PRIVATE_REASONING_FIELDS,
+} from "../../../../open-sse/translator/schema/index.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { retainPromptData, getRetainedPromptData, getOriginalBody } from "../../promptRetention.js";
 
@@ -83,6 +85,13 @@ function generateDetailId(model) {
   const random = Math.random().toString(36).substring(2, 8);
   const modelPart = model ? model.replace(/[^a-zA-Z0-9-]/g, "-") : "unknown";
   return `${timestamp}-${random}-${modelPart}`;
+}
+
+function redactReasoning(key, value) {
+  if (PRIVATE_REASONING_FIELDS.has(key)) return "[redacted]";
+  if (key && (CLAUDE_SIGNATURE_FIELDS.get(this?.type) === key || DETAIL_SIGNATURE_FIELDS.get(this?.type) === key)) return "[redacted]";
+  if (typeof value === "string" && (key === "id" || key === "tool_call_id" || key === "call_id") && value.includes(CHAT_SIGNATURE.idDelimiter)) return "[redacted]";
+  return value;
 }
 
 function truncateField(obj, maxSize) {

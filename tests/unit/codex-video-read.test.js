@@ -12,7 +12,10 @@ const question = { role: "user", content: [
   { type: "input_text", text: "What happened here?" },
 ] };
 const lookup = { type: "function", name: "lookup", parameters: { type: "object", properties: {} } };
-const reasoning = { type: "reasoning", id: "rs_01", summary: [], encrypted_content: "opaque-reasoning" };
+// A structurally valid but unauthenticated envelope for the mocked upstream.
+const envelope = Buffer.alloc(73);
+envelope[0] = 0x80;
+const reasoning = { type: "reasoning", id: "rs_01", summary: [], encrypted_content: envelope.toString("base64url") };
 const usage = { input_tokens: 12, output_tokens: 7, total_tokens: 19, output_tokens_details: { reasoning_tokens: 3 } };
 const message = { type: "message", id: "msg_01", role: "assistant", content: [{ type: "output_text", text: "An event occurred.", annotations: [] }] };
 const frame = "data:image/png;base64,AAAA";

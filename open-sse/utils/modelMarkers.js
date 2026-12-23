@@ -10,7 +10,7 @@ import { getProviderModels } from "../config/providerModels.js";
 // header, which is forwarded untouched — stripping the marker is enough to let
 // the request route normally and still reach the upstream as a 1M request.
 
-const CONTEXT_MARKER = /\[1m\]$/i;
+const CONTEXT_MARKER = /\[1m\](\([^()]+\))?$/i;
 
 // Codex extended-context catalog ids use the `-1m` suffix (e.g. `cx/gpt-6.2-sol-1m`).
 // A Claude Code `[1m]` marker on such a model is rewritten to the `-1m` id so
@@ -39,12 +39,12 @@ export function stripModelContextMarker(modelStr) {
   const trimmed = modelStr.trim();
   const match = trimmed.match(CONTEXT_MARKER);
   if (!match) return { model: modelStr, contextMarker: null };
-  return { model: trimmed.slice(0, -match[0].length), contextMarker: match[0].slice(1, -1).toLowerCase() };
+  return { model: trimmed.slice(0, match.index) + (match[1] ?? ""), contextMarker: "1m" };
 }
 
 // Authorize the same catalog id we dispatch. Other models carry the 1M
 // capability in the Anthropic beta header, not in their model name.
 export function normalizeChatModel(requested) {
   const { model, contextMarker } = stripModelContextMarker(requested);
-  return contextMarker === "1m" && hasOneMCatalogVariant(model) ? `${model}-1m` : model;
+  return contextMarker === "1m" && hasOneMCatalogVariant(model) ? model.replace(/(\([^()]+\))?$/, "-1m$1") : model;
 }

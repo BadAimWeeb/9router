@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readOpenRouterCapabilities } from "../../open-sse/services/openrouterCapabilities.js";
-import { withModelCapabilities } from "../../src/app/api/providers/[id]/models/route.js";
+import { clearProviderModelListCache, withModelCapabilities } from "../../src/lib/modelCatalog/discovery.js";
 
 const originalDataDir = process.env.DATA_DIR;
 let tempDir;
@@ -53,7 +53,7 @@ describe("OpenRouter catalog modalities", () => {
 describe("dedicated non-chat discovery", () => {
   it("uses dedicated STT and rerank catalogs without mixing them into chat", async () => {
     const route = await import("@/app/api/providers/[id]/models/route.js");
-    route.clearProviderModelListCache();
+    clearProviderModelListCache();
     const connection = { id: "or-transcription", provider: "openrouter", apiKey: "test", updatedAt: "1" };
     const connectionSpy = vi.spyOn(db, "getProviderConnectionById").mockResolvedValue(connection);
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => Response.json({

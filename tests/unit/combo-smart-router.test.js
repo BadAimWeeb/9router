@@ -6,6 +6,7 @@ import {
   setStickyComboModel,
   clearStickyComboSession,
   orderModelsByChoice,
+  resetComboRotation,
 } from "../../open-sse/services/combo.js";
 
 import {
@@ -541,5 +542,53 @@ describe("System One Smart Combo Router", () => {
 
       expect(calls[1]).toBe("ds/deepseek-v4"); // Switched because 0.76 >= 0.75
     });
+  });
+});
+
+describe("Sticky combo fallback", () => {
+  it("parks after failover and returns to the head after consecutive parked failures", async () => {
+    const comboName = "sticky-fallback-budget-test";
+    const models = ["openai/primary", "openai/backup"];
+    async function turn(unavailable) {
+      const attempted = [];
+      const response = await handleComboChat({
+        body: { messages: [{ role: "user", content: "Hello" }] },
+        models, log, comboName, comboStrategy: "sticky-fallback", comboStickyLimit: 2, sessionId: "session",
+        handleSingleModel: async (_body, model) => {
+          attempted.push(model);
+          return model === unavailable ? errResponse(429, "rate limited") : okResponse();
+        },
+      });
+      expect(response.ok).toBe(true);
+      return attempted;
+    }
+
+    try {
+      const [primary, backup] = models;
+      expect(await turn(primary)).toEqual([primary, backup]);
+      expect(await turn()).toEqual([backup]);
+      expect(await turn(backup)).toEqual([backup, primary]);
+      expect(await turn()).toEqual([backup]);
+      expect(await turn(backup)).toEqual([backup, primary]);
+      expect(await turn(backup)).toEqual([backup, primary]);
+      expect(await turn()).toEqual([primary]);
+    } finally {
+      resetComboRotation(comboName);
+    }
+  });
+});
+
+describe("Combo model budgets", () => {
+  it("preserves the original quota outcome when no combo member is within budget", async () => {
+    const denied = Response.json({ error: { code: "quota_exceeded", message: "Primary model budget exhausted" } }, {
+      status: 429, headers: { "x-should-retry": "false" },
+    });
+    const result = await handleComboChat({
+      body: {}, models: ["openai/primary", "openai/backup"], log,
+      handleSingleModel: async () => denied.clone(),
+    });
+    expect(result.status).toBe(429);
+    expect(result.headers.get("x-should-retry")).toBe("false");
+    expect(await result.json()).toEqual(await denied.json());
   });
 });

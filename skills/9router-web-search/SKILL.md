@@ -1,6 +1,6 @@
 ---
 name: 9router-web-search
-description: Web and X search via 9Router /v1/search using Tavily / Exa / Brave / Serper / SearXNG / Google PSE / Linkup / SearchAPI / You.com / Perplexity / Jina / Xquik. Use when the user wants to search the web, find articles, or search public X posts.
+description: Web and X search via 9Router /v1/search using Parallel / Tavily / Exa / Brave / Serper / SearXNG / Google PSE / Linkup / SearchAPI / You.com / Perplexity / Jina / Xquik. Use when the user wants to search the web, find articles, or search public X posts.
 ---
 
 # 9Router — Web Search
@@ -121,7 +121,7 @@ All accept `query` + `max_results`. Optional fields vary:
 | `firecrawl-free` | Web or news, no page scraping | Anonymous; use `firecrawl` for keyed access |
 | `hackernews` | Hacker News stories and comments | Anonymous Algolia search |
 | `duckduckgo`, `startpage` | Public HTML search | Anonymous; stop on challenge or HTTP 429 |
-| `sofya`, `jina-reader` | Web snippets; Sofya also supports news | API key required; check available credits |
+| `sofya` | Web snippets and news | API key required; check available credits |
 | `searxng` | language, time_range | Self-hosted, **noAuth** |
 | `jina-reader` | country, language, domain_filter (include only), news | Needs a Jina key; each search spends Jina tokens (see Jina's pricing) |
 | `xquik` | X/Twitter search operators, language, cursor pagination | `queryType: Latest/Top`, `cursor` (options) |

@@ -11,14 +11,18 @@ import { fitCodexImage } from "../utils/codexImage.js";
 import { getModelUpstreamId, getProviderModels } from "../config/providerModels.js";
 import { getThinkingLevels } from "../providers/thinkingLevels.js";
 import { CODEX_PERSISTENT } from "../providers/registry/codex.js";
-import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/runtimeConfig.js";
+import { CODEX_EARLY_RETRY, CODEX_EARLY_RETRY_TIMEOUT_MS, CODEX_EARLY_RETRY_ATTEMPTS, DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/runtimeConfig.js";
 import { dbg } from "../utils/debugLog.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
 import { readResponsesJsonChunk, ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
 import { errorResponse } from "../utils/error.js";
-import { RESPONSES_ITEM } from "../translator/schema/index.js";
+import { OPENAI_BLOCK, RESPONSES_ITEM } from "../translator/schema/index.js";
 import { captureReasoning, prepareReasoningInput, reasoningScope, rejectReasoningInput } from "../services/codexThinkingStore.js";
+import { FORMATS } from "../translator/formats.js";
+import { hasAstraPersistence, validateCodexAstraPersistence } from "../services/astraPersistence.js";
+import { usesVideoRead } from "../translator/schema/videoRead.js";
+import { decodeCodexVideoReadResponse, encodeCodexVideoRead, splitSseFrames } from "./codexVideoRead.js";
 
 const REASONING_SCOPE = Symbol("codexReasoningScope");
 const ENCRYPTED_REASONING = "reasoning.encrypted_content";
@@ -69,6 +73,9 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
 const CODEX_MODEL_CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model.";
 const CODEX_VIDEO_READ = Symbol("codexVideoRead");
+const isImageInput = (part) => part?.type === OPENAI_BLOCK.IMAGE_URL || part?.type === RESPONSES_ITEM.INPUT_IMAGE;
+const isHostedTool = (tool) => CODEX_HOSTED_TOOL_TYPES.has(tool?.type);
+
 function isCodexResponsesLiteModel(model) {
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
   return getProviderModels("cx").some((entry) => entry.id === baseId && entry.responsesLite === true);
@@ -364,44 +371,44 @@ export class CodexExecutor extends BaseExecutor {
   async prefetchImages(body) {
     if (!Array.isArray(body?.input)) return;
     for (const item of body.input) {
-      if (!Array.isArray(item?.content)) continue;
-      const pending = item.content.map(async (c) => {
-        if (c?.type !== "image_url") return c;
-        const url = typeof c.image_url === "string" ? c.image_url : c.image_url?.url;
-        if (!url) continue;
-        const detail = c.detail || c.image_url?.detail || "auto";
+      if (!Array.isArray(item?.content) || !item.content.some(isImageInput)) continue;
+      item.content = await Promise.all(item.content.map(async (part) => {
+        if (!isImageInput(part)) return part;
+        const url = typeof part.image_url === "string" ? part.image_url : part.image_url?.url;
+        if (!url) return part;
+        const detail = part.detail || part.image_url?.detail || "auto";
         const fetched = url.startsWith("data:") ? null : await fetchImageAsBase64(url, { timeoutMs: 15000 });
-        item.content[index] = { ...c, type: "input_image", image_url: await fitCodexImage(fetched?.url || url), detail };
-      }
+        return { ...part, type: RESPONSES_ITEM.INPUT_IMAGE, image_url: await fitCodexImage(fetched?.url || url), detail };
+      }));
     }
   }
 
   async execute(args) {
-    const scope = args.reasoningScope || reasoningScope(args);
-    const body = { ...args.body };
+    const persistent = hasAstraPersistence(args.body);
+    if (persistent) {
+      const invalid = validateCodexAstraPersistence(args.body, getModelUpstreamId("cx", args.body.model || args.model));
+      if (invalid) return { response: errorResponse(HTTP_STATUS.BAD_REQUEST, invalid) };
+    }
+    let scope = args.reasoningScope || reasoningScope(args);
+    let body = { ...args.body };
     if (Array.isArray(body.input)) {
       body.input = body.input.map(item => item && typeof item === "object" && !Array.isArray(item) ? { ...item } : item);
     }
-    const imgCount = Array.isArray(body.input) ? body.input.reduce((n, it) => n + (Array.isArray(it?.content) ? it.content.filter(c => c?.type === "image_url").length : 0), 0) : 0;
-    const inputLen = Array.isArray(body.input) ? body.input.length : 0;
-    dbg("CODEX", `execute start | inputItems=${inputLen} | images=${imgCount}`);
-    if (imgCount > 0) {
-      const t0 = Date.now();
-      await this.prefetchImages(body);
-      dbg("CODEX", `prefetchImages done | ${Date.now() - t0}ms`);
-    } else {
-      await this.prefetchImages(body);
-    }
+    const compact = body._compact || body.input?.some?.(item => item?.type === "compaction_trigger");
+    dbg("CODEX", `execute start | inputItems=${Array.isArray(body.input) ? body.input.length : 0}`);
+    await this.prefetchImages(body);
 
     // Hoist video media after normalization of ordinary images to retain the client's exact samples.
     let videoIds;
-    if (args.sourceFormat === FORMATS.OPENAI_RESPONSES && usesVideoRead(args.body)) {
-      const encoded = encodeCodexVideoRead(args.body);
+    if (args.sourceFormat === FORMATS.OPENAI_RESPONSES && usesVideoRead(body)) {
+      const encoded = encodeCodexVideoRead(body);
       if (encoded.error) return { response: errorResponse(HTTP_STATUS.BAD_REQUEST, encoded.error) };
-      encoded.body[CODEX_VIDEO_READ] = true;
-      args = { ...args, body: encoded.body };
+      body = encoded.body;
+      body[CODEX_VIDEO_READ] = true;
       videoIds = encoded.videoIds;
     }
+    // These native operations carry their own history; do not persist or inject replay entries.
+    if (persistent || videoIds || compact) scope = { ...scope, capture: false, trackIssuer: false, replay: false };
 
     const nativeResponsesStream = args.clientRequestedStreaming === true && args.sourceFormat === FORMATS.OPENAI_RESPONSES;
     // Retry loop for SSE-level overloaded errors (200 OK body contains event: error)
@@ -414,28 +421,51 @@ export class CodexExecutor extends BaseExecutor {
     // forwarding it in-stream reached clients as an empty 200.
     const accountCount = args.credentials?.availableAccountCount;
     const singleAccount = accountCount != null && Number(accountCount) <= 1;
-    // Native Responses streaming clients are the exception: they receive an in-stream `error` /
-    // `response.failed` as protocol events, so their first data event is released at once.
+    // Release native streams on their first event unless pending replay needs a chance to recover.
     let attempt = 0;
+    let earlyRetries = 0;
     let recovered = false;
+    // A hosted tool or compaction can have side effects before the first output.
+    const earlyRetry = CODEX_EARLY_RETRY && args.stream && !persistent && !compact
+      && !body.tools?.some?.(isHostedTool)
+      && !body.input?.some?.(item => item?.type === RESPONSES_ITEM.ADDITIONAL_TOOLS && item.tools?.some?.(isHostedTool));
     while (true) {
       const nextBody = { ...body, [REASONING_SCOPE]: recovered ? { ...scope, replay: false, allowHistory: false } : scope };
       if (Array.isArray(body.tools)) nextBody.tools = body.tools.map(tool => tool && typeof tool === "object" ? { ...tool } : tool);
       if (body.reasoning && typeof body.reasoning === "object") nextBody.reasoning = { ...body.reasoning };
-      const result = await super.execute({ ...args, body: nextBody });
-      const peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false);
+      const timeout = earlyRetry ? new AbortController() : null;
+      const signal = timeout && args.signal ? AbortSignal.any([args.signal, timeout.signal]) : timeout?.signal || args.signal;
+      const timer = timeout && setTimeout(() => timeout.abort(), CODEX_EARLY_RETRY_TIMEOUT_MS);
+      let result, peek, input, canRecover;
+      try {
+        result = await super.execute({ ...args, body: nextBody, signal });
+        input = result.transformedBody?.input || nextBody.input;
+        canRecover = !recovered && !persistent && !videoIds && !compact && scope.policy.recovery === "retry"
+          && Array.isArray(input) && input.some(item => item?.type === RESPONSES_ITEM.REASONING && item.encrypted_content);
+        peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false, { eager: nativeResponsesStream && !canRecover });
+      } catch (error) {
+        if (!timeout?.signal.aborted || args.signal?.aborted) throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (args.signal?.aborted) throw args.signal.reason;
+      if (timeout?.signal.aborted) {
+        if (earlyRetries++ >= CODEX_EARLY_RETRY_ATTEMPTS) {
+          return { ...result, response: codexSseErrorResponse(HTTP_STATUS.GATEWAY_TIMEOUT, "Codex initial output timeout") };
+        }
+        args.log?.warn?.("RETRY", `CODEX | no initial output within ${CODEX_EARLY_RETRY_TIMEOUT_MS}ms; retry ${earlyRetries}/${CODEX_EARLY_RETRY_ATTEMPTS}`);
+        continue;
+      }
       if (peek.timeoutError) {
         result.response = errorResponse(HTTP_STATUS.GATEWAY_TIMEOUT, peek.timeoutError.message);
         return result;
       }
       const rejected = result.response?.status === HTTP_STATUS.BAD_REQUEST && await rejectedHttpReasoning(result.response);
       if (peek.matched === INVALID_REASONING || rejected) {
-        const input = result.transformedBody?.input || nextBody.input;
         if (!result.response.bodyUsed) {
           await result.response.body?.cancel().catch(() => args.log?.debug?.("CODEX", "Rejected response already closed"));
         }
-        if (!recovered && scope.policy.recovery === "retry" && !body._compact && !args.signal?.aborted && Array.isArray(input)
-          && input.some(item => item?.type === RESPONSES_ITEM.REASONING && item.encrypted_content)) {
+        if (canRecover) {
           rejectReasoningInput(input, scope);
           recovered = true;
           args.log?.warn?.("CODEX", "Retrying once without rejected encrypted reasoning");
@@ -453,7 +483,8 @@ export class CodexExecutor extends BaseExecutor {
             headers: result.response.headers,
           });
         }
-        if (!body._compact) result.response = captureReasoning(result.response, scope);
+        if (videoIds) result.response = decodeCodexVideoReadResponse(result.response, videoIds);
+        else result.response = captureReasoning(result.response, scope);
         return result;
       }
       if (peek.startupOverload && !singleAccount) {
@@ -761,7 +792,7 @@ export class CodexExecutor extends BaseExecutor {
     delete body.reasoning_effort;
 
     // Include reasoning encrypted content (required by Codex backend for reasoning models)
-    if (body.reasoning && body.reasoning.effort && body.reasoning.effort !== 'none') {
+    if (persistent || (body.reasoning?.effort && body.reasoning.effort !== 'none')) {
       const include = Array.isArray(body.include) ? body.include : [];
       body.include = include.includes(ENCRYPTED_REASONING) ? include : [...include, ENCRYPTED_REASONING];
     }

@@ -5,7 +5,7 @@
 // stale or missing file just means those tables keep deciding on their own.
 
 import { getProviderConnections, listCatalogProviders, readProviderCatalogs, saveProviderCatalog } from "@/lib/db/repos/connectionsRepo.js";
-import { selectCatalogAccount, supportsLiveCatalog } from "@/shared/utils/selectableModels";
+import { selectCatalogAccount, supportsSharedCatalog } from "@/shared/utils/selectableModels";
 import fs from "node:fs";
 import path from "node:path";
 import { CATALOG_FILE, CATALOG_RAW_FILE, CATALOG_VERSION, invalidateCatalog, installCatalogSource } from "open-sse/providers/catalogOverride.js";
@@ -415,7 +415,7 @@ export function getProviderCatalog(provider, force = false) {
 
 async function scanProviders() {
   try {
-    const providers = (await listCatalogProviders()).filter(supportsLiveCatalog);
+    const providers = (await listCatalogProviders()).filter(supportsSharedCatalog);
     const active = new Set(providers.map(({ provider }) => provider));
     for (const map of [pool.syncedAt, pool.retryAfter, pool.lastFailed]) {
       for (const provider of map.keys()) {
@@ -441,7 +441,7 @@ export function startProviderModelSync() {
       pool.lastFailed.delete(provider);
     },
     enqueue(conn) {
-      if (!supportsLiveCatalog(conn) || !dueForSync(conn.provider, pool.syncedAt.get(conn.provider))) return;
+      if (!supportsSharedCatalog(conn) || !dueForSync(conn.provider, pool.syncedAt.get(conn.provider))) return;
       void getProviderCatalog(conn.provider);
     },
   };
