@@ -1,4 +1,4 @@
-# Unreleased
+# v0.6.6-beta.4 (2026-12-24)
 
 - Restore web fetch in the omp processing extension using the configured 9Router provider, without Firecrawl environment variables.
 - Combine usage, compaction, and processing in one 9Router omp extension with an optional custom provider ID.
