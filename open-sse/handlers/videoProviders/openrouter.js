@@ -17,10 +17,15 @@ function headers(config, token) {
 }
 
 export default {
-  buildRequest({ config, action, requestId, rawBody, contentType, token }) {
+  buildRequest({ config, action, requestId, job, rawBody, contentType, token }) {
     const base = config.baseUrl.replace(/\/$/, "");
 
     if (requestId) {
+      if (job?.contentIndex != null) {
+        const url = `${base}/${encodeURIComponent(requestId)}/content`;
+        return { method: "GET", url: job.contentIndex ? `${url}?index=${job.contentIndex}` : url,
+          headers: { ...headers(config, token), Accept: "video/*" } };
+      }
       return { method: "GET", url: `${base}/${encodeURIComponent(requestId)}`, headers: headers(config, token) };
     }
     if (!SUPPORTED_ACTIONS.has(action)) {
@@ -35,5 +40,15 @@ export default {
       headers: { ...headers(config, token), "Content-Type": "application/json" },
       body: rawBody,
     };
+  },
+
+  async parseContent(response) {
+    const type = response.headers.get("content-type")?.split(";", 1)[0];
+    if (!response.body || !type?.startsWith("video/") && type !== "application/octet-stream") {
+      await response.body?.cancel();
+      throw new Error("Unexpected OpenRouter video content type");
+    }
+    return new Response(response.body, { headers: { "Content-Type": type, "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*" } });
   },
 };

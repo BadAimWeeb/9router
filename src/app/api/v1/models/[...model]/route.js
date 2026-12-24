@@ -1,5 +1,9 @@
 import { buildModelsList } from "../route.js";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
+import { getModelInfo } from "@/sse/services/model.js";
+import { getModelMeta } from "open-sse/config/providerModels.js";
+import { supportsOmpVideoModel } from "../../omp-runners/videos/adapter.js";
+import { authenticateAsync } from "@/sse/services/asyncProvider.js";
 
 // URL slug → service kind(s). `web` covers both webSearch and webFetch.
 const KIND_SLUG_MAP = {
@@ -18,7 +22,13 @@ const KIND_SLUG_MAP = {
 };
 
 // Dedicated runner metadata understood by omp's OpenAI model-list discovery.
-const OMP_MEDIA_OUTPUTS = new Map([["image", "image"], ["tts", "speech"], ["stt", "transcription"]]);
+const OMP_MEDIA_OUTPUTS = new Map([["image", "image"], ["tts", "speech"], ["stt", "transcription"], ["embedding", "embedding"]]);
+
+// omp judges send System One `questions`; extraction models need `fields` instead.
+async function ompJudges(rows) {
+  const targets = await Promise.all(rows.map(row => getModelInfo(row.id)));
+  return rows.filter((_, i) => getModelMeta(targets[i].provider, targets[i].model)?.payloadShape !== "fields");
+}
 
 const LLM_KIND = "llm";
 
@@ -53,7 +63,14 @@ export async function GET(request, { params }) {
     const path = Array.isArray(model) ? model : [model];
     const identifier = path.filter(Boolean).join("/");
     const ompMedia = identifier === "omp-media";
-    const kindFilter = path.length === 1 ? (ompMedia ? [...OMP_MEDIA_OUTPUTS.keys()] : KIND_SLUG_MAP[identifier]) : null;
+    const ompJudge = identifier === "omp-judge";
+    const ompVideo = identifier === "omp-video";
+    const kind = ompJudge ? "systemone" : ompVideo ? "video" : identifier;
+    const kindFilter = path.length === 1 ? (ompMedia ? [...OMP_MEDIA_OUTPUTS.keys()] : KIND_SLUG_MAP[kind]) : null;
+    if (ompVideo && kindFilter) {
+      const auth = await authenticateAsync(request);
+      if (auth instanceof Response) return auth;
+    }
     const keyAccess = await getKeyAccessContext(request);
 
     if (kindFilter) {
@@ -62,6 +79,11 @@ export async function GET(request, { params }) {
         const output = OMP_MEDIA_OUTPUTS.get(model.kind);
         return output ? [{ ...model, output_modalities: [output] }] : [];
       }) });
+      if (ompJudge) return json({ object: "list", data: await ompJudges(data) });
+      if (ompVideo) {
+        const targets = await Promise.all(data.map(row => getModelInfo(row.id)));
+        return json({ object: "list", data: data.filter((_, i) => supportsOmpVideoModel(targets[i].provider, targets[i].model)) });
+      }
       return json({ object: "list", data });
     }
 

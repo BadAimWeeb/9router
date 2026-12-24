@@ -22,35 +22,53 @@ export function ompModelOverride(model, baseUrl) {
     v2StreamingEnabled: streaming === true && trigger === true } };
 }
 
-export function ompMediaProviderConfig(baseUrl, apiKey) {
-  return {
-    baseUrl: `${baseUrl.replace(/\/+$/, "")}/omp-media/v1`,
+// omp selects the runner per provider or advertised output, so judges need a
+// provider of their own. Neither entry names a model: omp discovers them.
+const DISCOVERY_PROVIDERS = {
+  "9router-media": { path: "omp-media/v1", api: "openai-completions" },
+  "9router-judge": { path: "omp-judge/v1", api: "openrouter-decisions" },
+};
+
+export function ompDiscoveryProviders(baseUrl, apiKey) {
+  return Object.fromEntries(Object.entries(DISCOVERY_PROVIDERS).map(([id, { path, api }]) => [id, {
+    baseUrl: `${baseUrl.replace(/\/+$/, "")}/${path}`,
     apiKey,
-    api: "openai-completions",
+    api,
     authHeader: true,
     discovery: { type: "openai-models-list" },
+  }]));
+}
+
+// Settings omp keeps outside models.yml. Shown for review, never written by setup.
+export function ompWebConfig(baseUrl, apiKey) {
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/omp-web`;
+  return {
+    settings: { searxng: { endpoint, token: apiKey }, modelRoles: { web: "web/searxng" }, providers: { fetch: "firecrawl" } },
+    env: { FIRECRAWL_BASE_URL: endpoint, FIRECRAWL_API_KEY: apiKey },
   };
 }
 
-function isManagedOmpMediaProvider(providers) {
-  const base = providers["9router"]?.baseUrl;
-  const media = providers["9router-media"];
-  if (!base || !media) return false;
-  const expected = ompMediaProviderConfig(base, providers["9router"].apiKey);
-  return Object.keys(media).length === Object.keys(expected).length && media.baseUrl === expected.baseUrl &&
-    media.apiKey === expected.apiKey && media.api === expected.api && media.authHeader === true &&
-    media.discovery?.type === expected.discovery.type && Object.keys(media.discovery).length === 1;
+function isManagedDiscoveryProvider(providers, id) {
+  const { baseUrl, apiKey } = providers["9router"] ?? {};
+  const current = providers[id];
+  if (!baseUrl || !current) return false;
+  const expected = ompDiscoveryProviders(baseUrl, apiKey)[id];
+  return Object.keys(current).length === Object.keys(expected).length && current.baseUrl === expected.baseUrl &&
+    current.apiKey === expected.apiKey && current.api === expected.api && current.authHeader === true &&
+    current.discovery?.type === expected.discovery.type && Object.keys(current.discovery).length === 1;
 }
 
 export function configureOmpProviders(providers, catalog, baseUrl, apiKey) {
-  if (!Object.hasOwn(providers, "9router-media") || isManagedOmpMediaProvider(providers)) {
-    providers["9router-media"] = ompMediaProviderConfig(baseUrl, apiKey);
+  for (const [id, config] of Object.entries(ompDiscoveryProviders(baseUrl, apiKey))) {
+    if (!Object.hasOwn(providers, id) || isManagedDiscoveryProvider(providers, id)) providers[id] = config;
   }
   providers["9router"] = ompProviderConfig(catalog, baseUrl, apiKey, providers["9router"]);
 }
 
 export function removeOmpProviders(providers) {
-  if (isManagedOmpMediaProvider(providers)) delete providers["9router-media"];
+  for (const id of Object.keys(DISCOVERY_PROVIDERS)) {
+    if (isManagedDiscoveryProvider(providers, id)) delete providers[id];
+  }
   delete providers["9router"];
 }
 

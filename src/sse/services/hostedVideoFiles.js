@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, rm, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -20,6 +20,8 @@ const UPLOAD_TIMEOUT_MS = 30_000;
 const MIN_TTL_SECONDS = 3600;
 const MAX_TTL_SECONDS = 86_400;
 const STAGED_TTL_MS = 5 * 60 * 1000;
+const GENERATED_TTL_MS = 60 * 60 * 1000;
+const GENERATED_VIDEO = /^data:(video\/(?:mp4|webm|quicktime));base64,([A-Za-z0-9+/]+={0,2})$/;
 const BASE64_CHUNK_CHARS = 64 * 1024;
 const UPLOAD_BUSY = "Too many video uploads in progress.";
 const STORAGE_FULL = "Hosted video storage is full. Delete an uploaded file or wait for it to expire.";
@@ -128,7 +130,8 @@ function availableFile(owner, id) {
 }
 
 export async function withHostedVideoFile(owner, id, operation) {
-  const record = hostedVideoEnabled() && availableFile(owner, id);
+  const file = hostedVideoEnabled() && availableFile(owner, id);
+  const record = file && !file.generated && file;
   if (!record) throw new Error(NOT_FOUND);
   record.leases++;
   try {
@@ -298,6 +301,50 @@ export async function withStagedHostedVideos(owner, encodedVideos, signal, opera
   }
 }
 
+export async function storeGeneratedVideo(owner, provider, model, url, signal) {
+  const match = typeof url === "string" && GENERATED_VIDEO.exec(url);
+  if (!match) return errorResponse(502, "Invalid generated video content.", HEADERS);
+  const [, mimeType, encoded] = match;
+  const bytes = decodedBytes(encoded);
+  if (!bytes || bytes > MAX_FILE_BYTES) return errorResponse(502, "Generated video exceeds the storage limit.", HEADERS);
+  if (state.uploads >= MAX_UPLOADS) return errorResponse(429, UPLOAD_BUSY, HEADERS);
+  let record;
+  state.uploads++;
+  try {
+    const directory = await storageDirectory();
+    if (storageFull(owner, 1, bytes)) return errorResponse(429, STORAGE_FULL, HEADERS);
+    record = reserveFile(owner, directory, bytes, "video", GENERATED_TTL_MS);
+    record.generated = { provider, model, mimeType };
+    await writeFile(record, Readable.from(decodeChunks(encoded), { objectMode: false }), signal);
+    return record.id.replace("file-", "video_9r_");
+  } catch {
+    if (record) {
+      record.writing = false;
+      await retire(record);
+    }
+    return errorResponse(503, STORAGE_UNAVAILABLE, HEADERS);
+  } finally {
+    state.uploads--;
+  }
+}
+
+export function findGeneratedVideo(owner, id) {
+  const record = availableFile(owner, id.replace("video_9r_", "file-"));
+  if (!record?.generated) return null;
+  const { mimeType, provider, model } = record.generated;
+  return { provider, model, download() {
+    if (availableFile(owner, record.id) !== record) return errorResponse(404, "Video content is unavailable.", HEADERS);
+    record.leases++;
+    const file = createReadStream(record.path);
+    file.once("close", () => {
+      record.leases--;
+      if (record.retired) void clean(record);
+    });
+    return new Response(Readable.toWeb(file), { headers: { ...HEADERS, "Content-Type": mimeType,
+      "Content-Length": String(record.bytes), "X-Content-Type-Options": "nosniff" } });
+  } };
+}
+
 export async function uploadHostedVideoFile(request) {
   const owner = await hostedVideoOwner(request);
   if (owner instanceof Response) return owner;
@@ -331,14 +378,14 @@ export async function getHostedVideoFile(request, id) {
   const owner = await hostedVideoOwner(request);
   if (owner instanceof Response) return owner;
   const record = availableFile(owner, id);
-  return record ? Response.json(metadata(record), { headers: HEADERS }) : errorResponse(404, NOT_FOUND, HEADERS);
+  return record && !record.generated ? Response.json(metadata(record), { headers: HEADERS }) : errorResponse(404, NOT_FOUND, HEADERS);
 }
 
 export async function deleteHostedVideoFile(request, id) {
   const owner = await hostedVideoOwner(request);
   if (owner instanceof Response) return owner;
   const record = availableFile(owner, id);
-  if (!record) return errorResponse(404, NOT_FOUND, HEADERS);
+  if (!record || record.generated) return errorResponse(404, NOT_FOUND, HEADERS);
   await retire(record);
   return Response.json({ id, object: "file", deleted: true }, { headers: HEADERS });
 }

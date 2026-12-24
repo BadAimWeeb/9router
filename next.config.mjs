@@ -115,9 +115,13 @@ const nextConfig = {
       },
       // omp's native discovery probes /models under the same base as its runners.
       { source: "/v1/omp-media/v1/models", destination: "/api/v1/models/omp-media" },
-      ...["audio/speech", "audio/transcriptions", "images/generations", "images/edits"].map(endpoint => ({
+      ...["audio/speech", "audio/transcriptions", "images/generations", "images/edits", "embeddings"].map(endpoint => ({
         source: `/v1/omp-media/v1/${endpoint}`, destination: `/api/v1/${endpoint}`
       })),
+      // Judges need their own provider: omp takes the decision API from the provider, not the row.
+      { source: "/v1/omp-judge/v1/models", destination: "/api/v1/models/omp-judge" },
+      { source: "/v1/omp-judge/v1/decisions", destination: "/api/v1/decisions" },
+      { source: "/v1/omp-runners/rerank", destination: "/api/v1/rerank" },
       {
         source: "/v1/:path*",
         destination: "/api/v1/:path*"

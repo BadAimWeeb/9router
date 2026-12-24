@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ompCompactionConfig, ompMediaProviderConfig, piModelOverride } from "../../../integrations/9router-usage/compaction.js";
+import { ompCompactionConfig, ompDiscoveryProviders, ompWebConfig, piModelOverride } from "../../../integrations/9router-usage/compaction.js";
 import { discoveredPiModel } from "../utils/piModels.js";
 import ManualConfigModal from "./ManualConfigModal";
 import Select from "./Select";
@@ -141,6 +141,7 @@ function quotaConfigs(mode, harness, url, config, key) {
     ];
   }
   const extension = mode === "omp";
+  const web = ompWebConfig(url, key || "<your 9Router API key>");
   return [
     ...(extension ? [
       { filename: "Install prompt for omp · no key included", content: ompInstructions(url) },
@@ -156,7 +157,11 @@ function quotaConfigs(mode, harness, url, config, key) {
     disableStrictTools: true
     discovery:
       type: ${mode === "litellm" ? "litellm" : "openai-models-list"}${extension ? "" : config.yaml}
-  9router-media: ${JSON.stringify(ompMediaProviderConfig(url, key || "NINEROUTER_API_KEY"))}` },
+${Object.entries(ompDiscoveryProviders(url, key || "NINEROUTER_API_KEY")).map(([id, provider]) => `  ${id}: ${JSON.stringify(provider)}`).join("\n")}` },
+    { filename: "Optional · 9Router web search and fetch · merge into ~/.omp/agent/config.yml",
+      content: Object.entries(web.settings).map(([section, values]) => `${section}:\n${Object.entries(values).map(([name, value]) => `  ${name}: ${JSON.stringify(value)}`).join("\n")}`).join("\n") },
+    { filename: "Optional · required for web fetch · set in the shell that starts omp",
+      content: Object.entries(web.env).map(([name, value]) => `export ${name}=${shellQuote(value)}`).join("\n") },
     ...(extension ? [
       { filename: "4. Restart omp normally · settings sync automatically", content: "omp" },
       { filename: "5. Enter /usage in omp, or check from a separate terminal", content: OMP_USAGE },
@@ -191,7 +196,7 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, ap
       <DemoKeySelect selection={selection} />
       {!demo && <p className="text-xs text-text-muted">Set <code>NINEROUTER_API_KEY</code> in your shell before starting {harness}.</p>}
       {harness === "omp" && mode !== "kimi" && <p className="text-xs leading-relaxed text-text-muted">
-        Restart omp to discover native media under <code>9router-media</code>. In omp, choose models for the speech, dictation, and image roles only if you want to change those assignments. No media model IDs are written to YAML.
+        Restart omp to discover speech, dictation, image, and embedding models under <code>9router-media</code>, and decision models under <code>9router-judge</code>. Assign them to omp roles only if you want to change those assignments. No model IDs are written to YAML. Web search and fetch use the optional settings below. omp has no native video generation tool; use the 9Router processing extension for that.
       </p>}
       {discover && <div className="text-xs leading-relaxed text-text-muted" role="status">
         {loading ? "Checking model capabilities on this 9Router instance…" : <>

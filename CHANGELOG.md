@@ -1,3 +1,8 @@
+# Unreleased
+
+- omp discovers embedding models under `9router-media` and decision models under the new `9router-judge` provider. Its native web search and fetch can use 9Router through `/v1/omp-web`. The omp processing extension no longer duplicates decisions, search, and fetch.
+- The omp processing extension discovers video generation and rerank models at runtime and exposes them to omp's native runners without hardcoded model IDs.
+
 # v0.6.6-beta.2 (2026-12-23)
 
 - Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.

@@ -4,6 +4,7 @@ import { refreshTokenByProvider } from "../services/tokenRefresh.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getVideoAdapter } from "./videoProviders/index.js";
 import { extractUsage } from "../utils/usageTracking.js";
+import { proxyAwareFetch } from "../utils/proxyFetch.js";
 
 // Upstream fetch deadline for video job submission/polling (the job itself is
 // async upstream — this only bounds the HTTP round-trip, not video rendering).
@@ -177,6 +178,7 @@ export async function handleVideoProxyCore({
   log,
   onCredentialsRefreshed,
   onUsage,
+  ownedRunner = false,
 }) {
   // Executor-driven providers (browser-automation web providers, e.g.
   // muse-web): the registry marks them with videoConfig.executorDriven and the
@@ -227,8 +229,11 @@ export async function handleVideoProxyCore({
         })
       : defaultPlan();
     if (plan.error) return { planError: plan };
-    const init = { method: plan.method, headers: plan.headers, body: plan.body, signal: fetchSignal };
-    return { response: plan.fetch ? await plan.fetch(plan.url, init) : await fetch(plan.url, init) };
+    const init = { method: plan.method, headers: plan.headers, body: plan.body, signal: fetchSignal,
+      ...(ownedRunner && { redirect: "error", noReplay: true }) };
+    const response = plan.fetch ? await plan.fetch(plan.url, init) : ownedRunner
+      ? await proxyAwareFetch(plan.url, init, credentials?.providerSpecificData) : await fetch(plan.url, init);
+    return { response };
   };
 
   const method = requestId ? "GET" : "POST";
@@ -277,6 +282,9 @@ export async function handleVideoProxyCore({
 
   let bodyText;
   try {
+    if (upstream.ok && job?.contentIndex != null && adapter?.parseContent) {
+      return { success: true, response: await adapter.parseContent(upstream) };
+    }
     if (upstream.ok && adapter?.parseResponse) {
       const result = await adapter.parseResponse(upstream, { credentials, signal: fetchSignal, job, requestId });
       if (result instanceof Response) return { success: true, response: result };

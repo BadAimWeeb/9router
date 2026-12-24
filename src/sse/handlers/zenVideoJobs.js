@@ -5,6 +5,7 @@ import { saveRequestUsage } from "@/lib/usageDb.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
 import { canonicalizeUsage } from "open-sse/utils/usageTracking.js";
 import { videoConfig } from "open-sse/providers/zenVideo.js";
+import { normalizeRunnerVideoPoll } from "./runnerVideoJobs.js";
 
 export const ZEN = "opencode-zen";
 export const NANO_VIDEO = "nanogpt-payg";
@@ -71,8 +72,8 @@ function billedTokens(usage) {
   return canonicalizeUsage(usage) || {};
 }
 
-export async function loadOwnedVideoJob(request, id, content) {
-  const auth = await authenticateAsync(request);
+export async function loadOwnedVideoJob(request, id, content, auth = null) {
+  auth ??= await authenticateAsync(request);
   if (auth instanceof Response) return auth;
   const row = await loadAsyncResource(auth, "video", id);
   if (row instanceof Response) return row;
@@ -80,7 +81,8 @@ export async function loadOwnedVideoJob(request, id, content) {
   const { provider } = row;
   const isDeepRelay = provider === DEEPRELAY_VIDEO;
   const family = provider === ZEN ? videoConfig.families[model] : undefined;
-  if (!isDeepRelay && provider !== NANO_VIDEO && !family) return asyncError(404, "Video job not found.");
+  const runner = row.metadata.runner === true;
+  if (!runner && !isDeepRelay && provider !== NANO_VIDEO && !family) return asyncError(404, "Video job not found.");
   const denied = await enforceKeyAccessResolved(auth.access, null, provider, model, { quiet: true });
   if (denied) return denied;
   const pin = request.headers.get("x-connection-id");
@@ -89,11 +91,11 @@ export async function loadOwnedVideoJob(request, id, content) {
   if (content) {
     const indexes = new URL(request.url).searchParams.getAll("index");
     const index = indexes[0] ?? "0";
-    if ((isDeepRelay ? index !== "0" : family !== "openrouter") || indexes.length > 1 || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index))) {
+    if ((runner ? provider !== "openrouter" : isDeepRelay ? index !== "0" : family !== "openrouter") || indexes.length > 1 || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index))) {
       return asyncError(400, "Invalid video content request.");
     }
     // A direct download must not bypass the poll that settles the owner's bill.
-    if (!await hasAsyncUsageReceipt(id)) return asyncError(404, "Poll the video job until it completes before downloading.");
+    if (!runner && !await hasAsyncUsageReceipt(id)) return asyncError(404, "Poll the video job until it completes before downloading.");
     contentIndex = Number(index);
   }
   const connection = await asyncResourceConnection(row);
@@ -102,6 +104,8 @@ export async function loadOwnedVideoJob(request, id, content) {
   const credentials = { ...connection, connectionId: row.connectionId, providerSpecificData: { ...connection.providerSpecificData, ...proxy } };
   const job = {
     id, model, family, upstreamId: row.upstreamId, contentIndex,
+    ...(runner && { runner, completed: row.metadata.completed && { ...row.metadata.completed, id },
+      normalizePoll: response => normalizeRunnerVideoPoll(response, row, credentials) }),
     async settle(result) {
       const success = result.status === "completed";
       await saveRequestUsage({

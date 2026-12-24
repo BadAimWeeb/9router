@@ -132,7 +132,7 @@ export async function POST(request) {
 
     return NextResponse.json({
       success: true,
-      message: "Oh My Pi settings applied. Restart omp to discover chat and native media models. Existing model roles were not changed.",
+      message: "Oh My Pi settings applied. Restart omp to discover chat, media, embedding, and judge models. Existing model roles were not changed. See Manual Config for optional web search and fetch settings.",
       configPath: getOmpModelsYmlPath(),
     });
   } catch (err) {
