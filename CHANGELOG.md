@@ -1,6 +1,7 @@
 # Unreleased (fork)
 
 - Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.
+- Recover tool calls from DeepSeek models that OpenAI-compatible providers return as DSML text, for streaming and JSON responses.
 
 - Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.
 - Offer optional MCP processing tools and native omp media discovery. Support per-model context compaction, quota reporting, and on-demand usage refresh in the omp and Pi integrations.

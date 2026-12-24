@@ -28,6 +28,7 @@ import { handleStreamingResponse, buildOnStreamComplete } from "./chatCore/strea
 import { detectClientTool, isNativePassthrough } from "../utils/clientDetector.js";
 import { dedupeTools } from "../utils/toolDeduper.js";
 import { takeRenamedToolNames } from "../utils/opencodeFingerprint.js";
+import { recoverDsmlToolCalls } from "../utils/dsmlToolCalls.js";
 import { injectCaveman } from "../rtk/caveman.js";
 import { injectPonytail } from "../rtk/ponytail.js";
 import { injectCustomPrompt } from "../rtk/customPrompt.js";
@@ -648,6 +649,12 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
 
   const renamedToolNames = takeRenamedToolNames(translatedBody);
   if (renamedToolNames?.size) toolNameMap = new Map([...(toolNameMap || []), ...renamedToolNames]);
+
+  // Runs before turn capture so stored history matches the tool calls the client replays.
+  if (providerResponseFormat === FORMATS.OPENAI) {
+    providerResponse = recoverDsmlToolCalls(providerResponse, { provider, model, request: finalBody?.tools ? finalBody : translatedBody,
+      stream: stream && (clientRequestedStreaming || !providerRequiresStreaming) });
+  }
 
   // Claude OAuth and Codex observe their own responses after handling provider-specific retries.
   if ((reasoning.capture || reasoning.trackIssuer) && !reasoning.policy.captureInExecutor && providerResponseFormat === targetFormat) {
