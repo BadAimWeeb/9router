@@ -49,18 +49,19 @@ export default {
     return { method: "GET", url: url.href, headers: { ...headers, Prefer: "respond-async" } };
   },
 
-  async parseResponse(response, { credentials, signal } = {}) {
+  async parseResponse(response, { credentials, requestId, signal } = {}) {
     if ((response.headers.get("content-type") || "").startsWith("video/")) {
       const url = storedUrl(response);
       await response.body?.cancel();
-      return completed(url);
+      return completed(url, requestId);
     }
     const job = await response.json();
     if (!JOB_ID.test(job?.id || "")) throw new Error("Invalid Pollinations video job response");
+    if (requestId && job.id !== requestId) throw new Error("Mismatched Pollinations video job ID");
     if (job.status === "failed") return { ...job, request_id: job.id };
     if (job.status === "succeeded") {
       // Fetch only the fixed authenticated result endpoint, never an upstream-provided URL.
-      const result = await fetch(`${BASE}/v1/jobs/${job.id}/result`, { headers: pollinationsHeaders(credentials), signal });
+      const result = await fetch(`${BASE}/v1/jobs/${job.id}/result`, { headers: pollinationsHeaders(credentials), signal, redirect: "error" });
       if (!result.ok) throw new Error(`Pollinations video result failed (${result.status})`);
       const url = storedUrl(result);
       await result.body?.cancel();

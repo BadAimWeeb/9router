@@ -17,7 +17,8 @@ const encodeJobId = (name) => Buffer.from(name, "utf8").toString("base64url");
 // Operation name shape: projects/{p}/locations/{l}/publishers/{pub}/models/{m}/operations/{op}.
 // Anchored and single-segment-per-field so a decoded path can never carry `..` or a
 // host-changing prefix into the request URL.
-const OPERATION_NAME_RE = /^projects\/[^/]+\/locations\/[^/]+\/publishers\/[^/]+\/models\/[^/]+\/operations\/[^/]+$/;
+const SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+const OPERATION_NAME_RE = /^projects\/[\w-][\w.-]*\/locations\/[\w-][\w.-]*\/publishers\/google\/models\/[\w-][\w.-]*\/operations\/[\w-][\w.-]*$/;
 
 function modelPathOf(operationName) {
   return operationName.slice(0, operationName.indexOf("/operations/"));
@@ -109,7 +110,7 @@ function fromVertexOperation(json) {
 }
 
 export default {
-  async buildRequest({ config, action, requestId, rawBody, contentType, credentials, log }) {
+  async buildRequest({ config, action, requestId, job, rawBody, contentType, credentials, log }) {
     if (contentType && !contentType.includes("application/json")) {
       return { error: "Vertex video requires an application/json body" };
     }
@@ -117,15 +118,24 @@ export default {
     const auth = await resolveAuth(credentials, log);
     if (auth.error) return { error: auth.error };
     const { token, projectId, location } = auth;
+    if (!SEGMENT.test(projectId) || !SEGMENT.test(location)) return { error: "Invalid Vertex video project or location" };
+    const modelRoot = `projects/${projectId}/locations/${location}/publishers/google/models/`;
     const base = (config.baseUrl || "https://aiplatform.googleapis.com").replace(/\/$/, "");
     const headers = { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 
     if (requestId) {
       const operationName = decodeJobId(requestId);
       if (!operationName) return { error: "Invalid Vertex video job id" };
+      const operationModel = modelPathOf(operationName);
+      // Google may spell the project as its numeric ID in returned operations.
+      const expectedModel = job?.runner && modelRoot + job.model;
+      const sameLocationAndModel = operationModel.slice(operationModel.indexOf("/locations/")) === modelRoot.slice(modelRoot.indexOf("/locations/")) + job?.model;
+      if (expectedModel && operationModel !== expectedModel && !(/^projects\/\d+\//.test(operationModel) && sameLocationAndModel)) {
+        return { error: "Mismatched Vertex video operation" };
+      }
       return {
         method: "POST",
-        url: `${base}/v1/${modelPathOf(operationName)}:fetchPredictOperation`,
+        url: `${base}/v1/${expectedModel || operationModel}:fetchPredictOperation`,
         headers,
         body: JSON.stringify({ operationName }),
       };
@@ -144,12 +154,12 @@ export default {
     }
     if (!body.model) return { error: "Vertex video requires a model (e.g. vertex/veo-3.1-generate-preview)" };
     // Plain model id only — a path segment carrying "/" or ".." would rewrite the URL.
-    if (!/^[A-Za-z0-9._-]+$/.test(body.model)) return { error: "Invalid Vertex video model id" };
+    if (!SEGMENT.test(body.model)) return { error: "Invalid Vertex video model id" };
     if (!body.prompt && !body.image && !body.image_url) return { error: "Vertex video requires a prompt or an image" };
 
     return {
       method: "POST",
-      url: `${base}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${body.model}:predictLongRunning`,
+      url: `${base}/v1/${modelRoot}${body.model}:predictLongRunning`,
       headers,
       body: JSON.stringify(toVertexBody(body)),
     };

@@ -17,6 +17,7 @@ import { saveRequestUsage } from "@/lib/usageDb.js";
 import { extractUsageCost } from "open-sse/utils/usageTracking.js";
 import { ZEN, NANO_VIDEO, DEEPRELAY_VIDEO, authorizeZenVideo, loadOwnedVideoJob, newNanoVideoJob, newZenVideoJob, newDeepRelayVideoJob } from "./zenVideoJobs.js";
 import { asyncError, authenticateAsync, authorizeAsyncModel } from "../services/asyncProvider.js";
+import { registerRunnerVideo } from "./runnerVideoJobs.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
@@ -149,7 +150,7 @@ async function runVideoCreation(options, { model, connectionId, apiKey, endpoint
 /**
  * POST /v1/videos/{generations|edits|extensions} — async job creation proxy.
  */
-export async function handleVideoCreate(request, action) {
+export async function handleVideoCreate(request, action, { runner = false } = {}) {
   const authError = await requireValidApiKey(request);
   if (authError) return authError;
 
@@ -164,10 +165,10 @@ export async function handleVideoCreate(request, action) {
   // we cannot read a model from (multipart) is denied for restricted keys.
   const createOwnedJob = OWNED_VIDEO_JOBS.get(provider);
   const owner = provider === ZEN ? await authorizeZenVideo(request, action, model)
-    : createOwnedJob ? await authenticateAsync(request) : null;
+    : createOwnedJob || runner ? await authenticateAsync(request) : null;
   if (owner instanceof Response) return owner;
   if (owner && provider !== ZEN) {
-    if (action !== "generations") return asyncError(400, `${provider === NANO_VIDEO ? "NanoGPT" : "DeepRelay"} supports video generations only.`);
+    if (action !== "generations") return asyncError(400, "Owned video jobs support video generations only.");
     const denied = await authorizeAsyncModel(owner, provider, model);
     if (denied) return denied;
   }
@@ -181,7 +182,7 @@ export async function handleVideoCreate(request, action) {
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
-  if (owner) {
+  if (createOwnedJob) {
     // The Console adapter translates the parsed body; avoid round-tripping inline media twice.
     bodyInfo.parsed.model = model;
     forwardBody = null;
@@ -208,7 +209,7 @@ export async function handleVideoCreate(request, action) {
       signal: request.signal,
       log,
     }, usageContext);
-    if (result.success) return result.response;
+    if (result.success) return runner ? registerRunnerVideo(result.response, owner, provider, model, null, request.signal) : result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Video generation failed");
   }
 
@@ -235,8 +236,9 @@ export async function handleVideoCreate(request, action) {
 
     const result = await runVideoCreation({
       provider,
+      ownedRunner: runner && !createOwnedJob,
       action,
-      job: owner ? createOwnedJob(owner, refreshedCredentials, bodyInfo.parsed) : undefined,
+      job: createOwnedJob?.(owner, refreshedCredentials, bodyInfo.parsed),
       rawBody: forwardBody,
       contentType: bodyInfo.contentType || null,
       idempotencyKey,
@@ -258,6 +260,9 @@ export async function handleVideoCreate(request, action) {
     if (result.success) {
       await clearAccountError(credentials.connectionId, credentials, model);
       log.info("VIDEO", `${provider.toUpperCase()} | ${action} accepted (connection ${credentials.connectionId})`);
+      if (runner && !createOwnedJob) {
+        return registerRunnerVideo(result.response, owner, provider, model, refreshedCredentials, request.signal);
+      }
       return withConnectionHeader(result.response, credentials.connectionId);
     }
 
@@ -282,7 +287,7 @@ export async function handleVideoCreate(request, action) {
  * Console jobs are owned by the submitting key and connection. Other
  * providers use the caller's x-connection-id to pin the original account.
  */
-export async function handleVideoGet(request, requestId, { content = false } = {}) {
+export async function handleVideoGet(request, requestId, { content = false, resource: loadedResource } = {}) {
   const owned = content || requestId?.startsWith("video_9r_");
   const authError = owned ? null : await requireValidApiKey(request);
   if (authError) return authError;
@@ -290,8 +295,9 @@ export async function handleVideoGet(request, requestId, { content = false } = {
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
   const preferredConnectionId = request.headers.get("x-connection-id") || null;
-  const resource = owned ? await loadOwnedVideoJob(request, requestId, content) : null;
+  const resource = owned ? loadedResource ?? await loadOwnedVideoJob(request, requestId, content) : null;
   if (resource instanceof Response) return resource;
+  if (resource?.job.completed) return Response.json(resource.job.completed, { headers: { "Cache-Control": "no-store" } });
   const provider = resource?.provider ?? await resolveGetProvider(request, preferredConnectionId);
   if (!owned && OWNED_VIDEO_JOBS.has(provider)) return errorResponse(404, "Video job not found.");
   const credentials = resource?.credentials || await getProviderCredentials(provider, null, null, { preferredConnectionId });
@@ -302,8 +308,9 @@ export async function handleVideoGet(request, requestId, { content = false } = {
   const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
   const result = await handleVideoProxyCore({
+    ownedRunner: resource?.job.runner === true,
     provider,
-    requestId,
+    requestId: resource?.job.runner ? resource.job.upstreamId : requestId,
     job: resource?.job,
     credentials: refreshedCredentials,
     signal: request.signal,
@@ -320,6 +327,9 @@ export async function handleVideoGet(request, requestId, { content = false } = {
 
   if (result.success) {
     await clearAccountError(credentials.connectionId, credentials, resource?.job.model ?? null);
+    if (resource?.job.runner && resource.job.contentIndex == null) {
+      return resource.job.normalizePoll(result.response);
+    }
     return withConnectionHeader(result.response, credentials.connectionId);
   }
 

@@ -99,14 +99,19 @@ function credentialDigest(connection) {
     const { accountId, orgId } = connection.providerSpecificData || {};
     scope.push("oauth", accountId, orgId);
   }
+  if (connection.provider === "vertex") {
+    const { projectId, location } = connection.providerSpecificData || {};
+    scope.push("vertex", connection.authType, connection.projectId, projectId, location,
+      connection.authType === "oauth" ? connection.refreshToken || connection.accessToken : null);
+  }
   if (isOpenAICompatibleProvider(connection.provider)) scope.push(compatibleResponsesRoot(connection));
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
 export async function asyncResourceConnection(resource) {
   const connection = await getProviderConnectionById(resource.connectionId);
-  const consoleOAuth = resource.kind === "video" && resource.provider === "opencode-zen" && connection?.authType === "oauth";
-  const usable = consoleOAuth ? connection.accessToken || connection.refreshToken : connection?.authType === "apikey" && connection.apiKey;
+  const videoOAuth = resource.kind === "video" && ["opencode-zen", "vertex"].includes(resource.provider) && connection?.authType === "oauth";
+  const usable = videoOAuth ? connection.accessToken || connection.refreshToken : connection?.authType === "apikey" && connection.apiKey;
   if (!connection?.isActive || connection.provider !== resource.provider || !usable || credentialDigest(connection) !== resource.credentialDigest) {
     return asyncError(409, "The upstream connection for this resource is no longer available with its original credentials.");
   }

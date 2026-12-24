@@ -126,6 +126,9 @@ export function documentServiceHandler(kind, { externalExtraction = false } = {}
           if (!documents.length) return errorResponse(422, "The parser returned no indexable text");
           return Response.json(documents, { headers: CORS_HEADERS });
         }
+        if (kind === "rerank" && body.return_documents === false) {
+          for (const result of data.results) delete result.document;
+        }
         return Response.json(data, { headers: CORS_HEADERS });
       }
       lastResponse = errorResponse(statusCode, message, retryAfter ? { "Retry-After": retryAfter } : null);

@@ -71,6 +71,17 @@ describe("POST /v1/rerank", () => {
     expect(fx.usage).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "/v1/rerank", tokens: { search_units: 1 } }));
   });
 
+  it("honors the native runner's return_documents flag without losing rank or usage", async () => {
+    const usage = { total_tokens: 14, cost: 0.001 };
+    fx.fetch.mockResolvedValue(Response.json({ results: [{ index: 1, relevance_score: 0.92 }], usage }));
+    const response = await rerank(request("omp-runners/rerank", { ...cohereRerank, top_n: 1, return_documents: false }));
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(result.usage).toEqual(usage);
+    expect(result.results).toEqual([{ index: 1, relevance_score: 0.92 }]);
+    expect(upstreamBody()).toMatchObject({ documents, top_n: 1 });
+  });
+
   it("passes OpenRouter multimodal documents and preferences and records a billed zero", async () => {
     const document = { text: "A fruit", image: png };
     fx.fetch.mockResolvedValue(Response.json({ results: [{ index: 1, relevance_score: 0.91, document }], usage: { total_tokens: 27, cost: 0 } }));

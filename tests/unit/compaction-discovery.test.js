@@ -120,6 +120,8 @@ it("applies and refreshes key-filtered omp and Pi files, leaving unrelated provi
   expect(profile.models[0].api).toBe("anthropic-messages");
   expect(readOmp().providers["9router-media"]).toEqual({ baseUrl: `${baseUrl}/omp-media/v1`, apiKey: key,
     api: "openai-completions", authHeader: true, discovery: { type: "openai-models-list" } });
+  expect(readOmp().providers["9router-judge"]).toEqual({ baseUrl: `${baseUrl}/omp-judge/v1`, apiKey: key,
+    api: "openrouter-decisions", authHeader: true, discovery: { type: "openai-models-list" } });
   expect(read(".omp/agent/config.yml")).toBe(roleConfig);
   expect(readPi().find(m => m.id === "openai/gpt-5.4").api).toBe("openai-responses");
   expect(readPi().some(m => m.id === "openai/gpt-4o" || m.remoteCompaction)).toBe(false);
@@ -166,11 +168,49 @@ it("rewrites discovery and native inference to the existing v1 endpoints", async
   const { default: nextConfig } = await import("../../next.config.mjs");
   const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server");
   const routes = { models: "models/omp-media", "audio/speech": "audio/speech", "audio/transcriptions": "audio/transcriptions",
-    "images/generations": "images/generations", "images/edits": "images/edits" };
+    "images/generations": "images/generations", "images/edits": "images/edits", embeddings: "embeddings" };
   for (const [path, target] of Object.entries(routes)) {
     const response = await unstable_getResponseFromNextConfig({ nextConfig, url: `${baseUrl}/omp-media/v1/${path}` });
     expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe(`/api/v1/${target}`);
   }
+  for (const [path, target] of [["models", "models/omp-judge"], ["decisions", "decisions"]]) {
+    const response = await unstable_getResponseFromNextConfig({ nextConfig, url: `${baseUrl}/omp-judge/v1/${path}` });
+    expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe(`/api/v1/${target}`);
+  }
+  for (const [path, target] of [["rerank", "rerank"], ["videos", "omp-runners/videos"],
+    ["videos/job/content", "omp-runners/videos/job/content"]]) {
+    const response = await unstable_getResponseFromNextConfig({ nextConfig, url: `${baseUrl}/omp-runners/${path}` });
+    expect(new URL(response.headers.get("x-middleware-rewrite")).pathname).toBe(`/api/v1/${target}`);
+  }
+});
+
+it("lists embeddings as media and only question-based decision models as judges", async () => {
+  await db.createProviderConnection({ provider: "cloudflare-ai", name: "cf", apiKey: "fake", authType: "apikey",
+    providerSpecificData: { accountId: "acct", enabledModels: ["@cf/cloudflare/clef", "@cf/cloudflare/clairic"] } });
+  await db.createProviderConnection({ provider: "voyage-ai", name: "embeddings", apiKey: "fake", authType: "apikey",
+    providerSpecificData: { enabledModels: ["voyage-3-large"] } });
+  const owner = await db.createApiKey("Judge discovery", "test");
+  const get = async slug => (await (await lookup.GET(new Request(`${baseUrl}/${slug}/v1/models`, {
+    headers: keyHeaders(owner.key),
+  }), { params: { model: [slug] } })).json()).data;
+  const judges = (await get("omp-judge")).map(row => row.id);
+  expect(judges.some(id => id.endsWith("/clef"))).toBe(true);
+  expect(judges.some(id => id.endsWith("/clairic"))).toBe(false);
+  const embedding = (await get("omp-media")).filter(row => row.output_modalities[0] === "embedding");
+  expect(embedding.map(row => row.id)).toEqual(expect.arrayContaining([expect.stringMatching(/\/voyage-3-large$/)]));
+});
+
+it("advertises allowed video models across native and executor providers", async () => {
+  await db.createProviderConnection({ provider: "opencode-zen", name: "video", apiKey: "fake", authType: "apikey",
+    providerSpecificData: { enabledModels: ["veo-3.1", "veo-3.1-fast"] } });
+  await db.createProviderConnection({ provider: "xai", name: "xAI video", apiKey: "fake", authType: "apikey" });
+  await db.createProviderConnection({ provider: "veoaifree-web", name: "Free video", authType: "none" });
+  const owner = await db.createApiKey("Video discovery", "test");
+  await db.updateApiKey(owner.id, { access: { restricted: true, allow: ["ocz/veo-3.1", "xai/grok-imagine-video", "veoaifree-web/veo"] } });
+  const response = await lookup.GET(new Request(`${baseUrl}/models/omp-video`, { headers: keyHeaders(owner.key) }),
+    { params: { model: ["omp-video"] } });
+  expect(response.status).toBe(200);
+  expect((await response.json()).data.map(row => row.id).sort()).toEqual(["ocz/veo-3.1", "veo-free/veo", "xai/grok-imagine-video"]);
 });
 
 it("rewrites the Antigravity client model to the pinned Astra endpoint", async () => {
