@@ -1,4 +1,4 @@
-# Unreleased (fork)
+# v0.6.6-beta.2 (2026-12-23)
 
 - Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.
 - Recover tool calls from DeepSeek models that OpenAI-compatible providers return as DSML text, for streaming and JSON responses.
