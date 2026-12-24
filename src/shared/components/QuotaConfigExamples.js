@@ -10,7 +10,7 @@ import DemoKeySelect, { useDemoKey } from "./DemoKeySelect";
 
 const SOURCE = "https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage";
 const PI_DIR = "$HOME/.local/share/9router/usage";
-const OMP_DIR = "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-usage";
+const OMP_DIR = "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-omp";
 const OMP_USAGE = `omp usage --provider 9router -e "${OMP_DIR}/index.js"`;
 
 function extensionSource() {
@@ -19,22 +19,34 @@ function extensionSource() {
 
 function installExtension(tool) {
   const omp = tool === "omp";
+  if (omp) return `(
+  set -eu
+  dir="${OMP_DIR}"
+  mkdir -p "$dir/9router-usage" "$dir/9router-processing"
+  tmp=$(mktemp -d "$dir/.install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  for file in index.js omp.js quotas.js compaction.js omp.mjs files.mjs gateway.mjs; do
+    curl -fsS ${shellQuote(extensionSource())}/"$file" -o "$tmp/$file"
+  done
+  mv "$tmp/omp.js" "$tmp/quotas.js" "$tmp/compaction.js" "$dir/9router-usage/"
+  mv "$tmp/omp.mjs" "$tmp/files.mjs" "$tmp/gateway.mjs" "$dir/9router-processing/"
+  mv "$tmp/index.js" "$dir/index.js"
+)`;
   return `(
   set -eu
-  dir="${omp ? OMP_DIR : PI_DIR}"
+  dir="${PI_DIR}"
   mkdir -p "$dir"
   tmp=$(mktemp -d "$dir/.install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
-  for file in quotas.js${omp ? " compaction.js" : ""} ${tool}.js; do
+  for file in quotas.js pi.js; do
     curl -fsS ${shellQuote(extensionSource())}/"$file" -o "$tmp/$file"
   done
-  mv "$tmp/quotas.js"${omp ? ' "$tmp/compaction.js"' : ""} "$dir/"
-  mv "$tmp/${tool}.js" "$dir/${omp ? "index" : "pi"}.js"
+  mv "$tmp/quotas.js" "$tmp/pi.js" "$dir/"
 )`;
 }
 
 function ompInstructions(url) {
-  return `Install the BadAimWeeb/9router usage and compaction plugin (${SOURCE}) in my active omp profile for the 9router provider at ${url}. Download omp.js (save as index.js), quotas.js and compaction.js from ${extensionSource()}/ into extensions/9router-usage/. Register index.js once in config.yml under extensions. Preserve all other settings and credentials.`;
+  return `Install the unified 9Router omp extension for the provider at ${url}. Download index.js from ${extensionSource()}/ into extensions/9router-omp/. From the same URL put omp.js, quotas.js and compaction.js in its 9router-usage/ subdirectory, and omp.mjs, files.mjs and gateway.mjs in its 9router-processing/ subdirectory. Register only the new index.js in config.yml; remove old 9Router usage and processing extension registrations and move any old auto-loaded 9Router extension folders outside extensions/. Preserve all other settings and credentials.`;
 }
 
 const examples = [
@@ -137,7 +149,7 @@ function quotaConfigs(mode, harness, url, config, key) {
     ...(extension ? [
       { filename: "Install prompt for omp · no key included", content: ompInstructions(url) },
       { filename: "1. Install in the default omp profile · Bash", content: installExtension("omp") },
-      { filename: "2. Add once to ~/.omp/agent/config.yml · keep existing extensions", content: "extensions:\n  - ~/.omp/agent/extensions/9router-usage/index.js" },
+      { filename: "2. Add to ~/.omp/agent/config.yml · replace older 9Router entries", content: "extensions:\n  - ~/.omp/agent/extensions/9router-omp/index.js" },
     ] : []),
     { filename: "Merge into ~/.omp/agent/models.yml · keep existing settings", content: stringifyYAML({
       providers: {
@@ -192,7 +204,7 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, ap
       <DemoKeySelect selection={selection} />
       {!demo && <p className="text-xs text-text-muted">Set <code>NINEROUTER_API_KEY</code> in your shell before starting {harness}.</p>}
       {harness === "omp" && mode !== "kimi" && <p className="text-xs leading-relaxed text-text-muted">
-        Restart omp to discover speech, dictation, image, and embedding models under <code>9router-media</code>, and decision models under <code>9router-judge</code>. Assign them to omp roles only if you want to change those assignments. No model IDs are written to YAML. Web search and fetch use the optional settings below. omp has no native video generation tool; use the 9Router processing extension for that.
+        Restart omp to discover speech, dictation, image, and embedding models under <code>9router-media</code>, and decision models under <code>9router-judge</code>. Existing role assignments are unchanged. The 9Router omp extension discovers video and rerank models and adds web fetch without Firecrawl environment variables. The optional settings below configure native web search and the built-in URL reader.
       </p>}
       {discover && <div className="text-xs leading-relaxed text-text-muted" role="status">
         {loading ? "Checking model capabilities on this 9Router instance…" : <>
@@ -212,8 +224,8 @@ export default function QuotaConfigExamples({ onClose, baseUrl, tool, models, ap
         <p className="text-xs leading-relaxed text-text-muted">
           Every active key can read its own local quotas.{" "}
           {(mode === "omp" || mode === "pi") && <>
-            Review the <a className="font-medium text-primary underline" href={SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing from this instance. Requires curl and {mode}.
-            {mode === "omp" && <> The installer saves <code>omp.js</code> as <code>index.js</code>. Start omp without <code>-e</code>. Only the standalone usage check needs the explicit path. For a named profile, use its agent directory for both the extension and <code>models.yml</code>, and run omp with that profile.</>}
+            Review the <a className="font-medium text-primary underline" href={mode === "omp" ? "https://github.com/BadAimWeeb/9router/blob/master/integrations/omp.js" : SOURCE} target="_blank" rel="noopener noreferrer">9Router extension on GitHub</a> before installing from this instance. Requires curl and {mode}.
+            {mode === "omp" && <> Remove the old usage and processing registrations and move any old auto-loaded 9Router extension folders outside <code>extensions/</code> before restarting. For a named profile, use its agent directory for the extension and <code>models.yml</code>.</>}
           </>}
         </p>
       )}

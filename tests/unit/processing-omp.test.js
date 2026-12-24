@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import processingExtension from "../../integrations/9router-processing/omp.mjs";
+import unifiedExtension, { createNineRouterOmpExtension } from "../../integrations/omp.js";
 
 const endpoint = "https://router.example/gateway/v1";
 const model = { id: "image/example", kind: "image", name: "Example", owned_by: "image" };
@@ -14,11 +15,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function setup({ key = "gateway-key", reservedProvider, native = false } = {}) {
+function setup({ key = "gateway-key", reservedProvider, native = false, register = processingExtension, providerId = "9router" } = {}) {
   const tools = new Map();
   const registry = {
-    getProviderBaseUrl: vi.fn(provider => provider === "9router" ? `${endpoint}/` : undefined),
-    getApiKeyForProvider: vi.fn(async provider => provider === "9router" ? key : undefined),
+    getProviderBaseUrl: vi.fn(provider => provider === providerId ? `${endpoint}/` : undefined),
+    getApiKeyForProvider: vi.fn(async provider => provider === providerId ? key : undefined),
     hasProvider: vi.fn(provider => provider === reservedProvider),
   };
   const request = vi.fn();
@@ -31,6 +32,8 @@ function setup({ key = "gateway-key", reservedProvider, native = false } = {}) {
   const providers = new Map();
   const extension = {
     registerTool: tool => tools.set(tool.name, tool),
+    registerCommand: vi.fn(),
+    on: vi.fn(),
     registerProvider: (name, options) => providers.set(name, options),
     logger: { warn: vi.fn() },
     pi: native ? {
@@ -38,7 +41,7 @@ function setup({ key = "gateway-key", reservedProvider, native = false } = {}) {
       discoverAuthStorage: async () => storage,
     } : undefined,
   };
-  const start = () => processingExtension(extension);
+  const start = () => register(extension);
   if (!native) start();
   return {
     tools,
@@ -138,10 +141,42 @@ it("leaves speech and image generation and editing to omp's native integrations"
   expect([...tools.keys()]).not.toContain("nine_router_speak");
   expect([...tools.keys()]).not.toContain("nine_router_generate_image");
   expect([...tools.keys()]).not.toContain("nine_router_edit_image");
-  for (const name of ["decision", "search", "fetch"]) expect(tools.has(`nine_router_${name}`)).toBe(false);
+  for (const name of ["decision", "search"]) expect(tools.has(`nine_router_${name}`)).toBe(false);
   expect(tools.has("nine_router_transcribe")).toBe(true);
   expect(tools.has("nine_router_generate_video")).toBe(true);
 });
+
+it("fetches through the configured gateway without Firecrawl environment variables", async () => {
+  for (const name of ["FIRECRAWL_BASE_URL", "FIRECRAWL_API_URL", "FIRECRAWL_API_KEY"]) vi.stubEnv(name, undefined);
+  const { execute, request } = setup();
+  const args = { model: "jina/fetch", url: "https://example.org/article" };
+  const page = { content: "Example article" };
+  request.mockResolvedValueOnce(Response.json(page));
+
+  const result = await execute("fetch", args);
+
+  expect(JSON.parse(result.content[0].text)).toEqual(page);
+  expect(request).toHaveBeenCalledExactlyOnceWith(`${endpoint}/web/fetch`, expect.objectContaining({
+    method: "POST", body: JSON.stringify(args), redirect: "error",
+    headers: expect.objectContaining({ Authorization: "Bearer gateway-key" }),
+  }));
+});
+
+it.each([["9router", unifiedExtension], ["my-router", createNineRouterOmpExtension({ provider: "my-router" })]])(
+  "loads usage, runners, and fetch through the same entry for %s", async (providerId, register) => {
+    const { start, providers, execute, registry, request } = setup({ native: true, register, providerId });
+    request.mockImplementation(async url => Response.json({ data: [{ id: url.endsWith("omp-video") ? "vendor/video" : "vendor/rerank" }] }));
+    await start();
+    expect(providers.get(providerId).usage.fetchUsage).toBeTypeOf("function");
+    expect(providers.get(`${providerId}-video`).models[0].id).toBe("vendor/video");
+    expect(providers.get(`${providerId}-rerank`).models[0].id).toBe("vendor/rerank");
+    if (providerId !== "9router") expect(providers.has("9router")).toBe(false);
+    request.mockResolvedValueOnce(Response.json({ content: "Example page" }));
+    const result = await execute("fetch", { model: "jina/fetch", url: "https://example.org" });
+    expect(JSON.parse(result.content[0].text)).toEqual({ content: "Example page" });
+    expect(registry.getApiKeyForProvider.mock.calls.map(([id]) => id)).toEqual([providerId, providerId]);
+  },
+);
 
 it("registers only gateway-discovered native models while loading the extension factory", async () => {
   const { start, providers, registry, request, storage } = setup({ native: true });

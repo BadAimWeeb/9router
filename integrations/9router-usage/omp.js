@@ -27,7 +27,7 @@ function hasClientVideoRead(row) {
 async function discover(registry, model, base) {
   const signal = AbortSignal.timeout(5000);
   const key = await registry.getApiKey(model, undefined, { signal });
-  if (!key || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return;
+  if (!key || gatewayBase(registry.getProviderBaseUrl(model.provider)) !== base) return;
   const headers = { Accept: "application/json" };
   // omp's auth:none sentinel isn't a credential.
   if (key !== "N/A") headers.Authorization = `Bearer ${key}`;
@@ -59,25 +59,25 @@ async function withModelOverride(model, override) {
 function usageScope(row, provider, accountId, windowId, multipleBudgets) {
   const scope = { provider, accountId, windowId };
   if (row.id.startsWith("upstream:") || row.conditional || (multipleBudgets && row.mode !== "hard")) {
-    scope.modelId = `9router:quota:${row.id}`;
+    scope.modelId = `${provider}:quota:${row.id}`;
   } else {
     scope.shared = true;
   }
   return scope;
 }
 
-async function refreshUsage(registry) {
+async function refreshUsage(registry, provider) {
   const usage = registry?.authStorage?.usage;
-  if (!usage?.invalidate || !usage.reports || !registry.getProviderBaseUrl?.("9router")) return null;
-  await usage.invalidate("9router");
+  if (!usage?.invalidate || !usage.reports || !registry.getProviderBaseUrl?.(provider)) return null;
+  await usage.invalidate(provider);
   const reports = await usage.reports({
-    provider: "9router",
-    baseUrlResolver: provider => registry.getProviderBaseUrl(provider),
+    provider,
+    baseUrlResolver: id => registry.getProviderBaseUrl(id),
   });
-  return reports?.find(report => report.provider === "9router") ?? null;
+  return reports?.find(report => report.provider === provider) ?? null;
 }
 
-function registerModelSync(pi, usageSession) {
+function registerModelSync(pi, usageSession, provider) {
   if (typeof pi.on !== "function" || typeof pi.setModel !== "function") return;
 
   // registerProvider({models}) would replace the user's entire roster and key.
@@ -87,11 +87,11 @@ function registerModelSync(pi, usageSession) {
   async function sync(ctx, force = false) {
     const current = ctx.model;
     const registry = ctx.modelRegistry;
-    if (current?.provider !== "9router" || !registry?.getProviderBaseUrl || !registry.getApiKey) return null;
+    if (current?.provider !== provider || !registry?.getProviderBaseUrl || !registry.getApiKey) return null;
     if (!force && current === lastAttempt && Date.now() < refreshAt) return null;
     const previous = managed.get(current);
     const source = previous?.source ?? current;
-    const base = gatewayBase(registry.getProviderBaseUrl("9router"));
+    const base = gatewayBase(registry.getProviderBaseUrl(provider));
     if (!base || gatewayBase(source.baseUrl) !== base || (current !== source && gatewayBase(current.baseUrl) !== base) ||
         source.transport || !["openai-completions", "openai-responses", "anthropic-messages"].includes(source.api)) return null;
     const syncCompaction = canSyncCompaction(source, base);
@@ -129,7 +129,7 @@ function registerModelSync(pi, usageSession) {
       Boolean(current.compat?.supportsVideoRead) !== Boolean(override?.compat?.supportsVideoRead ?? source.compat?.supportsVideoRead);
     const next = changed ? (override ? await withModelOverride(source, override) : source) : current;
     // ctx.model is live: the operator may have selected another model during discovery.
-    if (ctx.model !== current || gatewayBase(registry.getProviderBaseUrl("9router")) !== base) return null;
+    if (ctx.model !== current || gatewayBase(registry.getProviderBaseUrl(provider)) !== base) return null;
     if (changed && !await pi.setModel(next)) return null;
     if (next !== source) managed.set(next, { source, compaction, video });
     lastAttempt = next;
@@ -148,7 +148,7 @@ function registerModelSync(pi, usageSession) {
       // With polling enabled, omp's dashboard reuses the last report even on
       // Refresh. Drop only the gateway snapshot after omp has stored it. The
       // timer never fetches: the next dashboard read or scheduled poll does.
-      const expire = () => usage.invalidate("9router");
+      const expire = () => usage.invalidate(provider);
       usageSession.afterRead = () => ctx.setTimeout(expire, 0);
       await expire();
     }
@@ -160,30 +160,30 @@ function registerModelSync(pi, usageSession) {
   // Expire only this gateway's cached snapshot after a completed interactive
   // turn. Let omp fetch on the next usage read instead of polling per request.
   pi.on("agent_end", async (_event, ctx) => {
-    if (!ctx.hasUI || ctx.model?.provider !== "9router") return;
+    if (!ctx.hasUI || ctx.model?.provider !== provider) return;
     const usage = ctx.modelRegistry?.authStorage?.usage;
-    if (usage?.invalidate) await usage.invalidate("9router").catch(() => {});
+    if (usage?.invalidate) await usage.invalidate(provider).catch(() => {});
   });
   pi.registerCommand?.("9router-sync", {
     description: "Refresh 9Router quotas and the active model's capabilities",
     async handler(_args, ctx) {
       const [result, report] = await Promise.all([
         sync(ctx, true).catch(() => null),
-        refreshUsage(ctx.modelRegistry).catch(() => null),
+        refreshUsage(ctx.modelRegistry, provider).catch(() => null),
       ]);
       const mode = result?.compaction ?? "not updated";
       const status = report ? `${report.limits.length} ${report.limits.length === 1 ? "balance" : "balances"}` : "not updated";
       const warning = report?.notes?.join(" ");
       const video = result?.video ? " Video read: client." : "";
       ctx.ui.notify(`9Router usage: ${status}. Compaction: ${mode}.${video}${warning ? ` ${warning}` : ""}`,
-        report && !warning && (result || ctx.model?.provider !== "9router") ? "info" : "warning");
+        report && !warning && (result || ctx.model?.provider !== provider) ? "info" : "warning");
     },
   });
 }
 
-export default function nineRouterExtension(pi) {
+export default function nineRouterExtension(pi, provider = "9router") {
   const usageSession = {};
-  pi.registerProvider("9router", {
+  pi.registerProvider(provider, {
     usage: {
       id: "9router",
       cacheVersion: 7,
@@ -231,5 +231,5 @@ export default function nineRouterExtension(pi) {
       },
     },
   });
-  registerModelSync(pi, usageSession);
+  registerModelSync(pi, usageSession, provider);
 }
