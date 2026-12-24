@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { stringifyYAML } from "confbox/yaml";
 import { ompCompactionConfig, ompDiscoveryProviders, ompWebConfig, piModelOverride } from "../../../integrations/9router-usage/compaction.js";
 import { discoveredPiModel } from "../utils/piModels.js";
 import ManualConfigModal from "./ManualConfigModal";
@@ -113,17 +114,7 @@ function modelConfig(harness, url, discovered, selected) {
   const { models = [], modelOverrides = {} } = ompCompactionConfig(discovered || [], url);
   const overrides = Object.entries(modelOverrides);
   const v2 = overrides.filter(([, value]) => value.remoteCompaction.v2StreamingEnabled).length;
-  // JSON flow values are valid YAML, including model IDs with ':' or '#'.
-  const lines = [];
-  if (models.length) {
-    lines.push("    models:");
-    for (const model of models) lines.push(`      - ${JSON.stringify(model)}`);
-  }
-  if (overrides.length) {
-    lines.push("    modelOverrides:");
-    for (const [id, override] of overrides) lines.push(`      ${JSON.stringify(id)}: ${JSON.stringify(override)}`);
-  }
-  return { yaml: lines.length ? `\n${lines.join("\n")}` : "", responses: overrides.length, messages: models.length, v2 };
+  return { models, modelOverrides, responses: overrides.length, messages: models.length, v2 };
 }
 
 function quotaConfigs(mode, harness, url, config, key) {
@@ -148,18 +139,23 @@ function quotaConfigs(mode, harness, url, config, key) {
       { filename: "1. Install in the default omp profile · Bash", content: installExtension("omp") },
       { filename: "2. Add once to ~/.omp/agent/config.yml · keep existing extensions", content: "extensions:\n  - ~/.omp/agent/extensions/9router-usage/index.js" },
     ] : []),
-    { filename: "Merge into ~/.omp/agent/models.yml · keep existing settings", content: `providers:
-  9router:
-    baseUrl: ${JSON.stringify(url)}
-    apiKey: ${key ? JSON.stringify(key) : "NINEROUTER_API_KEY"}
-    api: openai-completions
-    authHeader: true
-    disableStrictTools: true
-    discovery:
-      type: ${mode === "litellm" ? "litellm" : "openai-models-list"}${extension ? "" : config.yaml}
-${Object.entries(ompDiscoveryProviders(url, key || "NINEROUTER_API_KEY")).map(([id, provider]) => `  ${id}: ${JSON.stringify(provider)}`).join("\n")}` },
+    { filename: "Merge into ~/.omp/agent/models.yml · keep existing settings", content: stringifyYAML({
+      providers: {
+        "9router": {
+          baseUrl: url,
+          apiKey: key || "NINEROUTER_API_KEY",
+          api: "openai-completions",
+          authHeader: true,
+          disableStrictTools: true,
+          discovery: { type: mode === "litellm" ? "litellm" : "openai-models-list" },
+          ...(!extension && config.models.length && { models: config.models }),
+          ...(!extension && config.responses && { modelOverrides: config.modelOverrides }),
+        },
+        ...ompDiscoveryProviders(url, key || "NINEROUTER_API_KEY"),
+      },
+    }) },
     { filename: "Optional · 9Router web search and fetch · merge into ~/.omp/agent/config.yml",
-      content: Object.entries(web.settings).map(([section, values]) => `${section}:\n${Object.entries(values).map(([name, value]) => `  ${name}: ${JSON.stringify(value)}`).join("\n")}`).join("\n") },
+      content: stringifyYAML(web.settings) },
     { filename: "Optional · required for web fetch · set in the shell that starts omp",
       content: Object.entries(web.env).map(([name, value]) => `export ${name}=${shellQuote(value)}`).join("\n") },
     ...(extension ? [
