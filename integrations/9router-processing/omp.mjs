@@ -1,9 +1,8 @@
 import { createFiles } from "./files.mjs";
 import { gatewayBase, gatewayTools } from "./gateway.mjs";
 
-const PROVIDER = "9router";
 const NATIVE_OMP_TOOLS = new Set(["nine_router_speak", "nine_router_generate_image", "nine_router_edit_image",
-  "nine_router_decision", "nine_router_search", "nine_router_fetch"]);
+  "nine_router_decision", "nine_router_search"]);
 const RUNNERS = [
   { kind: "video", api: "openrouter-video", catalog: "omp-video" },
   { kind: "rerank", api: "openrouter-rerank", catalog: "rerank" },
@@ -13,31 +12,31 @@ const TOOL_MODEL_KINDS = new Map([
 ]);
 const NO_AUTH = "N/A";
 
-function configuredGatewayBase(registry) {
+function configuredGatewayBase(registry, provider) {
   try {
-    return gatewayBase(registry.getProviderBaseUrl(PROVIDER));
+    return gatewayBase(registry.getProviderBaseUrl(provider));
   } catch {
-    throw new Error("Configure the 9router provider's HTTP(S) base URL in omp first.");
+    throw new Error(`Configure the ${provider} provider's HTTP(S) base URL in omp first.`);
   }
 }
 
-async function gatewayAuth(registry, signal) {
-  const baseUrl = configuredGatewayBase(registry);
+async function gatewayAuth(registry, provider, signal) {
+  const baseUrl = configuredGatewayBase(registry, provider);
   let key;
   try {
-    key = await registry.getApiKeyForProvider(PROVIDER, undefined, { baseUrl, signal });
+    key = await registry.getApiKeyForProvider(provider, undefined, { baseUrl, signal });
   } catch {
     // Registry errors can include output from credential commands.
     throw new Error("Could not resolve the configured 9router credential in omp.");
   }
   signal?.throwIfAborted();
-  if (!key) throw new Error("Configure the 9router provider's API key or auth: none in omp first.");
+  if (!key) throw new Error(`Configure the ${provider} provider's API key or auth: none in omp first.`);
   // The omp registry returns N/A for providers explicitly configured without auth.
   return { baseUrl, apiKey: key === NO_AUTH ? undefined : key };
 }
 
-function assertGatewayUnchanged(registry, baseUrl) {
-  if (baseUrl !== configuredGatewayBase(registry)) {
+function assertGatewayUnchanged(registry, provider, baseUrl) {
+  if (baseUrl !== configuredGatewayBase(registry, provider)) {
     throw new Error("The configured 9router gateway changed; run the tool again.");
   }
 }
@@ -69,7 +68,7 @@ async function readCatalog(catalog, { baseUrl, apiKey, signal }) {
   return models;
 }
 
-async function registerRunnerCatalogs(pi) {
+async function registerRunnerCatalogs(pi, primaryProvider) {
   // omp models loads extension factories but does not emit session_start. Use
   // the public SDK's registry to resolve the primary provider there as well.
   const { ModelRegistry, discoverAuthStorage } = pi.pi ?? {};
@@ -78,21 +77,21 @@ async function registerRunnerCatalogs(pi) {
   try {
     storage = await discoverAuthStorage();
     const registry = new ModelRegistry(storage);
-    if (!registry.getProviderBaseUrl(PROVIDER)) return;
-    const auth = await gatewayAuth(registry, AbortSignal.timeout(5_000));
-    assertGatewayUnchanged(registry, auth.baseUrl);
+    if (!registry.getProviderBaseUrl(primaryProvider)) return;
+    const auth = await gatewayAuth(registry, primaryProvider, AbortSignal.timeout(5_000));
+    assertGatewayUnchanged(registry, primaryProvider, auth.baseUrl);
     // A runtime registration's apiKey is a config value in omp (including
     // !command syntax), not an arbitrary byte string. Only forward bearer tokens.
     if (auth.apiKey && !/^[A-Za-z0-9._~+/-]+=*$/.test(auth.apiKey)) {
       throw new Error("The 9router credential is not a bearer token.");
     }
     await Promise.all(RUNNERS.map(async ({ kind, api, catalog }) => {
-      const provider = `${PROVIDER}-${kind}`;
+      const provider = `${primaryProvider}-${kind}`;
       if (registry.hasProvider(provider) || registry.getProviderBaseUrl(provider)) return;
       if (kind === "video" && !auth.apiKey) return;
       try {
         const rows = await readCatalog(catalog, auth);
-        assertGatewayUnchanged(registry, auth.baseUrl);
+        assertGatewayUnchanged(registry, primaryProvider, auth.baseUrl);
         if (!rows.size) return;
         pi.registerProvider(provider, {
           baseUrl: `${auth.baseUrl}/omp-runners`,
@@ -115,7 +114,7 @@ function toOmpContent(block) {
   return { type: block.type, data: block.data, mimeType: block.mimeType };
 }
 
-export default function processingExtension(pi) {
+export default function processingExtension(pi, provider = "9router") {
   let filesPromise;
   for (const tool of gatewayTools) {
     if (NATIVE_OMP_TOOLS.has(tool.name)) continue;
@@ -134,8 +133,8 @@ export default function processingExtension(pi) {
       async execute(_toolCallId, args, signal, _onUpdate, ctx) {
         try {
           signal?.throwIfAborted();
-          const auth = await gatewayAuth(ctx.modelRegistry, signal);
-          assertGatewayUnchanged(ctx.modelRegistry, auth.baseUrl);
+          const auth = await gatewayAuth(ctx.modelRegistry, provider, signal);
+          assertGatewayUnchanged(ctx.modelRegistry, provider, auth.baseUrl);
           if (modelKind && args.model === undefined) {
             const rows = await readCatalog(modelKind, auth);
             if (rows.size !== 1) {
@@ -145,7 +144,7 @@ export default function processingExtension(pi) {
           }
           const files = await (filesPromise ??= createFiles());
           signal?.throwIfAborted();
-          assertGatewayUnchanged(ctx.modelRegistry, auth.baseUrl);
+          assertGatewayUnchanged(ctx.modelRegistry, provider, auth.baseUrl);
           const blocks = await tool.run(args, { ...auth, signal, files });
           signal?.throwIfAborted();
           return { content: blocks.map(toOmpContent) };
@@ -157,5 +156,5 @@ export default function processingExtension(pi) {
       },
     });
   }
-  return registerRunnerCatalogs(pi);
+  return registerRunnerCatalogs(pi, provider);
 }

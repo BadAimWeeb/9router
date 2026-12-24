@@ -776,32 +776,24 @@ providers:
 
 `omp usage` reads `GET /key/info` for `sk-` keys. This shows one USD budget: the tightest one in the active tier, or the base USD limit when the tier depends on the model. Without a representable USD limit, only spend is reported. Use the OpenRouter endpoint for all named balances and token limits.
 
-**9Router extension for omp.** Install once in your omp profile to sync native compaction for the active model and see permitted balances in `/usage`. Compaction works without quota access. No 9Router checkout is required.
+**9Router omp extension.** One extension provides quota reporting, compaction sync, native video reading capability discovery, video generation and rerank catalogs, and processing tools including web fetch. Install it from the dashboard's omp **Manual Config** preview or load `omp -e /path/to/9router/integrations/omp.js` from a checkout. Replace both older extension registrations and move old auto-loaded 9Router extension folders outside the profile's `extensions/` directory before restarting.
 
-1. Review the [extension source on GitHub](https://github.com/BadAimWeeb/9router/tree/master/integrations/9router-usage). Download all three files from your trusted gateway. Save `omp.js` as `index.js` so [omp loads it automatically](https://github.com/can1357/oh-my-pi/blob/main/docs/extension-loading.md). For `omp --profile NAME`, set `agent` below to that profile’s agent directory (normally `~/.omp/profiles/NAME/agent`) and use the same profile for the remaining steps.
+The dashboard preview shows the single entry to add to your profile's `config.yml`:
 
-   ```bash
-   (
-     set -eu
-     agent="${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}"
-     dir="$agent/extensions/9router-usage"
-     mkdir -p "$dir"
-     tmp=$(mktemp -d "$dir/.install.XXXXXX")
-     trap 'rm -rf "$tmp"' EXIT
-     for file in quotas.js compaction.js omp.js; do
-       curl -fsS "http://localhost:20127/api/integrations/9router-usage/$file" -o "$tmp/$file"
-     done
-     mv "$tmp/quotas.js" "$tmp/compaction.js" "$dir/"
-     mv "$tmp/omp.js" "$dir/index.js"
-   )
-   ```
+```yaml
+extensions:
+  - ~/.omp/agent/extensions/9router-omp/index.js
+```
 
-2. Register the installed entry once in your profile’s `config.yml` so it loads even when automatic discovery is disabled. Append to any existing `extensions` list and adjust the path for a named profile.
+If your gateway provider has a different ID in `models.yml`, create `9router-custom.mjs` next to the installed `index.js` and use the custom entry **instead of** `index.js`. To avoid auto-loading both, store the installation outside the profile's `extensions/` directory and explicitly list only `9router-custom.mjs` in `config.yml`.
 
-   ```yaml
-   extensions:
-     - ~/.omp/agent/extensions/9router-usage/index.js
-   ```
+```js
+import { createNineRouterOmpExtension } from "./index.js";
+
+export default createNineRouterOmpExtension({ provider: "my-router" });
+```
+
+Usage, model sync, and processing use `my-router`'s endpoint and credential. The discovered runner providers become `my-router-video` and `my-router-rerank`.
 
    If `9router` already uses `openai-models-list`, no new provider configuration is necessary. Otherwise, merge this provider into the same profile’s `models.yml` (default `~/.omp/agent/models.yml`). Export `NINEROUTER_API_KEY` in the shell that starts omp. If migrating from a static setup, remove only generated 9Router compaction entries under `models` and `modelOverrides`. Keep hand-written settings and explicit opt-outs.
 
@@ -818,12 +810,11 @@ providers:
    ```
 
    omp discovers the models visible to the key. The extension refreshes the active model’s compaction settings at startup, on session switches and before the next prompt after a model change or five minutes. No YAML regeneration is needed.
-
-3. Restart `omp` normally. Remove any previous `-e` argument for this extension to avoid loading it twice. Open `/usage` and press `r` for fresh 9Router balances without turning off background polling. Select a 9router model and use `/9router-sync` to refresh usage and native compaction together. Upstream quota windows are shown independently, so an exhausted account does not mark another account as blocked. To update the extension itself, repeat step 1 and restart omp.
-4. Enter `/usage` in omp. The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
+Restart `omp` normally. Remove previous `-e` arguments for the old extensions to avoid loading them twice. Open `/usage` and press `r` for fresh 9Router balances without turning off background polling. Select a 9router model and use `/9router-sync` to refresh usage and native compaction together. Upstream quota windows are shown independently, so an exhausted account does not mark another account as blocked.
+The standalone `omp usage` command can skip auto-discovered extensions, so point it at the same installed entry when checking from a separate terminal:
 
    ```bash
-   omp usage --provider 9router -e "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-usage/index.js"
+   omp usage --provider 9router -e "${PI_CODING_AGENT_DIR:-${PI_CONFIG_DIR:-$HOME/.omp}/agent}/extensions/9router-omp/index.js"
    ```
 
    On HTTP 401, check that the key is active and unexpired. The extensions read `GET /api/v1/key` and only fall back to `GET /key/info` if the detailed endpoint is absent.

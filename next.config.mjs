@@ -37,7 +37,7 @@ const nextConfig = {
     // serverExternalPackages keeps undici external; dynamic import("undici")
     // alone doesn't pull it into the trace, so force-ship the real package.
     "*": ["./node_modules/undici/**/*"],
-    "/api/integrations/9router-usage/*": ["./integrations/9router-usage/*.js"]
+    "/api/integrations/9router-usage/*": ["./integrations/omp.js", "./integrations/9router-usage/*.js", "./integrations/9router-processing/*.mjs"]
   },
   outputFileTracingExcludes: {
     "*": ["./gitbook/**/*"]

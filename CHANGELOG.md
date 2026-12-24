@@ -1,3 +1,8 @@
+# Unreleased
+
+- Restore web fetch in the omp processing extension using the configured 9Router provider, without Firecrawl environment variables.
+- Combine usage, compaction, and processing in one 9Router omp extension with an optional custom provider ID.
+
 # v0.6.6-beta.3 (2026-12-24)
 
 - omp discovers embedding models under `9router-media` and decision models under the new `9router-judge` provider. Its native web search and fetch can use 9Router through `/v1/omp-web`. The omp processing extension no longer duplicates decisions, search, and fetch.

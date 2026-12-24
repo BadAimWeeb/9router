@@ -31,15 +31,17 @@ Pass `NINEROUTER_API_KEY` using the harness's secret or environment configuratio
 
 ## omp
 
-Configure your `9router` provider in omp, then load the extension explicitly. No MCP dependency or FFmpeg install is required for this extension:
+Configure your `9router` provider and install the unified 9Router omp extension from the dashboard's Manual Config preview, or load it from a checkout. No MCP dependency or FFmpeg install is required:
 
 ```sh
-omp -e /absolute/path/to/9router/integrations/9router-processing/omp.mjs
+omp -e /absolute/path/to/9router/integrations/omp.js
 ```
 
 For speech, dictation, image generation/editing, and embeddings, use the native `9router-media` provider from 9Router's omp setup or Manual Config preview. It uses [omp's runtime model discovery](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md) against the same gateway and key. It needs no `models` entries. After restarting omp, choose discovered models for the `speech`, `dictation`, and `image` roles if desired; setup does not assign roles. Enable dictation with `omp config set stt.enabled true` and the native image tool with `omp config set generate_image.enabled true`.
 
 Decision models are discovered under `9router-judge`. Set `modelRoles.judge` to one of them to use it for omp's judgments.
+
+For web fetch without extra environment variables, use the extension's `nine_router_fetch` tool. It uses the configured `9router` endpoint and credential; discover fetch provider IDs with `nine_router_list_models` (`kind: web`). The native reader setup below is optional and does not affect this tool.
 
 omp does not accept a custom web-search model provider, so 9Router serves its native SearXNG and Firecrawl clients at `/v1/omp-web`. Merge this into omp's `config.yml`:
 
@@ -53,20 +55,20 @@ providers:
   fetch: firecrawl
 ```
 
-omp reads the Firecrawl endpoint and key from the environment only, so web fetch also needs these in the shell that starts omp:
+For omp's optional built-in Firecrawl reader, the endpoint must be set in the shell that starts omp. Set the API key there too if you haven't configured it in omp's credential storage:
 
 ```sh
 export FIRECRAWL_BASE_URL=http://127.0.0.1:20128/v1/omp-web
-export FIRECRAWL_API_KEY=<your 9Router API key>
+export FIRECRAWL_API_KEY='your-9router-api-key'
 ```
 
 By default 9Router tries up to three services visible to the key: web combos first, then connected providers, then keyless ones. To pin search, set `searxng.engines` to IDs from `GET /v1/models/web`, such as `tavily/search`. To pin fetch, create a web-fetch combo. Searches and fetches may be billable.
 
 The extension discovers video-generation and rerank models available through the configured `9router` endpoint and credential, under `9router-video` and `9router-rerank`. It does not hardcode model IDs. Native video jobs are scoped to the submitting 9Router key and asynchronous jobs stay on the original upstream account. Synchronous web-provider output is kept for up to one hour or until the gateway restarts, with the same 32 MiB per-file limit as hosted uploads. Provider-specific inputs with no equivalent are rejected rather than ignored.
 
-Inspect the discovered models with `omp models --kind video -e /absolute/path/to/9router/integrations/9router-processing/omp.mjs` or the same command with `--kind rerank`. Use an active 9Router API key for native video. The standalone omp HTTP auth gateway does not load local extensions; use a mode that loads the extension, such as its stdio gateway.
+Inspect the discovered models with `omp models --kind video -e /absolute/path/to/9router/integrations/omp.js` or the same command with `--kind rerank`. Use an active 9Router API key for native video. The standalone omp HTTP auth gateway does not load local extensions; use a mode that loads the extension, such as its stdio gateway.
 
-omp has native runners for these model kinds, but no built-in agent tool for video generation or reranking. The extension retains `nine_router_generate_video`, the video job tools, and `nine_router_rerank` for agent use, along with registered-file transcription, embeddings, and document parsing. For native video reading, use the [9Router usage extension](../../README.md#local-quota-reporting-in-omp-and-pi). The generic MCP server still offers the full tool set; avoid loading both processing adapters in one session unless you filter duplicate tools.
+omp has native runners for these model kinds, but no built-in agent tool for video generation or reranking. The extension retains `nine_router_generate_video`, the video job tools, and `nine_router_rerank` for agent use, along with registered-file transcription, embeddings, and document parsing. The same extension enables native video reading on supported routes. The generic MCP server still offers the full tool set; avoid loading both adapters in one session unless you filter duplicate tools.
 
 ## Tools and files
 
