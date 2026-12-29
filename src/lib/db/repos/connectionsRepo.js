@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { ALIBABA_STUDIO_PROVIDER, supportsAlibabaStudioConsole } from "../../../../open-sse/config/alibabaStudio.js";
+import { getCodexModelDisplayName } from "../../../../open-sse/providers/registry/codex.js";
 
 const CATALOG_SCOPE = "providerModels";
 
@@ -16,6 +17,9 @@ export async function readProviderCatalogs(providers) {
     if (!providers.has(key)) continue;
     const entry = parseJson(value);
     if (entry?.provider === key && Array.isArray(entry.models) && entry.models.length) {
+      if (key === "codex") {
+        for (const model of entry.models) model.name = getCodexModelDisplayName(model.id, model.name);
+      }
       catalogs.set(key, entry);
     }
   }

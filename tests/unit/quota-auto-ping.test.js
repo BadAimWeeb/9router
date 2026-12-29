@@ -16,36 +16,6 @@ vi.mock("@/app/api/usage/[connectionId]/route.js", () => ({
   refreshAndUpdateCredentials: vi.fn(),
 }));
 
-vi.mock("@/shared/constants/config", () => ({
-  QUOTA_AUTOPING_CONFIG: {
-    tickIntervalMs: 60000,
-    pingLeadMs: 5000,
-    refreshAheadMs: 300000,
-    failureCooldownMs: 900000,
-    providers: {
-      claude: {
-        settingsKey: "claudeAutoPing",
-        quotaKey: "session (5h)",
-        pingModel: "claude-haiku-4-5-20251001",
-        pingText: "hi",
-        pingMaxTokens: 1,
-      },
-      codex: {
-        settingsKey: "codexAutoPing",
-        quotaKey: "session",
-        pingWhenResetAtSlides: true,
-        resetAtDriftMs: 30000,
-        minPingIntervalMs: 600000,
-        skipWhenBlockingQuotaExhausted: true,
-        pingModel: "gpt-5.6-terra",
-        pingText: "hi",
-        pingInstructions: "Reply with OK.",
-        pingReasoningEffort: "none",
-      },
-    },
-  },
-}));
-
 vi.mock("open-sse/providers/shared.js", () => ({
   CLAUDE_CLI_SPOOF_HEADERS: { "anthropic-version": "2023-06-01" },
 }));
@@ -278,7 +248,7 @@ describe("quota auto-ping", () => {
     expect(deps.updateProviderConnection).not.toHaveBeenCalled();
   });
 
-  it("sends one tiny gpt-5.6-terra Codex request through the executor", async () => {
+  it("sends one tiny gpt-5.6-luna Codex request through the executor", async () => {
     deps.getSettings.mockResolvedValue({ codexAutoPing: { connections: { "codex-1": true } } });
     deps.getProviderConnections.mockImplementation(async ({ provider }) => (
       provider === "codex"
@@ -295,7 +265,7 @@ describe("quota auto-ping", () => {
     const executor = deps.getExecutor.mock.results[0].value;
     expect(deps.getExecutor).toHaveBeenCalledWith("codex");
     expect(executor.execute).toHaveBeenCalledWith(expect.objectContaining({
-      model: "gpt-5.6-terra",
+      model: "gpt-5.6-luna",
       stream: true,
       credentials: expect.objectContaining({
         accessToken: "token",
@@ -303,7 +273,7 @@ describe("quota auto-ping", () => {
         providerSpecificData: { workspaceId: "ws-1" },
       }),
       body: {
-        model: "gpt-5.6-terra",
+        model: "gpt-5.6-luna",
         input: [{
           type: "message",
           role: "user",
@@ -320,6 +290,46 @@ describe("quota auto-ping", () => {
       lastPingedResetAt: "2026-01-01T17:01:00.000Z",
       lastPingedResetKey: "2026-01-01T17:01:00.000Z",
     }));
+  });
+
+  it.each([
+    ["HTTP model-not-found", 404, '{"error":{"code":"model_not_found"}}', true],
+    ["HTTP model unsupported for the account", 400, '{"detail":"The \'gpt-5.6-luna\' model is not supported when using Codex with a ChatGPT account."}', true],
+    ["streamed model-not-found", 200, 'data: {"type":"error","code":"model_not_found"}\n\n', true],
+    ["streamed failed response", 200, 'data: {"type":"response.failed","response":{"error":{"code":"model_not_found"}}}\n\n', true],
+    ["unrelated bad request", 400, '{"error":{"code":"invalid_request"}}', false],
+    ["rate limit", 429, '{"error":{"code":"rate_limit_exceeded"}}', false],
+    ["unrelated streamed error", 200, 'data: {"type":"error","code":"server_error"}\n\n', false],
+  ])("handles %s without counting a rejected ping as sent", async (_label, status, body, shouldFallback) => {
+    deps.getSettings.mockResolvedValue({ codexAutoPing: { connections: { "codex-1": true } } });
+    deps.getProviderConnections.mockResolvedValue([
+      { id: "codex-1", provider: "codex", authType: "oauth", accessToken: "token" },
+    ]);
+    state.resetCache["codex:codex-1"] = "2026-01-01T17:00:00.000Z";
+    getCodexUsage.mockResolvedValue({
+      quotas: { session: { remaining: 99, resetAt: "2026-01-01T17:01:00.000Z" } },
+    });
+    const fallbackResponse = new Response('data: {"type":"response.completed"}\n\n');
+    const execute = vi.fn()
+      .mockResolvedValueOnce({ response: new Response(body, { status }) })
+      .mockResolvedValueOnce({ response: fallbackResponse });
+    deps.getExecutor.mockReturnValue({ execute });
+
+    await runQuotaAutoPingTick(deps, state);
+
+    expect(execute.mock.calls.map(([request]) => [request.model, request.body.model])).toEqual(
+      shouldFallback
+        ? [["gpt-5.6-luna", "gpt-5.6-luna"], ["gpt-6-luna", "gpt-6-luna"]]
+        : [["gpt-5.6-luna", "gpt-5.6-luna"]],
+    );
+    if (shouldFallback) {
+      expect(fallbackResponse.bodyUsed).toBe(true);
+      expect(deps.updateProviderConnection).toHaveBeenCalledWith("codex-1", expect.objectContaining({
+        lastPingedResetAt: "2026-01-01T17:01:00.000Z",
+      }));
+    } else {
+      expect(deps.updateProviderConnection).not.toHaveBeenCalled();
+    }
   });
 
   it("does not ping same Codex reset twice when seconds drift", async () => {
