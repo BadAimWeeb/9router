@@ -1,3 +1,8 @@
+# v0.6.6-beta.5 (2026-12-29)
+
+- Use GPT-5.6 Luna for Codex auto-ping, with GPT-6 Luna as a fallback if the account does not support it.
+- Standardize Codex model display names and match OpenAI's image model labels without changing model IDs.
+
 # v0.6.6-beta.4 (2026-12-24)
 
 - Restore web fetch in the omp processing extension using the configured 9Router provider, without Firecrawl environment variables.
