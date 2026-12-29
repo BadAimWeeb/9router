@@ -7,6 +7,7 @@ import { getCodexUsage } from "open-sse/services/usage/codex.js";
 import { getExecutor } from "open-sse/executors/index.js";
 import { CLAUDE_CLI_SPOOF_HEADERS } from "open-sse/providers/shared.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
+import { parseSSELine } from "open-sse/utils/streamHelpers.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config";
@@ -134,56 +135,56 @@ function buildCodexPingInput(text) {
   }];
 }
 
-async function drainResponseBody(response) {
-  if (typeof response?.text === "function") {
-    await response.text();
-    return;
-  }
+const CODEX_MODEL_UNAVAILABLE = /\bmodel_not_found\b|\bmodel is not supported when using Codex\b/i;
 
-  const reader = response?.body?.getReader?.();
-  if (!reader) return;
-
-  try {
-    while (true) {
-      const { done } = await reader.read();
-      if (done) return;
+async function getCodexPingResult(response) {
+  if (!response.ok) {
+    if ([400, 403, 404].includes(response.status)) {
+      return CODEX_MODEL_UNAVAILABLE.test(await response.text()) ? "unavailable" : "failed";
     }
-  } finally {
-    reader.releaseLock?.();
+    await response.body?.cancel();
+    return "failed";
   }
+
+  // Codex only starts the 5h window after the streaming response completes.
+  const text = await response.text();
+  for (const line of text.split("\n")) {
+    const event = parseSSELine(line);
+    if (event?.type !== "error" && event?.type !== "response.failed") continue;
+    const error = event.response?.error || event.error || event;
+    return [error.code, error.message].some((value) => CODEX_MODEL_UNAVAILABLE.test(value))
+      ? "unavailable" : "failed";
+  }
+  return "sent";
 }
 
 async function sendCodexPing(connection, providerConfig, proxyOptions, deps) {
   const executor = deps.getExecutor("codex");
-  const { response } = await executor.execute({
-    model: providerConfig.pingModel,
-    stream: true,
-    credentials: {
-      accessToken: connection.accessToken,
-      connectionId: connection.id,
-      providerSpecificData: connection.providerSpecificData,
-    },
-    proxyOptions,
-    log: console,
-    body: {
-      model: providerConfig.pingModel,
-      input: buildCodexPingInput(providerConfig.pingText),
-      instructions: providerConfig.pingInstructions,
-      reasoning: providerConfig.pingReasoningEffort
-        ? { effort: providerConfig.pingReasoningEffort, summary: "auto" }
-        : undefined,
-      store: false,
+  const { pingModel, pingFallbackModel, pingText, pingInstructions, pingReasoningEffort } = providerConfig;
+  for (const model of [pingModel, pingFallbackModel]) {
+    const { response } = await executor.execute({
+      model,
       stream: true,
-    },
-  });
-  if (!response.ok) {
-    try { await response.body?.cancel?.(); } catch { /* noop */ }
-    return false;
+      credentials: {
+        accessToken: connection.accessToken,
+        connectionId: connection.id,
+        providerSpecificData: connection.providerSpecificData,
+      },
+      proxyOptions,
+      log: console,
+      body: {
+        model,
+        input: buildCodexPingInput(pingText),
+        instructions: pingInstructions,
+        reasoning: pingReasoningEffort ? { effort: pingReasoningEffort, summary: "auto" } : undefined,
+        store: false,
+        stream: true,
+      },
+    });
+    const result = await getCodexPingResult(response);
+    if (result !== "unavailable") return result === "sent";
   }
-
-  // Codex only starts the 5h window after the streaming response completes.
-  await drainResponseBody(response);
-  return true;
+  return false;
 }
 
 function shouldSkipAfterFailure(state, key, nowMs = Date.now()) {

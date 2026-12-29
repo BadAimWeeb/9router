@@ -83,8 +83,8 @@ export const QUOTA_AUTOPING_CONFIG = {
       resetAtDriftMs: 30000,
       minPingIntervalMs: 600000,
       skipWhenBlockingQuotaExhausted: true,
-      // gpt-5.6-terra is the lightweight model for auto-pinging Codex 5h reset window.
-      pingModel: "gpt-5.6-terra",
+      pingModel: "gpt-5.6-luna",
+      pingFallbackModel: "gpt-6-luna",
       pingText: "hi",
       pingInstructions: "Reply with OK.",
       pingReasoningEffort: "none",

@@ -25,7 +25,7 @@ import { resolveCodeBuddyModels } from "open-sse/services/codebuddyModels.js";
 import { installCodeBuddyMetadataSource } from "open-sse/providers/codebuddyMetadataOverride.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
-import codexProvider from "open-sse/providers/registry/codex.js";
+import codexProvider, { getCodexModelDisplayName } from "open-sse/providers/registry/codex.js";
 import { sailTierInfo } from "open-sse/config/sail.js";
 import { resolveCohereModels } from "open-sse/services/cohereModels.js";
 import { resolvePollinationsModels } from "open-sse/services/pollinationsModels.js";
@@ -130,7 +130,6 @@ const appendCodexReviewModels = (models) => models.flatMap((model) => {
     {
       ...normalized,
       id: `${id}-review`,
-      name: `${name} Review`,
       upstreamModelId: id,
       quotaFamily: "review",
     },
@@ -723,7 +722,7 @@ function normalizeCatalog(provider, rows) {
     if (!kind && /^(rerank|moderation|audio|realtime|fine-tuning)$/.test(m.type)) continue;
     if (!original && /^(omni-moderation|text-moderation|sora-|gpt-.*-realtime)/i.test(id)) continue;
     const name = [m.display_name, m.displayName, m.name, original?.name].find((v) => typeof v === "string" && v.trim());
-    const model = { id, name: name || id };
+    const model = { id, name: provider === "codex" ? getCodexModelDisplayName(id, name) : name || id };
     if (m.isFree === true) model.isFree = true;
     if (kind) model.kind = kind;
     for (const key of MODEL_FIELDS) {

@@ -194,3 +194,59 @@ describe("/v1/models mirrors the GUI list for compatible connections", () => {
     expect(models.find(({ id }) => id === "vendor/named")).toMatchObject({ name: "vendor/named", displayName: "My name" });
   });
 });
+
+describe("Codex display names", () => {
+  const connection = { id: "codex-1", provider: "codex", accessToken: "test-token", isActive: true };
+
+  it("uses the same display names in static and live pickers without changing picker values", async () => {
+    await boot();
+    const { buildModelGroups } = await import("@/shared/utils/selectableModels.js");
+    const { discoverConnectionModels } = await import("@/lib/modelCatalog/discovery.js");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ models: [
+      { slug: "gpt-6-luna", display_name: "GPT 6.0 Luna" },
+      { slug: "gpt-6-luna-1m", displayName: "Luna 1M" },
+      { slug: "gpt-5.6-luna", display_name: "Luna" },
+      { slug: "gpt-7-luna", display_name: "GPT 7.0 Luna" },
+      { slug: "gpt-image-2.6-flare", display_name: "Image Flare" },
+    ] }));
+    const { models } = await discoverConnectionModels(connection);
+    const byId = Object.fromEntries(models.map((model) => [model.id, model]));
+    expect(byId["gpt-7-luna"]).toMatchObject({ name: "GPT-7 Luna" });
+    expect(byId["gpt-7-luna-review"]).toMatchObject({ name: "GPT-7 Luna (Review)", upstreamModelId: "gpt-7-luna", quotaFamily: "review" });
+
+    for (const liveModels of [undefined, { codex: models }]) {
+      const options = { connections: [connection], liveModels };
+      expect(buildModelGroups({ ...options, kindFilter: "llm" }).codex.models).toEqual(expect.arrayContaining([
+        expect.objectContaining({ value: "cx/gpt-6-luna", name: "GPT-6 Luna" }),
+        expect.objectContaining({ value: "cx/gpt-6-luna-1m", name: "GPT-6 Luna (Extended Context)" }),
+        expect.objectContaining({ value: "cx/gpt-5.6-luna-review", name: "GPT-5.6 Luna (Review)" }),
+      ]));
+      expect(buildModelGroups({ ...options, kindFilter: "image" }).codex.models).toContainEqual(
+        expect.objectContaining({ value: "cx/gpt-image-2.6-flare", name: "GPT-Image-2.6 Flare" }),
+      );
+    }
+  });
+
+  it("normalizes saved names in /v1/models without overriding a user's label", async () => {
+    const { db, route } = await boot();
+    stubConnections(db, [connection]);
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    (await getAdapter()).run("INSERT INTO kv(scope, key, value) VALUES (?, ?, ?)", ["providerModels", "codex", JSON.stringify({
+      provider: "codex",
+      models: [
+        { id: "gpt-6-luna", name: "GPT 6.0 Luna" },
+        { id: "gpt-6-luna-review", name: "GPT 6.0 Luna Review" },
+        { id: "gpt-7-luna-review", name: "GPT 7.0 Luna Review" },
+      ],
+    })]);
+    await db.setModelDisplayName("cx", "gpt-6-luna", "My Luna");
+
+    const { data } = await (await route.GET(new Request("http://localhost/v1/models"))).json();
+    const names = Object.fromEntries(data.filter(({ id }) => id.startsWith("cx/")).map(({ id, name }) => [id, name]));
+    expect(names).toMatchObject({
+      "cx/gpt-6-luna": "My Luna",
+      "cx/gpt-6-luna-review": "GPT-6 Luna (Review)",
+      "cx/gpt-7-luna-review": "GPT-7 Luna (Review)",
+    });
+  });
+});
