@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -56,7 +57,7 @@ async function setupTestContext(nodeData) {
 }
 
 function makeRequest(provider, name = "Test Connection") {
-  return new Request("https://9router.local/api/providers", {
+  return dashboardRequest("https://9router.local/api/providers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

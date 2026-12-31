@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ let updateConnection;
 let getStoredConnection;
 
 function request(method, url, body) {
-  return new Request(url, {
+  return dashboardRequest(url, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -76,9 +77,9 @@ describe("Bedrock connection API secrets", () => {
       const stored = await getStoredConnection(id);
       expect(stored.providerSpecificData.sessionToken).toBe(SESSION_TOKEN);
 
-      const listed = await listConnections();
+      const listed = await listConnections(dashboardRequest("https://9router.local/api/providers"));
       const detail = await getConnection(
-        new Request(`https://9router.local/api/providers/${id}`),
+        dashboardRequest(`https://9router.local/api/providers/${id}`),
         { params: Promise.resolve({ id }) },
       );
       const updated = await updateConnection(

@@ -59,11 +59,12 @@ try {
   const url = "http://localhost/api/usage/request-details";
   const anonymous = await usage.GET(new NextRequest(url));
   assert.ok(!JSON.stringify(await anonymous.json()).includes(secret));
-  const authenticated = await usage.GET(new NextRequest(url, { headers: { cookie: `auth_token=${await createDashboardAuthToken()}` } }));
+  const headers = { cookie: `auth_token=${await createDashboardAuthToken()}` };
+  const authenticated = await usage.GET(new NextRequest(url, { headers }));
   assert.ok(JSON.stringify(await authenticated.json()).includes(secret));
   assert.equal(authenticated.headers.get("cache-control"), "no-store");
   for (const invalid of ["true", 1, null]) {
-    const res = await api.PUT(new Request("http://localhost", { method: "PUT", body: JSON.stringify({ promptRetentionEnabled: invalid }) }), { params: Promise.resolve({ id: on.id }) });
+    const res = await api.PUT(new NextRequest("http://localhost", { method: "PUT", headers, body: JSON.stringify({ promptRetentionEnabled: invalid }) }), { params: Promise.resolve({ id: on.id }) });
     assert.equal(res.status, 400);
   }
   await db.updateApiKey(on.id, { promptRetentionEnabled: false });

@@ -1,10 +1,11 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { getComboById, updateCombo, deleteCombo } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { normalizeDisplayName } from "@/lib/displayName";
 
 // GET /api/combos/[id] - Get combo by ID
-export async function GET(request, { params }) {
+export const GET = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const combo = await getComboById(id);
@@ -18,10 +19,10 @@ export async function GET(request, { params }) {
     console.log("Error fetching combo:", error);
     return NextResponse.json({ error: "Failed to fetch combo" }, { status: 500 });
   }
-}
+});
 
 // PUT /api/combos/[id] - Update combo
-export async function PUT(request, { params }) {
+export const PUT = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -53,10 +54,10 @@ export async function PUT(request, { params }) {
     console.log("Error updating combo:", error);
     return NextResponse.json({ error: "Failed to update combo" }, { status: 500 });
   }
-}
+});
 
 // DELETE /api/combos/[id] - Delete combo
-export async function DELETE(request, { params }) {
+export const DELETE = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const prev = await getComboById(id);
@@ -73,4 +74,4 @@ export async function DELETE(request, { params }) {
     console.log("Error deleting combo:", error);
     return NextResponse.json({ error: "Failed to delete combo" }, { status: 500 });
   }
-}
+});

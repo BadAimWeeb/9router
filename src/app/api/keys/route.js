@@ -1,3 +1,5 @@
+import { keyVersion } from "@/shared/utils/apiKey";
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { getApiKeys, createApiKey, updateApiKey } from "@/lib/localDb";
 import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
@@ -11,12 +13,13 @@ export const dynamic = "force-dynamic";
 
 // GET /api/keys - List API keys. `?retentionEvents=1` appends the recent
 // prompt-retention consent change log (newest first, capped ring).
-export async function GET(request) {
+export const GET = withDashboardAuth(async (request) => {
   try {
     const keys = await getApiKeys();
     // Current-period usage for the dashboard meter; only keys with a limit/expiry.
     const now = new Date();
     for (const k of keys) {
+      k.version = keyVersion(k.key);
       const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset, now, k.limit.mode) : null;
       k.limitStatus = keyLimitStatus(k, usage, now);
       if (hasQuotaRules(k)) Object.assign(k, await getQuotaSummary(k, now));
@@ -34,10 +37,10 @@ export async function GET(request) {
     console.log("Error fetching keys:", error);
     return NextResponse.json({ error: "Failed to fetch keys" }, { status: 500 });
   }
-}
+});
 
 // POST /api/keys - Create new API key
-export async function POST(request) {
+export const POST = withDashboardAuth(async (request) => {
   try {
     const body = await request.json();
     const { name, promptRetentionEnabled } = body;
@@ -80,4 +83,4 @@ export async function POST(request) {
     console.log("Error creating key:", error);
     return NextResponse.json({ error: "Failed to create key" }, { status: 500 });
   }
-}
+});

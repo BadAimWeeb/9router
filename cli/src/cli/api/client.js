@@ -299,6 +299,10 @@ async function createApiKey(name) {
   return makeRequest("POST", "/api/keys", { name });
 }
 
+async function rotateApiKey(id, version) {
+  return makeRequest("POST", `/api/keys/${encodeURIComponent(id)}/rotate`, { version });
+}
+
 /**
  * Delete API key
  * @param {string} id - Key ID
@@ -531,6 +535,7 @@ module.exports = {
   // API Keys
   getApiKeys,
   createApiKey,
+  rotateApiKey,
   deleteApiKey,
   
   // Combos

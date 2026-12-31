@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { isTunnelCreationDisabled } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
@@ -15,7 +16,7 @@ const SETTINGS_RESPONSE_HEADERS = {
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted", "keyModelGroups"];
 
-export async function GET() {
+export const GET = withDashboardAuth(async () => {
   try {
     const settings = await getSettings();
     const { password, oidcClientSecret, ...safeSettings } = settings;
@@ -43,7 +44,7 @@ export async function GET() {
     console.log("Error getting settings:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-}
+});
 
 const MAX_PROMPT_CONFIG_BYTES = 1024 * 1024;
 
@@ -69,7 +70,7 @@ function validatePromptConfig(config) {
   return null;
 }
 
-export async function PATCH(request) {
+export const PATCH = withDashboardAuth(async (request) => {
   try {
     const body = await request.json();
     if (body.customPromptConfig !== undefined) {
@@ -171,4 +172,4 @@ export async function PATCH(request) {
     console.log("Error updating settings:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-}
+});

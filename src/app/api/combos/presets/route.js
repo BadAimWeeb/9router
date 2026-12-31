@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getProviderConnections } from "@/lib/localDb";
 import { buildPresetItems, PRESET_SOURCES } from "@/lib/comboPresets";
@@ -47,7 +48,7 @@ function parseSource(value) {
 }
 
 // GET /api/combos/presets?source=cursor|claude — preview items
-export async function GET(request) {
+export const GET = withDashboardAuth(async (request) => {
   try {
     const { searchParams } = new URL(request.url);
     const source = parseSource(searchParams.get("source"));
@@ -69,10 +70,10 @@ export async function GET(request) {
     console.log("Error previewing combo presets:", error);
     return NextResponse.json({ error: "Failed to preview combo presets" }, { status: 500 });
   }
-}
+});
 
 // POST /api/combos/presets — create missing combos for a source
-export async function POST(request) {
+export const POST = withDashboardAuth(async (request) => {
   try {
     const body = await request.json().catch(() => ({}));
     const source = parseSource(body?.source);
@@ -107,4 +108,4 @@ export async function POST(request) {
     console.log("Error creating combo presets:", error);
     return NextResponse.json({ error: "Failed to create combo presets" }, { status: 500 });
   }
-}
+});

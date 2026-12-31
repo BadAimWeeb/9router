@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -57,7 +58,7 @@ function request(path = "api/v1/key", token = key.key) {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 }
-const update = body => updateKey(new Request(`http://localhost/api/keys/${key.id}`, {
+const update = body => updateKey(dashboardRequest(`http://localhost/api/keys/${key.id}`, {
   method: "PUT", body: JSON.stringify(body),
 }), { params: Promise.resolve({ id: key.id }) });
 const read = async () => (await (await current(request())).json()).data;
@@ -301,7 +302,7 @@ it("separates explicit quota providers from inference permission, including empt
 });
 
 it("creates scoped keys atomically and never grants upstream access from a local flag or list alone", async () => {
-  const post = changes => createKey(new Request("http://localhost/api/keys", {
+  const post = changes => createKey(dashboardRequest("http://localhost/api/keys", {
     method: "POST", body: JSON.stringify({ name: "Created", localQuotaAccess: false, ...changes }),
   }));
   expect((await post({ quotaAccess: "full", quotaProviders: [null] })).status).toBe(400);

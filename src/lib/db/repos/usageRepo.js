@@ -1,3 +1,4 @@
+import { keyVersion } from "@/shared/utils/apiKey";
 import { EventEmitter } from "events";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
@@ -69,7 +70,7 @@ function addToCounter(target, key, values) {
   if (values.meta) Object.assign(target[key], values.meta);
 }
 
-function aggregateEntryToDay(day, entry) {
+function aggregateEntryToDay(day, entry, usageKey) {
   const promptTokens = entry.tokens?.prompt_tokens || entry.tokens?.input_tokens || 0;
   const completionTokens = entry.tokens?.completion_tokens || entry.tokens?.output_tokens || 0;
   const cachedTokens = entry.tokens?.cached_tokens || entry.tokens?.cache_read_input_tokens || 0;
@@ -97,9 +98,8 @@ function aggregateEntryToDay(day, entry) {
     addToCounter(day.byAccount, entry.connectionId, { ...vals, meta: { rawModel: entry.model, provider: entry.provider } });
   }
 
-  const apiKeyVal = entry.apiKey && typeof entry.apiKey === "string" ? entry.apiKey : "local-no-key";
-  const akModelKey = `${apiKeyVal}|${entry.model}|${entry.provider || "unknown"}`;
-  addToCounter(day.byApiKey, akModelKey, { ...vals, meta: { rawModel: entry.model, provider: entry.provider, apiKey: entry.apiKey || null } });
+  const akModelKey = `${usageKey || "local-no-key"}|${entry.model}|${entry.provider || "unknown"}`;
+  addToCounter(day.byApiKey, akModelKey, { ...vals, meta: { rawModel: entry.model, provider: entry.provider, apiKey: usageKey } });
 
   const endpoint = entry.endpoint || "Unknown";
   const epKey = `${endpoint}|${entry.model}|${entry.provider || "unknown"}`;
@@ -338,7 +338,7 @@ export async function saveRequestUsage(entry) {
     const tokens = entry.tokens;
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
-    const charge = await prepareQuotaCharge(db, entry, promptTokens, completionTokens);
+    const { usageKey, charge } = await prepareQuotaCharge(db, entry, promptTokens, completionTokens);
     if (entry.onlyIfMetered && !charge) return;
     const costBreakdown = await getRequestCostBreakdown(entry.provider, entry.model, tokens, selection);
 
@@ -364,7 +364,7 @@ export async function saveRequestUsage(entry) {
          ORDER BY id DESC LIMIT 1`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null,
+          entry.connectionId || null, usageKey,
           promptTokens, completionTokens,
         ]
       );
@@ -381,7 +381,7 @@ export async function saveRequestUsage(entry) {
         `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, baseCost, baseTokens, billedCost) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
+          entry.connectionId || null, usageKey, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({ requestId: entry.requestId, latencyMs: entry.latencyMs, costSource: entry.costSource, costBreakdown }),
           debit?.baseCost ?? null, debit?.baseTokens ?? null, charge?.cost ?? null,
@@ -394,7 +394,7 @@ export async function saveRequestUsage(entry) {
         requests: 0, promptTokens: 0, completionTokens: 0, cost: 0,
         byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
       };
-      aggregateEntryToDay(day, entry);
+      aggregateEntryToDay(day, entry, usageKey);
       db.run(`INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [dateKey, stringifyJson(day)]);
 
       // Atomic counter increment in same transaction
@@ -434,7 +434,9 @@ export async function getUsageHistory(filter = {}) {
   if (filter.endDate) { conds.push("timestamp <= ?"); params.push(new Date(filter.endDate).toISOString()); }
 
   const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
-  const rows = db.all(`SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, meta FROM usageHistory ${where} ORDER BY id ASC`, params);
+  const rows = db.all(`SELECT timestamp, provider, model, connectionId,
+    COALESCE((SELECT key FROM apiKeys WHERE id = substr(h.apiKey, 4) AND h.apiKey LIKE 'id:%'), h.apiKey) AS apiKey,
+    endpoint, cost, status, tokens, meta FROM usageHistory h ${where} ORDER BY id ASC`, params);
 
   return rows.map((r) => {
     const meta = parseJson(r.meta, {});
@@ -477,7 +479,7 @@ export async function getKeyUsage(period = "7d", keyId = null) {
             COALESCE(SUM(h.completionTokens), 0) AS completionTokens,
             COALESCE(SUM(h.cost), 0) AS cost, MAX(h.timestamp) AS lastUsed
      FROM apiKeys k
-     LEFT JOIN usageHistory h ON h.apiKey = k.key AND h.timestamp >= ?
+     LEFT JOIN usageHistory h ON h.apiKey IN (k.key, 'id:' || k.id) AND h.timestamp >= ?
      ${keyId !== null ? "WHERE k.id = ?" : ""}
      GROUP BY k.id, k.name ORDER BY k.createdAt, k.id`,
     keyId !== null ? [usageStart(period), keyId] : [usageStart(period)]
@@ -508,20 +510,22 @@ export async function getUsageStats(period = "all", keyId = null) {
   try { allApiKeys = await getApiKeys(); } catch (error) {
     if (keyId !== null) throw error;
   }
-  const apiKeyMap = {};
+  const apiKeyMap = new Map();
   for (const k of allApiKeys) {
-    if (k.key) apiKeyMap[k.key.trim()] = { name: k.name, id: k.id, createdAt: k.createdAt };
+    apiKeyMap.set(k.key, k);
+    apiKeyMap.set(`id:${k.id}`, k);
   }
+  const bucketId = value => value ? apiKeyMap.get(value)?.id ?? keyVersion(value) : "local-no-key";
 
   const selected = keyId === null ? null : allApiKeys.find((k) => k.id === keyId);
   if (keyId !== null && !selected?.key) return null;
-  const keyParams = selected ? [selected.key] : [];
+  const keyParams = selected ? [selected.key, `id:${selected.id}`] : [];
   // Live pending/error state is global and cannot be attributed to one key.
   const pending = selected ? { byAccount: {}, byModel: {} } : pendingRequests;
 
   // recentRequests from live history (last 100 entries enough for 20 deduped)
   const recentRows = db.all(`SELECT timestamp, provider, model, endpoint, tokens, status, meta FROM usageHistory
-    ${selected ? "WHERE apiKey = ?" : ""} ORDER BY id DESC LIMIT 100`, keyParams);
+    ${selected ? "WHERE apiKey IN (?, ?)" : ""} ORDER BY id DESC LIMIT 100`, keyParams);
   const recentRequests = buildRecentRequests(recentRows);
 
   const stats = {
@@ -561,7 +565,7 @@ export async function getUsageStats(period = "all", keyId = null) {
     stats.last10Minutes.push(bucketMap[ts]);
   }
   const recent10 = db.all(
-    `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ${selected ? "AND apiKey = ?" : ""}`,
+    `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ${selected ? "AND apiKey IN (?, ?)" : ""}`,
     [tenMinutesAgo.toISOString(), now.toISOString(), ...keyParams]
   );
   for (const r of recent10) {
@@ -581,6 +585,9 @@ export async function getUsageStats(period = "all", keyId = null) {
     const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
     const maxDays = periodDays[period] || null;
     const dayRows = loadDaysInRange(db, maxDays);
+    // Legacy daily summaries still carry the original credential. Fold those
+    // buckets into the same public ID as new history without rewriting each day.
+    const retired = new Map(db.all(`SELECT digest, keyId FROM retiredApiKeys`).map(r => [r.digest, r.keyId]));
 
     for (const dr of dayRows) {
       const dateKey = dr.dateKey;
@@ -636,13 +643,17 @@ export async function getUsageStats(period = "all", keyId = null) {
         if (dateKey > (stats.byAccount[accountKey].lastUsed || "")) stats.byAccount[accountKey].lastUsed = dateKey;
       }
 
-      for (const [akKey, ak] of Object.entries(day.byApiKey || {})) {
+      for (const ak of Object.values(day.byApiKey || {})) {
         const rawModel = ak.rawModel || "";
         const provider = ak.provider || "";
         const providerDisplayName = providerNodeNameMap[provider] || provider;
         const apiKeyVal = ak.apiKey ? ak.apiKey.trim() : null;
-        const keyInfo = apiKeyVal ? apiKeyMap[apiKeyVal] : null;
-        const apiKeyMasked = maskApiKey(apiKeyVal);
+        if (apiKeyVal && retired.size && !apiKeyMap.has(apiKeyVal)) {
+          apiKeyMap.set(apiKeyVal, apiKeyMap.get(`id:${retired.get(keyVersion(apiKeyVal))}`));
+        }
+        const keyInfo = apiKeyMap.get(apiKeyVal);
+        const akKey = `${bucketId(apiKeyVal)}|${rawModel}|${provider || "unknown"}`;
+        const apiKeyMasked = maskApiKey(keyInfo?.key || apiKeyVal);
         const keyName = keyInfo?.name || (apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)");
         const apiKeyKey = apiKeyMasked || "local-no-key";
         if (!stats.byApiKey[akKey]) {
@@ -697,9 +708,7 @@ export async function getUsageStats(period = "all", keyId = null) {
         if (stats.byAccount[accountKey] && new Date(ts) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
       }
 
-      const apiKeyKey = (e.apiKey && typeof e.apiKey === "string")
-        ? `${e.apiKey}|${e.model}|${e.provider || "unknown"}`
-        : "local-no-key";
+      const apiKeyKey = `${bucketId(e.apiKey)}|${e.model}|${e.provider || "unknown"}`;
       if (stats.byApiKey[apiKeyKey] && new Date(ts) > new Date(stats.byApiKey[apiKeyKey].lastUsed)) stats.byApiKey[apiKeyKey].lastUsed = ts;
 
       const endpoint = e.endpoint || "Unknown";
@@ -709,7 +718,7 @@ export async function getUsageStats(period = "all", keyId = null) {
   } else {
     // Daily totals do not preserve the connection and endpoint for each key.
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens, meta FROM usageHistory WHERE timestamp >= ? ${selected ? "AND apiKey = ?" : ""}`,
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens, meta FROM usageHistory WHERE timestamp >= ? ${selected ? "AND apiKey IN (?, ?)" : ""}`,
       [usageStart(period), ...keyParams]
     );
 
@@ -763,11 +772,10 @@ export async function getUsageStats(period = "all", keyId = null) {
 
       if (r.apiKey && typeof r.apiKey === "string") {
         const apiKeyVal = r.apiKey.trim();
-        const keyInfo = apiKeyMap[apiKeyVal];
-        const apiKeyMasked = maskApiKey(apiKeyVal);
+        const keyInfo = apiKeyMap.get(apiKeyVal);
+        const apiKeyMasked = maskApiKey(keyInfo?.key || apiKeyVal);
         const keyName = keyInfo?.name || apiKeyMasked || r.apiKey.slice(0, 8) + "...";
-        // Filtered reports use the public ID. Preserve legacy buckets otherwise.
-        const akKey = `${selected?.id ?? r.apiKey}|${r.model}|${r.provider || "unknown"}`;
+        const akKey = `${bucketId(apiKeyVal)}|${r.model}|${r.provider || "unknown"}`;
         if (!stats.byApiKey[akKey]) {
           stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
         }

@@ -182,6 +182,22 @@ async function showKeyActions(key, port, breadcrumb = []) {
         }
       },
       {
+        label: "Rotate Key",
+        action: async () => {
+          console.log("The old key will stop working immediately. Access, expiry and quota usage stay the same.");
+          if (!(await confirm(`Rotate API key "${key.name}" ending in ${key.key.slice(-4)}?`))) return true;
+          const result = await api.rotateApiKey(key.id, key.version);
+          if (result.success) {
+            showStatus("Key rotated. Update all clients using the old key.", "success");
+            console.log(`New key: ${result.data.key}`);
+          } else {
+            showStatus(`Could not confirm rotation: ${result.error}. Check the key list before retrying.`, "error");
+          }
+          await pause();
+          return false;
+        }
+      },
+      {
         label: "Delete Key",
         action: async () => {
           await handleDeleteKey(key);

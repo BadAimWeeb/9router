@@ -35,6 +35,29 @@ describe("custom-server peer header sanitizing", () => {
     expect(process.env.NINEROUTER_PEER_TOKEN).toMatch(/^[0-9a-f]{48}$/);
   });
 
+  it("strips framework control headers even on direct loopback requests", async () => {
+    const headers = await get({
+      "X-Prerender-Revalidate": "untrusted",
+      "x-prerender-revalidate-if-generated": "1",
+      "x-middleware-subrequest": "untrusted",
+      "x-middleware-subrequest-id": "untrusted",
+      "x-9r-cli-token": "local-cli",
+    });
+    expect(headers["x-prerender-revalidate"]).toBeUndefined();
+    expect(headers["x-prerender-revalidate-if-generated"]).toBeUndefined();
+    expect(headers["x-middleware-subrequest"]).toBeUndefined();
+    expect(headers["x-middleware-subrequest-id"]).toBeUndefined();
+    expect(headers["x-9r-cli-token"]).toBe("local-cli");
+  });
+
+  it.each(["x-forwarded-for", "x-real-ip", "forwarded", "x-forwarded-host", "x-forwarded-proto"])(
+    "drops CLI credentials forwarded through a loopback proxy (%s)", async (name) => {
+      const headers = await get({ [name]: "proxy", "x-9r-cli-token": "forwarded-cli" });
+      expect(headers["x-9r-cli-token"]).toBeUndefined();
+      expect(headers["x-9r-via-proxy"]).toBe("1");
+    }
+  );
+
   it("replaces a client-supplied x-9r-real-ip with the socket address", async () => {
     const headers = await get({ "x-9r-real-ip": "203.0.113.55" });
 

@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { deleteApiKey, getApiKeyById, updateApiKey, validateCustomPromptOverride } from "@/lib/localDb";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
@@ -7,7 +8,7 @@ import { QUOTA_ACCESS_MODES, validateQuotaProviders } from "@/shared/utils/quota
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 // GET /api/keys/[id] - Get single key
-export async function GET(request, { params }) {
+export const GET = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const key = await getApiKeyById(id);
@@ -19,10 +20,10 @@ export async function GET(request, { params }) {
     console.log("Error fetching key:", error);
     return NextResponse.json({ error: "Failed to fetch key" }, { status: 500 });
   }
-}
+});
 
 // PUT /api/keys/[id] - Update key
-export async function PUT(request, { params }) {
+export const PUT = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -116,10 +117,10 @@ export async function PUT(request, { params }) {
     console.log("Error updating key:", error);
     return NextResponse.json({ error: "Failed to update key" }, { status: 500 });
   }
-}
+});
 
 // DELETE /api/keys/[id] - Delete API key
-export async function DELETE(request, { params }) {
+export const DELETE = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
 
@@ -139,4 +140,4 @@ export async function DELETE(request, { params }) {
     console.log("Error deleting key:", error);
     return NextResponse.json({ error: "Failed to delete key" }, { status: 500 });
   }
-}
+});

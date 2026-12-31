@@ -35,6 +35,7 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
   const serverWrapperDestination = resolve(standaloneDir, "custom-server.js");
   if (existsSync(serverWrapperSource)) {
     cpSync(serverWrapperSource, serverWrapperDestination, { force: true });
+    cpSync(resolve(projectRoot, "server-headers.cjs"), resolve(standaloneDir, "server-headers.cjs"), { force: true });
     console.log(`[standalone-assets] Copied custom-server.js to ${serverWrapperDestination}`);
   }
   cpSync(resolve(projectRoot, "realtime"), resolve(standaloneDir, "realtime"), { recursive: true, force: true });

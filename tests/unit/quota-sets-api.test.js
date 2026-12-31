@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,8 +29,8 @@ afterEach(() => {
 const quota = { name: "Team", scope: [], weight: 0, type: "tokens", value: 1000, reset: "daily" };
 const template = { name: " Plan ", quotas: [quota], rates: [], synthetic: { input: 1, output: 3 } };
 const url = "http://localhost/api/keys/quota-sets";
-const request = (method, body) => new Request(url, { method, body: JSON.stringify(body) });
-const remove = (id) => api.DELETE(new Request(`${url}?id=${id}`, { method: "DELETE" }));
+const request = (method, body) => dashboardRequest(url, { method, body: JSON.stringify(body) });
+const remove = (id) => api.DELETE(dashboardRequest(`${url}?id=${id}`, { method: "DELETE" }));
 
 async function create(input = template) {
   const response = await api.POST(request("POST", input));
@@ -55,7 +56,7 @@ it("preserves quota balances by id across renames and reordering, without accept
     expect((await api.PUT(request("PUT", { ...saved, quotas: [first, { ...second, id }] }))).status).toBe(400);
   }
   expect(await repo.getQuotaSet(set.id)).toEqual(saved);
-  expect(await (await api.GET()).json()).toEqual({ sets: [saved] });
+  expect(await (await api.GET(dashboardRequest(url))).json()).toEqual({ sets: [saved] });
 });
 
 it("rejects invalid limits, price shapes and accidental all-model scopes without changing the stored set", async () => {
@@ -105,7 +106,7 @@ it("saves the key budget and personal caps together without losing links or part
 it("rejects dangling group references and protects groups used solely by a rate or an unassigned quota", async () => {
   const response = await groups.POST(request("POST", { name: "Models", allow: ["cx/*"] }));
   const { group } = await response.json();
-  const deleteGroup = () => groups.DELETE(new Request(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
+  const deleteGroup = () => groups.DELETE(dashboardRequest(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
   const scope = [`@GROUP/${group.id.toUpperCase()}`];
   const rates = [{ mode: "perMillion", scope, input: 0, output: 2 }];
   const set = await create({ ...template, quotas: [], rates });
@@ -161,7 +162,7 @@ it("rejects ambiguous, duplicate and invalid assignments without changing person
   ]) expect((await patch(change)).status).toBe(400);
   expect((await patch({ quotaSetIds: [randomUUID()], personalQuotaSet: null })).status).toBe(404);
   expect(read()).toEqual(before);
-  const removeGroup = () => groups.DELETE(new Request(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
+  const removeGroup = () => groups.DELETE(dashboardRequest(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
   expect((await removeGroup()).status).toBe(409);
   expect((await patch({ personalQuotaSet: null })).status).toBe(200);
   expect(read()).toEqual({ quotaSetIds: JSON.stringify([set.id]), personalQuotaSet: null });

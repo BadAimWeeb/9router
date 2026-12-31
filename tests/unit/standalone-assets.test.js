@@ -54,6 +54,7 @@ describe("standalone build assets", () => {
   it("copies the request-sanitizing server wrapper into the standalone output", () => {
     const projectRoot = createBuildFixture(".next");
     writeFileSync(join(projectRoot, "custom-server.js"), "wrapper");
+    writeFileSync(join(projectRoot, "server-headers.cjs"), "sanitizer");
 
     copyStandaloneAssets({ projectRoot, distDir: ".next" });
 

@@ -119,6 +119,27 @@ export async function createApiKey(name, machineId, limits = {}) {
   return apiKey;
 }
 
+export async function rotateApiKey(id, version) {
+  const db = await getAdapter();
+  const { generateApiKeyWithMachine, keyVersion } = await import("@/shared/utils/apiKey");
+  let result = null;
+  db.transaction(() => {
+    const row = db.get(`SELECT key, machineId FROM apiKeys WHERE id = ?`, [id]);
+    if (!row) return;
+    if (keyVersion(row.key) !== version) {
+      result = { conflict: true };
+      return;
+    }
+    const { key } = generateApiKeyWithMachine(row.machineId);
+    db.run(`UPDATE apiKeys SET key = ? WHERE id = ?`, [key, id]);
+    db.run(`INSERT OR REPLACE INTO retiredApiKeys(digest, keyId) VALUES(?, ?)`, [version, id]);
+    // Older history used the bearer secret. Never copy a replacement into logs.
+    db.run(`UPDATE usageHistory SET apiKey = ? WHERE apiKey = ?`, [`id:${id}`, row.key]);
+    result = { id, key, version: keyVersion(key) };
+  });
+  return result;
+}
+
 export async function updateApiKey(id, data) {
   if (data.limit !== undefined) {
     const checked = validateKeyLimitInput(data);
@@ -191,24 +212,26 @@ export async function getApiKeyPeriodUsage(key, reset, now = new Date(), mode) {
 }
 
 // Also used synchronously inside the quota settlement transaction.
-export function readApiKeyPeriodUsage(db, key, reset, now, mode) {
+export function readApiKeyPeriodUsage(db, key, reset, now, mode, keyId) {
   const { start, end } = limitPeriodBounds(reset, now);
+  const id = keyId ?? db.get(`SELECT id FROM apiKeys WHERE key = ?`, [key])?.id;
+  const identity = id ? `id:${id}` : key;
   if (mode === "hard") {
     // Count each successful request once, even if another tier paid for it.
     // Older history predates billedCost; match the local spend fallback.
     return db.get(
       `SELECT TOTAL(COALESCE(billedCost, baseCost, cost)) AS cost,
               TOTAL(COALESCE(promptTokens, 0) + COALESCE(completionTokens, 0)) AS tokens
-       FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ? AND timestamp < ?" : ""}
+       FROM usageHistory WHERE apiKey IN (?, ?)${start ? " AND timestamp >= ? AND timestamp < ?" : ""}
          AND (status IS NULL OR status IN ('', 'ok', 'success') OR status GLOB '2[0-9][0-9]')`,
-      start ? [key, start.toISOString(), end.toISOString()] : [key]
+      start ? [key, identity, start.toISOString(), end.toISOString()] : [key, identity]
     );
   }
   const row = db.get(
     `SELECT COALESCE(SUM(COALESCE(baseCost, cost)), 0) AS cost,
             COALESCE(SUM(COALESCE(baseTokens, promptTokens + completionTokens)), 0) AS tokens
-     FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ?" : ""}`,
-    start ? [key, start.toISOString()] : [key]
+     FROM usageHistory WHERE apiKey IN (?, ?)${start ? " AND timestamp >= ?" : ""}`,
+    start ? [key, identity, start.toISOString()] : [key, identity]
   );
   return { cost: row?.cost || 0, tokens: row?.tokens || 0 };
 }

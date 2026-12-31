@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import {
   getProviderConnectionById,
@@ -64,7 +65,7 @@ function shouldMergeProviderSpecificData(existing, incoming, hasLegacyProxy, has
 }
 
 // GET /api/providers/[id] - Get single connection
-export async function GET(request, { params }) {
+export const GET = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const connection = await getProviderConnectionById(id);
@@ -78,10 +79,10 @@ export async function GET(request, { params }) {
     console.log("Error fetching connection:", error);
     return NextResponse.json({ error: "Failed to fetch connection" }, { status: 500 });
   }
-}
+});
 
 // PUT /api/providers/[id] - Update connection
-export async function PUT(request, { params }) {
+export const PUT = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -185,10 +186,10 @@ export async function PUT(request, { params }) {
     console.log("Error updating connection:", error);
     return NextResponse.json({ error: "Failed to update connection" }, { status: 500 });
   }
-}
+});
 
 // DELETE /api/providers/[id] - Delete connection
-export async function DELETE(request, { params }) {
+export const DELETE = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
 
@@ -203,4 +204,4 @@ export async function DELETE(request, { params }) {
     console.log("Error deleting connection:", error);
     return NextResponse.json({ error: "Failed to delete connection" }, { status: 500 });
   }
-}
+});
