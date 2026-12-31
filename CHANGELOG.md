@@ -1,3 +1,8 @@
+# v0.6.6-beta.6 (2026-12-30)
+
+- Harden dashboard access against authentication bypasses and restrict CLI credentials to direct local requests.
+- Rotate gateway API keys from the dashboard or CLI. The old key stops working immediately, while permissions, expiry, and quota usage stay intact.
+
 # v0.6.6-beta.5 (2026-12-29)
 
 - Use GPT-5.6 Luna for Codex auto-ping, with GPT-6 Luna as a fallback if the account does not support it.
