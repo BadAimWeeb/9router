@@ -2,21 +2,19 @@ import { NextResponse } from "next/server";
 import { exportDb, getSettings, importDb } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
-import { hasValidCliToken, hasValidDashboardToken } from "@/dashboardGuard";
+import { dashboardPrincipal } from "@/dashboardGuard";
 
 const PASSWORD_HEADER = "x-9r-password";
 
 export async function GET(request) {
   try {
-    const cli = await hasValidCliToken(request);
-    if (!cli && !(await hasValidDashboardToken(request))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (!cli && !(await verifyDashboardPassword(request.headers.get(PASSWORD_HEADER)))) {
+    const principal = await dashboardPrincipal(request);
+    if (!principal) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (principal !== "cli" && !(await verifyDashboardPassword(request.headers.get(PASSWORD_HEADER)))) {
       return NextResponse.json({ error: "Invalid password" }, { status: 401 });
     }
     const payload = await exportDb();
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.log("Error exporting database:", error);
     return NextResponse.json({ error: "Failed to export database" }, { status: 500 });
@@ -25,12 +23,10 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
-    const cli = await hasValidCliToken(request);
-    if (!cli && !(await hasValidDashboardToken(request))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const principal = await dashboardPrincipal(request);
+    if (!principal) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { password, ...payload } = await request.json();
-    if (!cli && !(await verifyDashboardPassword(password))) {
+    if (principal !== "cli" && !(await verifyDashboardPassword(password))) {
       return NextResponse.json({ error: "Invalid password" }, { status: 401 });
     }
     await importDb(payload);

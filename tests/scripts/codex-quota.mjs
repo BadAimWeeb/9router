@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { mock } from "node:test";
 import { DEFAULT_CODEX_QUOTA, getCodexQuotaPriority, validateCodexQuota } from "../../src/shared/utils/codexQuota.js";
@@ -27,6 +28,7 @@ const db = stub(`
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (["@/lib/localDb", "@/models"].includes(specifier)) return { url: db, shortCircuit: true };
+    if (specifier === "@/shared/utils/machineId") return { shortCircuit: true, url: stub('export const getConsistentMachineId = async () => "quota-test";') };
     if (specifier === "@/lib/network/connectionProxy") return { shortCircuit: true, url: stub(`
       export const resolveConnectionProxyConfig = async () => globalThis.__codexQuotaCheck.proxy;
       export const pickProxyPoolId = () => null;
@@ -48,6 +50,9 @@ registerHooks({
   },
 });
 
+process.env.JWT_SECRET = randomUUID();
+const { createDashboardAuthToken } = await import("../../src/lib/auth/dashboardSession.js");
+const cookie = `auth_token=${await createDashboardAuthToken()}`;
 const { refreshCodexQuotas, getCodexQuotaSnapshot, selectCodexQuotaConnection } = await import("../../src/sse/services/codexQuota.js");
 const { getProviderCredentials } = await import("../../src/sse/services/auth.js");
 const { PUT } = await import("../../src/app/api/providers/[id]/route.js");
@@ -132,7 +137,7 @@ try {
   assert.equal(getCodexQuotaSnapshot(unknown), null, "missing percentages are not treated as unused quota");
 
   const put = codexQuota => PUT(new Request("http://localhost/api/providers/a", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerSpecificData: { codexQuota } }),
+    method: "PUT", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify({ providerSpecificData: { codexQuota } }),
   }), { params: Promise.resolve({ id: "a" }) });
   assert.equal((await put({ sessionCeiling: -1 })).status, 400);
   assert.equal(state.saved, undefined);

@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { getKeyModelGroups, changeKeyModelGroup } from "@/lib/db/repos/keyModelGroupsRepo.js";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
@@ -28,14 +29,14 @@ function validate(body, update) {
   return { value: { ...(update ? { id: body.id } : {}), name: body.name.trim(), allow: access.value.allow } };
 }
 
-export async function GET() {
+export const GET = withDashboardAuth(async () => {
   try {
     return NextResponse.json({ groups: await getKeyModelGroups() });
   } catch (error) {
     console.error("Error fetching key model groups:", error);
     return NextResponse.json({ error: "Failed to fetch groups" }, { status: 500 });
   }
-}
+});
 
 async function save(request, update) {
   let body;
@@ -56,15 +57,15 @@ async function save(request, update) {
   }
 }
 
-export async function POST(request) {
+export const POST = withDashboardAuth(async (request) => {
   return save(request, false);
-}
+});
 
-export async function PUT(request) {
+export const PUT = withDashboardAuth(async (request) => {
   return save(request, true);
-}
+});
 
-export async function DELETE(request) {
+export const DELETE = withDashboardAuth(async (request) => {
   const params = new URL(request.url).searchParams;
   const ids = params.getAll("id");
   if (ids.length !== 1 || !ID_PATTERN.test(ids[0])) return badRequest("Invalid group id");
@@ -76,4 +77,4 @@ export async function DELETE(request) {
     console.error("Error deleting key model group:", error);
     return NextResponse.json({ error: "Failed to delete group" }, { status: 500 });
   }
-}
+});

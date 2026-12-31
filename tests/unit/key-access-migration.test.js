@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 // Per-API-key access control: a DB written by the previous schema (apiKeys
 // without the access columns, schemaVersion 1) upgrades in place; every existing
 // key stays unrestricted. Backup export/import carries access, and older backups restore
@@ -108,7 +109,7 @@ describe("reusable key model groups", () => {
     writeLegacyDb(tempDir);
     const { db } = await boot();
     const api = await import("@/app/api/key-model-groups/route.js");
-    const request = (method, body) => new Request("http://localhost/api/key-model-groups", {
+    const request = (method, body) => dashboardRequest("http://localhost/api/key-model-groups", {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     expect((await api.POST(request("POST", { name: "bad", allow: [42] }))).status).toBe(400);
@@ -122,10 +123,10 @@ describe("reusable key model groups", () => {
     expect((await db.getApiKeyById("k1")).access.allow).toEqual(["cx/*", "Main"]);
     expect((await db.getApiKeyById("k2")).access.allow).toEqual(["cx/*", "Main"]);
     const dump = await db.exportDb();
-    await api.DELETE(new Request(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
-    expect((await (await api.GET()).json()).groups).toEqual([]);
+    await api.DELETE(dashboardRequest(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" }));
+    expect((await (await api.GET(dashboardRequest("http://localhost/api/key-model-groups"))).json()).groups).toEqual([]);
     await db.importDb(dump);
-    expect((await (await api.GET()).json()).groups[0]).toMatchObject({ id: group.id, name: "Changed", allow: ["openai/model"] });
+    expect((await (await api.GET(dashboardRequest("http://localhost/api/key-model-groups"))).json()).groups[0]).toMatchObject({ id: group.id, name: "Changed", allow: ["openai/model"] });
     expect((await db.getApiKeyById("k1")).access.allow).toEqual(["cx/*", "Main"]);
   });
 });
@@ -134,11 +135,11 @@ it("blocks deletion while linked and permits it after expansion", async () => {
   writeLegacyDb(tempDir);
   const { db } = await boot();
   const api = await import("@/app/api/key-model-groups/route.js");
-  const request = (method, body) => new Request("http://localhost/api/key-model-groups", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const request = (method, body) => dashboardRequest("http://localhost/api/key-model-groups", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const { group } = await (await api.POST(request("POST", { name: "Team", allow: ["cx/*"] }))).json();
   expect((await api.POST(request("POST", { name: "nested", allow: [`@group/${group.id}`] }))).status).toBe(400);
   await db.updateApiKey("k1", { access: { restricted: true, allow: [`@group/${group.id}`] } });
-  const deleteRequest = () => new Request(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" });
+  const deleteRequest = () => dashboardRequest(`http://localhost/api/key-model-groups?id=${group.id}`, { method: "DELETE" });
   expect((await api.DELETE(deleteRequest())).status).toBe(409);
   await db.updateApiKey("k1", { access: { restricted: true, allow: group.allow } });
   expect((await api.DELETE(deleteRequest())).status).toBe(200);

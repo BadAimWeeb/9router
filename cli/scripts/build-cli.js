@@ -246,6 +246,7 @@ function buildCliPackage() {
   const customServerSrc = path.join(appDir, "custom-server.js");
   if (fs.existsSync(customServerSrc)) {
     fs.copyFileSync(customServerSrc, path.join(cliAppDir, "custom-server.js"));
+    fs.copyFileSync(path.join(appDir, "server-headers.cjs"), path.join(cliAppDir, "server-headers.cjs"));
     fs.cpSync(path.join(appDir, "realtime"), path.join(cliAppDir, "realtime"), { recursive: true });
     copyRecursive(path.join(appDir, "node_modules", "ws"), path.join(cliAppDir, "node_modules", "ws"));
     console.log("✅ Copied custom-server.js\n");

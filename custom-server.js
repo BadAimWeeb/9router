@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { pathToFileURL } = require("url");
+const { stripNextHeaders } = require("./server-headers.cjs");
 const realtimeWebSocket = require("./realtime/realtime-websocket.js");
 const webLoginWebSocket = require("./realtime/web-login-websocket.cjs");
 
@@ -54,13 +55,11 @@ function startBackgroundTokenRefreshFromCustomServer() {
 // Strip framework control headers before Next.js sees HTTP or upgrade requests.
 function sanitizeRequest(req) {
   const { headers } = req;
-  delete headers["x-prerender-revalidate"];
-  delete headers["x-prerender-revalidate-if-generated"];
-  delete headers["x-middleware-subrequest"];
+  stripNextHeaders(headers);
 
   const socketIp = req.socket?.remoteAddress || "";
   const isLoopbackProxy = socketIp === "127.0.0.1" || socketIp === "::1" || socketIp === "::ffff:127.0.0.1";
-  const viaProxy = !!(headers["x-forwarded-for"] || headers["x-real-ip"]);
+  const viaProxy = !!(headers["x-forwarded-for"] || headers["x-real-ip"] || headers.forwarded || headers["x-forwarded-host"] || headers["x-forwarded-proto"]);
   if (!isLoopbackProxy || viaProxy) delete headers["x-9r-cli-token"];
   return { socketIp, isLoopbackProxy, viaProxy };
 }
@@ -80,6 +79,7 @@ http.createServer = (...args) => {
     // Direct/public sockets remain keyed by the unspoofable peer address.
     const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
     const ip = isLoopbackProxy && proxyIp ? proxyIp : socketIp;
+    if (!isLoopbackProxy || viaProxy) delete req.headers["x-9r-cli-token"];
     delete req.headers["x-9r-real-ip"];
     delete req.headers["x-forwarded-for"];
     delete req.headers["x-9r-via-proxy"];
@@ -113,14 +113,10 @@ http.createServer = (...args) => {
       socket.destroy();
       return true;
     }
-    const chunks = [head];
-    let received = head.length;
-    const serve = () => {
-      // Replay the upgraded request through the existing HTTP/1.1 handler.
-      const replay = new http.IncomingMessage(socket);
-      Object.assign(replay, { method: req.method, url: req.url, headers: req.headers, complete: true });
-      if (received) replay.push(Buffer.concat(chunks, received).subarray(0, contentLength));
-      replay.push(null);
+    delete req.headers.upgrade;
+    delete req.headers["http2-settings"];
+    req.headers.connection = "close";
+    const serve = (replay) => {
       const res = new http.ServerResponse(replay);
       res.shouldKeepAlive = false;
       res.assignSocket(socket);
@@ -130,20 +126,34 @@ http.createServer = (...args) => {
         socket.destroy();
       });
     };
-    if (received >= contentLength) serve();
+    // Recent Node releases parse the upgrade body into IncomingMessage before
+    // emitting upgrade. Waiting for those bytes on the socket would hang forever.
+    if (req.complete && req.readableLength === contentLength) {
+      serve(req);
+      return true;
+    }
+
+    // Older parsers hand the body to us in head and subsequent socket data.
+    const chunks = [head];
+    let received = head.length;
+    const replayBody = () => {
+      const replay = new http.IncomingMessage(socket);
+      Object.assign(replay, { method: req.method, url: req.url, headers: req.headers, complete: true });
+      if (received) replay.push(Buffer.concat(chunks, received).subarray(0, contentLength));
+      replay.push(null);
+      serve(replay);
+    };
+    if (received >= contentLength) replayBody();
     else {
       socket.on("data", function readBody(chunk) {
         chunks.push(chunk);
         received += chunk.length;
         if (received < contentLength) return;
         socket.off("data", readBody);
-        serve();
+        replayBody();
       });
       socket.resume();
     }
-    delete req.headers.upgrade;
-    delete req.headers["http2-settings"];
-    req.headers.connection = "close";
     return true;
   };
   return server;

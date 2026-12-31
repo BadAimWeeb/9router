@@ -1,3 +1,4 @@
+import { keyVersion } from "@/shared/utils/apiKey";
 import { getAdapter } from "../driver.js";
 import { keyLimitStatus, limitPeriodBounds } from "@/shared/utils/keyLimits.js";
 import { readAssignedQuotaSets } from "./quotaSetsRepo.js";
@@ -96,7 +97,7 @@ function selectBalances(db, key, quotas, baseWeight, now, settling = false) {
 }
 
 function baseStatus(db, key, now) {
-  return keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now, key.limit.mode), now);
+  return keyLimitStatus(key, readApiKeyPeriodUsage(db, key.key, key.limit.reset, now, key.limit.mode, key.id), now);
 }
 
 // Caps constrain every matching tier but never create a fallback tier of their own.
@@ -162,8 +163,8 @@ function usageTotals(db, key, now) {
       TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_daily,
       TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_weekly,
       TOTAL(amount) FILTER (WHERE timestamp >= ?) AS usage_monthly
-    FROM (SELECT timestamp, COALESCE(billedCost, baseCost, cost) AS amount FROM usageHistory WHERE apiKey = ?)`,
-    [new Date(day).toISOString(), new Date(week).toISOString(), new Date(month).toISOString(), key.key]);
+    FROM (SELECT timestamp, COALESCE(billedCost, baseCost, cost) AS amount FROM usageHistory WHERE apiKey IN (?, ?))`,
+    [new Date(day).toISOString(), new Date(week).toISOString(), new Date(month).toISOString(), key.key, `id:${key.id}`]);
 }
 
 export async function getLocalQuotaSnapshot(key, now) {
@@ -209,10 +210,14 @@ async function billableCost(entry, rate, synthetic, input, output) {
 }
 
 export async function prepareQuotaCharge(db, entry, input, output) {
-  if (!entry.apiKey) return null;
-  const row = db.get(`SELECT id, key, quotaSetIds, personalQuotaSet, limitType, limitValue, limitReset, limitMode
-    FROM apiKeys WHERE key = ? AND (quotaSetIds != '[]' OR personalQuotaSet IS NOT NULL)`, [entry.apiKey]);
-  if (!row) return null;
+  if (!entry.apiKey) return { usageKey: null, charge: null };
+  const fields = `SELECT id, key, quotaSetIds, personalQuotaSet, limitType, limitValue, limitReset, limitMode FROM apiKeys`;
+  // Only accounting may resolve retired credentials, never request admission.
+  const row = db.get(`${fields} WHERE key = ?`, [entry.apiKey]) ??
+    db.get(`${fields} WHERE id = (SELECT keyId FROM retiredApiKeys WHERE digest = ?)`, [keyVersion(entry.apiKey)]);
+  if (!row) return { usageKey: entry.apiKey, charge: null };
+  const usageKey = `id:${row.id}`;
+  if (row.quotaSetIds === "[]" && row.personalQuotaSet === null) return { usageKey, charge: null };
   const sets = readAssignedQuotaSets(db, {
     quotaSetIds: JSON.parse(row.quotaSetIds), personalQuotaSet: JSON.parse(row.personalQuotaSet),
   });
@@ -220,7 +225,7 @@ export async function prepareQuotaCharge(db, entry, input, output) {
   const success = !entry.status || entry.status === "ok" || entry.status === "success" || /^2\d\d$/.test(entry.status);
   const cost = success ? await billableCost(entry, rate, sets[0].synthetic, input, output) : 0;
   const key = { id: row.id, key: row.key, limit: limitFromColumns(row) };
-  return { key, baseWeight: sets[0].baseWeight, quotas, cost, tokens: success ? input + output : 0 };
+  return { usageKey, charge: { key, baseWeight: sets[0].baseWeight, quotas, cost, tokens: success ? input + output : 0 } };
 }
 
 // Called after deduplication, inside the usage history transaction. Keep the

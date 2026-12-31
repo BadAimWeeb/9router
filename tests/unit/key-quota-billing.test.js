@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +40,66 @@ const send = (key, model, tokens, overrides = {}) => db.saveRequestUsage({
 });
 const gate = async (key, model) => access.enforceKeyAccess(await access.buildKeyAccessContext(key), model);
 
+it("rotates once, revokes the old bearer, and charges late completions to the same budget", async () => {
+  const { POST } = await import("@/app/api/keys/[id]/rotate/route.js");
+  const { GET } = await import("@/app/api/v1/key/route.js");
+  const { a, b } = await configure([quota], [{ mode: "fixed", value: 2, scope: [] }], { ...usd, mode: "hard", value: 4 });
+  const original = await db.updateApiKey(a.id, { note: "production", access: { restricted: true, allow: ["openai/*"] } });
+  const url = `http://localhost/api/keys/${a.id}/rotate`;
+  const list = async () => (await (await keys.GET(dashboardRequest("http://localhost/api/keys"))).json()).keys;
+  const version = (await list()).find(k => k.id === a.id).version;
+  const init = { method: "POST", body: JSON.stringify({ version }) };
+  const ctx = { params: Promise.resolve({ id: a.id }) };
+  const balance = key => GET(new Request("http://localhost/api/v1/key", { headers: { "x-api-key": key } }));
+  await send(a, "rotation", { cost: 5 });
+  const unauthorized = new Request(url, { ...init, headers: { "x-api-key": a.key, "x-9r-cli-token": "invalid" } });
+  expect((await POST(unauthorized, ctx)).status).toBe(401);
+  expect(unauthorized.bodyUsed).toBe(false);
+  expect((await POST(dashboardRequest(url, { method: "POST", body: "{}" }), ctx)).status).toBe(400);
+  expect((await POST(dashboardRequest(url, init), { params: { id: "absent" } })).status).toBe(404);
+  const results = await Promise.all([1, 2].map(() => POST(dashboardRequest(url, init), ctx)));
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  const response = results.find(r => r.ok);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const rotated = await response.json();
+  expect(rotated.key).not.toBe(a.key);
+  expect(rotated.version).not.toBe(version);
+  expect(await db.validateApiKey(a.key)).toBe(false);
+  expect(await db.validateApiKey(rotated.key)).toBe(true);
+  expect((await balance(a.key)).status).toBe(401);
+  const current = await db.getApiKeyById(a.id);
+  expect(current).toEqual({ ...original, key: rotated.key });
+  expect(await usage(current)).toEqual([2]);
+  expect((await (await balance(rotated.key)).json()).data.limit_remaining).toBe(2);
+  await send(a, "rotation", { cost: 5 });
+  expect(await usage(current)).toEqual([4]);
+  expect((await gate(current, "openai/rotation")).status).toBe(429);
+  expect(await usage(b)).toEqual([0]);
+  expect((await db.getKeyUsage("all", a.id))[0].requests).toBe(2);
+  for (const period of ["24h", "all"]) {
+    const stats = await db.getUsageStats(period);
+    expect(Object.values(stats.byApiKey).filter(row => row.rawModel === "rotation")).toMatchObject([{ requests: 2, keyName: "A" }]);
+    expect(JSON.stringify(stats)).not.toContain(rotated.key);
+    expect(JSON.stringify(stats)).not.toContain(a.key);
+    expect((await db.getUsageStats(period, a.id)).totalRequests).toBe(2);
+  }
+});
+
+it("keeps paused keys paused and carries pre-rotation legacy history across multiple rotations", async () => {
+  const { rotateApiKey } = await import("@/lib/db/repos/apiKeysRepo.js");
+  const { keyVersion } = await import("@/shared/utils/apiKey.js");
+  const key = await db.createApiKey("Legacy", "test", { limit: usd });
+  await db.updateApiKey(key.id, { isActive: false });
+  const adapter = await (await import("@/lib/db/driver.js")).getAdapter();
+  adapter.run("INSERT INTO usageHistory(timestamp, apiKey, cost) VALUES (?, ?, ?)", [new Date().toISOString(), key.key, 3]);
+  const first = await rotateApiKey(key.id, keyVersion(key.key));
+  const second = await rotateApiKey(key.id, first.version);
+  expect(await db.getApiKeyByKey(first.key)).toBeNull();
+  expect(await db.validateApiKey(second.key)).toBe(false);
+  expect((await db.getApiKeyById(key.id)).isActive).toBe(false);
+  expect((await db.getApiKeyPeriodUsage(second.key, "never")).cost).toBe(3);
+});
+
 it("enforces a key-wide hard cap across weighted fallback, prior spend and overlapping fixed-price rules", async () => {
   const { GET } = await import("@/app/api/v1/key/route.js");
   const { a, b } = await configure([{ ...quota, weight: 10, value: 2 }, { ...quota, weight: 1 }],
@@ -55,7 +116,7 @@ it("enforces a key-wide hard cap across weighted fallback, prior spend and overl
   expect((await gate(key, "openai/any")).status).toBe(429);
   expect(await gate(b, "openai/any")).toBeNull();
   expect(await snapshot()).toMatchObject({ usage: 6, limit_remaining: 0, effective_budget: { scope: "key_limit", spend_usd: 6 } });
-  const list = await (await keys.GET()).json();
+  const list = await (await keys.GET(dashboardRequest("http://localhost/api/keys"))).json();
   expect(list.keys.find(k => k.id === a.id).limitStatus).toMatchObject({ used: 6, blocked: true });
 });
 
@@ -108,7 +169,7 @@ it("does not let hard caps fund exhausted tiers or let opt-in async jobs bypass 
 
 it("blocks a standalone hard token limit for sync and async, without charging failed attempts", async () => {
   const { POST } = keys;
-  const created = await POST(new Request("http://localhost/api/keys", { method: "POST", body: JSON.stringify({
+  const created = await POST(dashboardRequest("http://localhost/api/keys", { method: "POST", body: JSON.stringify({
     name: "Global", limit: { ...usd, type: "tokens", mode: "hard" },
   }) }));
   expect(created.status).toBe(201);
@@ -141,7 +202,7 @@ it("charges all matching quotas once per invocation, honors groups, and isolates
   expect(result.error).toBeUndefined();
   expect(await usage(a)).toEqual([10, 4]);
   expect(await gate(a, "cx/special")).toBeNull();
-  const list = await (await keys.GET(new Request("http://localhost/api/keys"))).json();
+  const list = await (await keys.GET(dashboardRequest("http://localhost/api/keys"))).json();
   const saved = list.keys.find(k => k.id === a.id);
   expect(saved.quotaSetNames).toEqual(["Team"]);
   expect(saved.quotaStatuses[0].status.used).toBe(10);
@@ -228,7 +289,7 @@ it("always returns local balances and restores upstream scope independently of l
   const { PUT } = await import("@/app/api/keys/[id]/route.js");
   const key = await db.createApiKey("Independent", "test");
   const request = path => new Request(`http://localhost/${path}`, { headers: { Authorization: `Bearer ${key.key}` } });
-  const update = body => PUT(new Request(`http://localhost/api/keys/${key.id}`, { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ id: key.id }) });
+  const update = body => PUT(dashboardRequest(`http://localhost/api/keys/${key.id}`, { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ id: key.id }) });
   const local = () => GET(request("api/v1/key"));
   const remote = () => upstream(request("api/quota"));
   expect((await GET(new Request("http://localhost/api/v1/key"))).status).toBe(401);
@@ -456,7 +517,7 @@ it("allows async only by explicit opt-in for a quota set, retaining access contr
   const submit = async model => asyncApi.authorizeAsyncSubmission(await asyncApi.authenticateAsync(req), "openai", model);
   expect((await submit("allowed")).status).toBe(403);
   const { PUT } = await import("@/app/api/keys/[id]/route.js");
-  const update = value => PUT(new Request("http://localhost/api/keys/" + a.id, { method: "PUT", body: JSON.stringify({
+  const update = value => PUT(dashboardRequest("http://localhost/api/keys/" + a.id, { method: "PUT", body: JSON.stringify({
     allowAsyncWithQuota: value, access: { restricted: true, allow: ["openai/allowed"] },
   }) }), { params: Promise.resolve({ id: a.id }) });
   expect((await update("true")).status).toBe(400);

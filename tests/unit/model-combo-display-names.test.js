@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +34,7 @@ async function reload() {
 }
 
 function request(url, method, body) {
-  return new Request(`http://localhost${url}`, {
+  return dashboardRequest(`http://localhost${url}`, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

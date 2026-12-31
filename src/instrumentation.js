@@ -1,5 +1,13 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Bare `next start` and `next dev` don't load custom-server.js. Node
+    // publishes this event synchronously before the HTTP request listener.
+    if (!process.env.NINEROUTER_PEER_TOKEN) {
+      const { subscribe } = await import("node:diagnostics_channel");
+      const { stripNextHeaders } = await import("../server-headers.cjs");
+      subscribe("http.server.request.start", ({ request }) => stripNextHeaders(request.headers));
+    }
+
     const { initConsoleLogCapture } = await import("@/lib/consoleLogBuffer");
     initConsoleLogCapture();
 

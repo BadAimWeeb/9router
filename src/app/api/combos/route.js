@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getComboByName } from "@/lib/localDb";
 import { normalizeDisplayName } from "@/lib/displayName";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
 // GET /api/combos - Get all combos
-export async function GET() {
+export const GET = withDashboardAuth(async () => {
   try {
     const combos = await getCombos();
     return NextResponse.json({ combos });
@@ -16,10 +17,10 @@ export async function GET() {
     console.log("Error fetching combos:", error);
     return NextResponse.json({ error: "Failed to fetch combos" }, { status: 500 });
   }
-}
+});
 
 // POST /api/combos - Create new combo
-export async function POST(request) {
+export const POST = withDashboardAuth(async (request) => {
   try {
     const body = await request.json();
     const { name, models, kind } = body;
@@ -53,4 +54,4 @@ export async function POST(request) {
     console.log("Error creating combo:", error);
     return NextResponse.json({ error: "Failed to create combo" }, { status: 500 });
   }
-}
+});

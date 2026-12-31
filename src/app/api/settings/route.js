@@ -1,9 +1,10 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { isTunnelCreationDisabled } from "@/lib/tunnel/creationPolicy";
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { approvedHeadroomUrl, assertPasswordUnchanged, configuredHeadroomUrl, PasswordChangedError, withoutPasswordInputs } from "@/lib/db/repos/settingsRepo.js";
 import { getDashboardAuthSession, isPasswordSession, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
-import { isLocalDashboardRequest, requireDashboardApiAccess } from "@/dashboardGuard";
+import { isLocalDashboardRequest } from "@/dashboardGuard";
 import { OidcConfigError, prepareOidcUpdate } from "@/lib/auth/oidc";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
@@ -26,10 +27,8 @@ function publicSettings(settings) {
   return safeSettings;
 }
 
-export async function GET(request) {
+export const GET = withDashboardAuth(async () => {
   try {
-    const denied = await requireDashboardApiAccess(request, SETTINGS_RESPONSE_HEADERS);
-    if (denied) return denied;
     const settings = await getSettings();
 
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
@@ -54,7 +53,7 @@ export async function GET(request) {
     console.error("Error getting settings");
     return NextResponse.json({ error: "Error getting settings" }, { status: 500, headers: SETTINGS_RESPONSE_HEADERS });
   }
-}
+});
 
 const MAX_PROMPT_CONFIG_BYTES = 1024 * 1024;
 
@@ -80,10 +79,8 @@ function validatePromptConfig(config) {
   return null;
 }
 
-export async function PATCH(request) {
+export const PATCH = withDashboardAuth(async (request) => {
   try {
-    const denied = await requireDashboardApiAccess(request, SETTINGS_RESPONSE_HEADERS);
-    if (denied) return denied;
     const input = await request.json().catch(() => null);
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return NextResponse.json({ error: "Invalid settings" }, { status: 400, headers: SETTINGS_RESPONSE_HEADERS });
@@ -206,4 +203,4 @@ export async function PATCH(request) {
     console.error("Error updating settings");
     return NextResponse.json({ error: "Error updating settings" }, { status: 500, headers: SETTINGS_RESPONSE_HEADERS });
   }
-}
+});

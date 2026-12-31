@@ -1,3 +1,4 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { assignQuotaSet, deleteQuotaSet, getQuotaSets, saveQuotaSet } from "@/lib/db/repos/quotaSetsRepo.js";
 
@@ -28,24 +29,24 @@ async function write(request, operation, status) {
   return respond(() => operation(input), status);
 }
 
-export async function GET() {
+export const GET = withDashboardAuth(async () => {
   return respond(async () => ({ sets: await getQuotaSets() }));
-}
+});
 
-export async function POST(request) {
+export const POST = withDashboardAuth(async (request) => {
   return write(request, (input) => saveQuotaSet(input, "create"), 201);
-}
+});
 
-export async function PUT(request) {
+export const PUT = withDashboardAuth(async (request) => {
   return write(request, (input) => saveQuotaSet(input, "update"));
-}
+});
 
-export async function PATCH(request) {
+export const PATCH = withDashboardAuth(async (request) => {
   return write(request, assignQuotaSet);
-}
+});
 
-export async function DELETE(request) {
+export const DELETE = withDashboardAuth(async (request) => {
   const ids = new URL(request.url).searchParams.getAll("id");
   if (ids.length !== 1) return failure("Expected one quota set id");
   return respond(() => deleteQuotaSet(ids[0]));
-}
+});

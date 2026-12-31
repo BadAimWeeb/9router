@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import { expect, it, vi } from "vitest";
 import { PUT } from "../../src/app/api/providers/[id]/route.js";
 
@@ -22,7 +23,7 @@ it.each([
 ])("updates an existing %s connection without leaking its credential", async (authType, provider, apiKey) => {
   const id = authType;
   stored.set(id, { id, provider, authType, apiKey: "saved-secret", testStatus: "unknown" });
-  const response = await PUT(new Request(`https://dashboard.example.com/api/providers/${id}`, {
+  const response = await PUT(dashboardRequest(`https://dashboard.example.com/api/providers/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey: "replacement-secret", name: "Renamed" }),

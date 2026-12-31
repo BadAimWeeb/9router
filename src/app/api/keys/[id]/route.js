@@ -1,16 +1,14 @@
+import { withDashboardAuth } from "@/dashboardGuard";
 import { NextResponse } from "next/server";
 import { deleteApiKey, getApiKeyById, updateApiKey, validateCustomPromptOverride } from "@/lib/localDb";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
-import { requireDashboardApiAccess } from "@/dashboardGuard";
 import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 import { QUOTA_ACCESS_MODES, validateQuotaProviders } from "@/shared/utils/quotaAccess.js";
 import { recordRetentionChange, maskKeyForDisplay } from "@/lib/promptRetention.js";
 
 // GET /api/keys/[id] - Get single key
-export async function GET(request, { params }) {
-  const denied = await requireDashboardApiAccess(request);
-  if (denied) return denied;
+export const GET = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const key = await getApiKeyById(id);
@@ -22,12 +20,10 @@ export async function GET(request, { params }) {
     console.log("Error fetching key:", error);
     return NextResponse.json({ error: "Failed to fetch key" }, { status: 500 });
   }
-}
+});
 
 // PUT /api/keys/[id] - Update key
-export async function PUT(request, { params }) {
-  const denied = await requireDashboardApiAccess(request);
-  if (denied) return denied;
+export const PUT = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
     const body = await request.json();
@@ -121,12 +117,10 @@ export async function PUT(request, { params }) {
     console.log("Error updating key:", error);
     return NextResponse.json({ error: "Failed to update key" }, { status: 500 });
   }
-}
+});
 
 // DELETE /api/keys/[id] - Delete API key
-export async function DELETE(request, { params }) {
-  const denied = await requireDashboardApiAccess(request);
-  if (denied) return denied;
+export const DELETE = withDashboardAuth(async (request, { params }) => {
   try {
     const { id } = await params;
 
@@ -146,4 +140,4 @@ export async function DELETE(request, { params }) {
     console.log("Error deleting key:", error);
     return NextResponse.json({ error: "Failed to delete key" }, { status: 500 });
   }
-}
+});

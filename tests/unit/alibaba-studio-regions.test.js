@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ const sgHost = "dashscope-intl.aliyuncs.com";
 const deHost = "llm-europe.eu-central-1.maas.aliyuncs.com";
 const key = (region) => `sk-fixture-${region}`;
 const regionData = { region: frankfurt, workspaceId: "llm-europe" };
-const request = (path, body, method = "POST") => new Request(`http://localhost${path}`, {
+const request = (path, body, method = "POST") => dashboardRequest(`http://localhost${path}`, {
   method, headers: { "Content-Type": "application/json", Origin: "http://localhost", Host: "localhost" }, body: JSON.stringify(body),
 });
 

@@ -149,6 +149,13 @@ export const TABLES = {
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
   },
+  // Accounting only: requests admitted before rotation can finish afterwards.
+  retiredApiKeys: {
+    columns: {
+      digest: "TEXT PRIMARY KEY",
+      keyId: "TEXT NOT NULL REFERENCES apiKeys(id) ON DELETE CASCADE",
+    },
+  },
   asyncResources: {
     columns: {
       id: "TEXT PRIMARY KEY",

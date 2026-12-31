@@ -12,6 +12,10 @@ test("serves h2c POST requests as HTTP/1.1", async () => {
     assert.equal(req.url, "/v1/chat/completions");
     assert.equal(req.headers.upgrade, undefined);
     assert.equal(req.headers["http2-settings"], undefined);
+    assert.equal(req.headers["x-prerender-revalidate"], undefined);
+    assert.equal(req.headers["x-prerender-revalidate-if-generated"], undefined);
+    assert.equal(req.headers["x-middleware-subrequest"], undefined);
+    assert.equal(req.headers["x-9r-cli-token"], undefined);
     assert.equal(req.headers.connection, "close");
     const body = [];
     for await (const chunk of req) body.push(chunk);
@@ -38,6 +42,11 @@ test("serves h2c POST requests as HTTP/1.1", async () => {
           "Connection: Upgrade, HTTP2-Settings",
           "Upgrade: h2c",
           "HTTP2-Settings: AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA",
+          "X-Prerender-Revalidate: untrusted",
+          "X-Prerender-Revalidate-If-Generated: 1",
+          "X-Middleware-Subrequest: untrusted",
+          "X-Forwarded-For: 203.0.113.1",
+          "X-9r-CLI-Token: untrusted",
           `Content-Length: ${Buffer.byteLength(body)}`,
           "Content-Type: application/json",
           "",

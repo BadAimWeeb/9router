@@ -59,6 +59,7 @@ export default function APIPageClient({ machineId }) {
   const [newExpiry, setNewExpiry] = useState(expiryFormFromKey);
   const [createError, setCreateError] = useState("");
   const [createdKey, setCreatedKey] = useState(null);
+  const [rotation, setRotation] = useState(null);
   const [savingKey, setSavingKey] = useState(false);
   const [editAccess, setEditAccess] = useState(KEY_ACCESS_UNRESTRICTED);
   const [pickerOpen, setPickerOpen] = useState(null);
@@ -703,6 +704,34 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
+  const handleRotateKey = async () => {
+    const { id, version, name } = rotation;
+    setRotation({ ...rotation, pending: true });
+    try {
+      const res = await fetch(`/api/keys/${encodeURIComponent(id)}/rotate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.key) {
+        setRotation({ name, error: data.error || "Could not rotate API key." });
+        await fetchData();
+        return;
+      }
+      setKeys(prev => prev.map(k => k.id === id ? { ...k, key: data.key, version: data.version } : k));
+      setVisibleKeys(prev => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setRotation({ name, key: data.key, version: data.version });
+    } catch {
+      setRotation({ name, error: "Rotation could not be confirmed. Check the key list before trying again." });
+      await fetchData();
+    }
+  };
+
   const handleDeleteKey = async (id) => {
     setConfirmState({
       title: "Delete API Key",
@@ -1339,6 +1368,11 @@ export default function APIPageClient({ machineId }) {
                   <button type="button" className="font-medium text-primary hover:underline" onClick={() => setQuotaManager({ keyId: key.id })}>
                     Manage key quotas
                   </button>
+                  <button type="button" className="font-medium text-primary hover:underline"
+                    aria-label={`Rotate API key ${key.name}`}
+                    onClick={() => setRotation({ id: key.id, name: key.name, version: key.version, suffix: key.key.slice(-4) })}>
+                    Rotate key
+                  </button>
                   {(key.personalQuotaSet || key.quotaSetIds.length > 0) && (
                   <details className="min-w-0 flex-1 basis-64">
                     <summary className="cursor-pointer break-words font-medium text-primary">
@@ -1573,6 +1607,38 @@ export default function APIPageClient({ machineId }) {
           </div>
         </fieldset>
       </Modal>
+
+      {rotation && (
+        <Modal
+          isOpen
+          title={rotation.key ? "API Key Rotated" : "Rotate API Key"}
+          onClose={() => !rotation.pending && setRotation(null)}
+          footer={rotation.key || rotation.error ? (
+            <Button onClick={() => setRotation(null)}>Done</Button>
+          ) : (
+            <>
+              <Button variant="ghost" disabled={rotation.pending} onClick={() => setRotation(null)}>Cancel</Button>
+              <Button variant="danger" loading={rotation.pending} onClick={handleRotateKey}>Rotate key</Button>
+            </>
+          )}
+        >
+          {rotation.error ? <p role="alert" className="text-sm text-danger">{rotation.error}</p> : rotation.key ? (
+            <div className="space-y-4">
+              <p className="break-words text-sm">The old key for <strong>{rotation.name}</strong> is revoked. Update every client that used it.</p>
+              <code className="block break-all rounded-lg bg-black/5 p-3 text-sm select-all dark:bg-white/5">{rotation.key}</code>
+              <Button variant="secondary" icon={copied === rotation.version ? "check" : "content_copy"}
+                onClick={() => copy(rotation.key, rotation.version)}>
+                {copied === rotation.version ? "Copied!" : "Copy new key"}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <p className="break-words">Rotate <strong>{rotation.name}</strong> ending in <code>{rotation.suffix}</code>? The old key will stop working immediately. Update every client that uses it.</p>
+              <p className="text-text-muted">Permissions, status, expiry, and quota usage stay the same.</p>
+            </div>
+          )}
+        </Modal>
+      )}
 
       {/* Created Key Modal */}
       <Modal

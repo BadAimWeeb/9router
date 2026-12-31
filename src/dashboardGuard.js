@@ -9,18 +9,13 @@ import { isRealtimeInternalRequest } from "@/lib/realtime/internal";
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
 
-let cachedCliToken = null;
-async function getCliToken() {
-  if (!cachedCliToken) cachedCliToken = await getConsistentMachineId(CLI_TOKEN_SALT);
-  return cachedCliToken;
-}
-
+let cachedCliToken;
 export async function hasValidCliToken(request) {
   const token = request.headers.get(CLI_TOKEN_HEADER);
-  if (!token) return false;
-  const provided = Buffer.from(token);
-  const expected = Buffer.from(await getCliToken());
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
+  if (!token || !isLocalRequest(request)) return false;
+  cachedCliToken ??= Buffer.from(await getConsistentMachineId(CLI_TOKEN_SALT));
+  const supplied = Buffer.from(token);
+  return supplied.length === cachedCliToken.length && timingSafeEqual(supplied, cachedCliToken);
 }
 
 // Public API paths — no auth required (LLM API has its own key auth inside handler).
@@ -47,6 +42,7 @@ const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
   "/api/shutdown",
+  "/api/auth/reset-password",
   "/api/settings/database",
   "/api/version/shutdown",
   "/api/version/update",
@@ -208,8 +204,17 @@ export async function canAccessLocalOnlyRoute(request) {
 }
 
 export async function hasValidDashboardToken(request) {
-  const token = request.cookies?.get("auth_token")?.value;
+  const token = request.cookies
+    ? request.cookies.get("auth_token")?.value
+    : request.headers.get("cookie")?.match(/(?:^|;\s*)auth_token=([^;]+)/)?.[1];
   return await verifyDashboardAuthToken(token);
+}
+
+// Sensitive operations cannot opt out through requireLogin=false.
+export async function dashboardPrincipal(request) {
+  if (await hasValidCliToken(request)) return "cli";
+  if (await hasValidDashboardToken(request)) return "session";
+  return null;
 }
 
 // Read settings directly from DB to avoid self-fetch deadlock in proxy
@@ -259,6 +264,17 @@ export async function requireLocalAutoImport(request) {
     );
   }
   return requireDashboardApiAccess(request, { "Cache-Control": "no-store" });
+}
+
+// Route handlers must authorize independently of Next Proxy and the URL it saw.
+export function withDashboardAuth(handler) {
+  return async (request, context) => {
+    const denied = await requireDashboardApiAccess(request, { "Cache-Control": "no-store" });
+    if (denied) return denied;
+    const response = await handler(request, context);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  };
 }
 
 function isPublicApi(pathname) {

@@ -324,9 +324,10 @@ describe("dashboard guard local-only access", () => {
     expect(response.status).toBe(403);
   });
 
-  it("allows local-only route with valid CLI token", async () => {
-    const response = await proxy(request("/api/mcp/filesystem/sse", {
-      host: "router.example.com",
+  it("allows a valid CLI token only on a direct local request", async () => {
+    const remote = await proxy(request("/api/mcp/filesystem/sse", { "x-9r-cli-token": "cli-token" }));
+    expect(remote.status).toBe(403);
+    const response = await proxy(localRequest("/api/mcp/filesystem/sse", {
       "x-9r-cli-token": "cli-token",
     }));
 

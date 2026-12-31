@@ -14,6 +14,7 @@ try {
   mkdirSync(join(fixture, ".next/standalone"), { recursive: true });
   mkdirSync(join(fixture, "node_modules"));
   cpSync(join(root, "custom-server.js"), join(fixture, "custom-server.js"));
+  cpSync(join(root, "server-headers.cjs"), join(fixture, "server-headers.cjs"));
   cpSync(join(root, "realtime"), join(fixture, "realtime"), { recursive: true });
   cpSync(join(root, "node_modules/ws"), join(fixture, "node_modules/ws"), { recursive: true });
   const packaged = join(fixture, ".next/standalone");

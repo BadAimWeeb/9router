@@ -24,6 +24,15 @@ afterEach(() => {
 });
 
 describe("Usage stats API key attribution", () => {
+  it("shows a masked key, never the bearer, in request history", async () => {
+    const { key } = await db.createApiKey("History", "test");
+    await db.saveRequestUsage({ apiKey: key, provider: "openai", model: "history", tokens: { prompt_tokens: 3 } });
+    const history = await db.getUsageHistory({ model: "history" });
+    expect(history).toMatchObject([{ apiKeyMasked: `${key.slice(0, 8)}***${key.slice(-4)}` }]);
+    expect(history[0]).not.toHaveProperty("apiKey");
+    expect(JSON.stringify(history)).not.toContain(key);
+  });
+
   it("keeps each image request visible without adding tokens or exposing its key", async () => {
     const entry = {
       provider: "antigravity", model: "gemini-3.1-flash-image", endpoint: "/v1/images/generations",
@@ -76,6 +85,11 @@ describe("Usage stats API key attribution", () => {
 
     const stats = await db.getUsageStats("24h");
     const apiKeyEntries = Object.values(stats.byApiKey);
+
+    for (const report of [stats, await db.getUsageStats("all")]) {
+      expect(JSON.stringify(report.byApiKey)).not.toContain(apiKeyA);
+      expect(JSON.stringify(report.byApiKey)).not.toContain(apiKeyB);
+    }
 
     expect(apiKeyEntries).toHaveLength(2);
 

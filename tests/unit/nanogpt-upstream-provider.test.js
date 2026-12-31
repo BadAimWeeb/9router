@@ -1,3 +1,4 @@
+import { dashboardRequest } from "../auth/dashboardRequest.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fx = vi.hoisted(() => ({ fetch: vi.fn(), settings: {}, discovery: null }));
@@ -100,7 +101,7 @@ describe("NanoGPT upstream selection", () => {
 
   it("dispatches the saved pin for that model only, honors a request tag, and restores automatic routing when cleared", async () => {
     expect((await setDefault("parasail")).status).toBe(200);
-    const patch = await PATCH(new Request("http://localhost/api/settings", {
+    const patch = await PATCH(dashboardRequest("http://localhost/api/settings", {
       method: "PATCH", body: JSON.stringify({ nanoGptPaygProviderDefaults: { [id]: "injected" } }),
     }));
     expect(patch.status).toBe(200);
