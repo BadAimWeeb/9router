@@ -60,10 +60,11 @@ function parseInvoke(text, open, tools) {
       const body = between.trim();
       return !args.size && body.startsWith("{") && isJson(body) ? { end: tag.end, name: open.name, arguments: body } : null;
     }
-    if (!isBlank(between) || tag.kind !== "parameter" || tag.closes || args.has(tag.name)) return null;
+    if (!isBlank(between) || tag.kind !== "parameter" || tag.closes) return null;
     // Any other tag before the closer means this value's boundary is unknown.
     const close = nextTag(text, tag.end);
     if (!close || close.kind !== "parameter" || !close.closes) return null;
+    // Like JSON object bodies, repeated keys use the last value.
     args.set(tag.name, encodeValue(text.slice(tag.end, close.start), tag.attrs, properties?.[tag.name]));
     position = close.end;
   }

@@ -11,7 +11,7 @@ const { recoverDsmlToolCalls } = await import("../../open-sse/utils/dsmlToolCall
 const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
 const { default: REGISTRY } = await import("../../open-sse/providers/registry/index.js");
 
-const parameters = { type: "object", properties: { command: { type: "string" }, timeout: { type: "integer" } } };
+const parameters = { type: "object", properties: { i: { type: "string" }, command: { type: "string" }, timeout: { type: "integer" } } };
 const request = { tools: ["bash", "list"].map(name => ({ type: "function", function: { name, parameters } })) };
 const dsml = (envelope = "tool_calls", bar = "｜", gap = "") => {
   const mark = `${bar}DSML${bar}${gap}`;
@@ -19,6 +19,13 @@ const dsml = (envelope = "tool_calls", bar = "｜", gap = "") => {
     `<${mark}parameter name="timeout" string="false">12345678901234567890</${mark}parameter>\n</${mark}invoke>\n</${mark}${envelope}>`;
 };
 const ARGS = '{"command":"echo \\"a < b\\" && ls\\n","timeout":12345678901234567890}';
+const repeatedParameterDsml = `<｜DSML｜ calls>
+<｜DSML｜ invoke name="bash">
+<｜DSML｜ parameter name="i" string="true">Locating search anchor returns</｜DSML｜ parameter>
+<｜DSML｜ parameter name="command" string="true">sed -n '486,610p' tetrio_hint/planner.py</｜DSML｜ parameter>
+<｜DSML｜ parameter name="i" string="true">Reading search anchor body</｜DSML｜ parameter>
+</｜DSML｜ invoke>
+</｜DSML｜ calls>`;
 const event = (delta, finish_reason = null) => ({ id: "c1", object: "chat.completion.chunk", created: 1, model: "deepseek", choices: [{ index: 0, delta, finish_reason }] });
 const split = (text, size) => text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? [];
 const stream = (events, { done = true, bytes = 0 } = {}) => {
@@ -120,8 +127,8 @@ describe("DSML recovery through chatCore", () => {
   };
   const events = async response => (await response.text()).split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
   const messages = [{ role: "user", content: "list files" }];
-  const completion = () => Response.json({ id: "c1", object: "chat.completion", created: 1, model: "deepseek",
-    choices: [{ index: 0, message: { role: "assistant", content: `Checking.\n\n${dsml()}` }, finish_reason: "stop" }],
+  const completion = (content = `Checking.\n\n${dsml()}`) => Response.json({ id: "c1", object: "chat.completion", created: 1, model: "deepseek",
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
 
   it("returns OpenAI tool calls for JSON and streaming clients", async () => {
@@ -131,6 +138,16 @@ describe("DSML recovery through chatCore", () => {
     const chunks = await events(await run({ messages, ...request, stream: true }, "openai", textStream(dsml())));
     expect(chunks.flatMap(c => c.choices[0]?.delta?.tool_calls ?? [])).toHaveLength(1);
     expect(JSON.stringify(chunks)).not.toContain("DSML");
+  });
+
+  it("recovers the Windows omp tool call using the final repeated argument", async () => {
+    const args = JSON.stringify({ i: "Reading search anchor body", command: "sed -n '486,610p' tetrio_hint/planner.py" });
+    const toolCalls = [{ type: "function", function: { name: "bash", arguments: args } }];
+    const json = await (await run({ messages, ...request, stream: false }, "openai", completion(repeatedParameterDsml))).json();
+    expect(json.choices[0]).toMatchObject({ finish_reason: "tool_calls", message: { content: null, tool_calls: toolCalls } });
+
+    const result = await collect(await run({ messages, ...request, stream: true }, "openai", textStream(repeatedParameterDsml, { size: 1 })));
+    expect(result).toMatchObject({ text: "", calls: toolCalls, finish: ["tool_calls"] });
   });
 
   it("returns Claude tool_use blocks", async () => {
