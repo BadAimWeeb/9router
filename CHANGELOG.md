@@ -1,4 +1,10 @@
-# Unreleased (fork)
+# v0.6.14-beta.1 (2027-01-01)
+
+Based on upstream 0.6.13.
+
+- Add a live-thinking toggle for combos and report specific Alibaba quota sign-in failures.
+- Rotate gateway API keys from the dashboard or CLI without losing permissions, expiry, or quota usage.
+- Standardize Codex model labels and use GPT-5.6 Luna for auto-ping, with GPT-6 Luna as a fallback.
 
 - Restore web fetch in the omp processing extension using the configured 9Router provider, without Firecrawl environment variables.
 - Combine usage, compaction, and processing in one 9Router omp extension with an optional custom provider ID.
@@ -7,7 +13,7 @@
 - The omp processing extension discovers video generation and rerank models at runtime and exposes them to omp's native runners without hardcoded model IDs.
 
 - Add opt-in experimental Skydive signaling with explicit per-key Codex account assignments.
-- Recover tool calls from DeepSeek models that OpenAI-compatible providers return as DSML text, for streaming and JSON responses.
+- Recover DeepSeek tool calls returned as DSML text, including repeated arguments, in streaming and JSON responses.
 
 - Add gateway-hosted and client-executed video reads for Astra, with Gemini and Antigravity client compatibility. API-key-scoped uploads expire within 24 hours.
 - Offer optional MCP processing tools and native omp media discovery. Support per-model context compaction, quota reporting, and on-demand usage refresh in the omp and Pi integrations.
