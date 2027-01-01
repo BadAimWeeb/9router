@@ -110,7 +110,10 @@ function inspectResponsesEvent(obj) {
 // Inspect one complete client-format SSE line (parsed with the shared parseSSELine) and report
 // whether it carries content and/or a finish reason. Non-data lines and "[DONE]" carry nothing.
 export function inspectSSELine(line) {
-  const parsed = parseSSELine(line.trimStart());
+  return inspectEvent(parseSSELine(line.trimStart()));
+}
+
+function inspectEvent(parsed) {
   if (!parsed || parsed.done) return { content: false, finishReason: null };
   if (typeof parsed.type === "string" && !Array.isArray(parsed.choices)) {
     return parsed.type.startsWith(RESPONSES_EVENT_PREFIX) ? inspectResponsesEvent(parsed) : inspectClaudeEvent(parsed);
@@ -145,24 +148,45 @@ export function isNoRetryFinish(finishReason) {
   return NO_RETRY_EMPTY_FINISH.has(String(finishReason).toLowerCase());
 }
 
+// Only standalone Chat Completions thinking deltas are safe to release before
+// selection. Keep mixed, signed, terminal and tool frames in the normal replay.
+function isThinkingFrame(event) {
+  if (event?.choices?.length !== 1 || event.error || event.usage) return null;
+  const choice = event.choices[0];
+  const delta = choice?.delta;
+  if (choice?.finish_reason || !delta || (choice.index ?? 0) !== 0) return null;
+  if (!nonEmptyString(delta.reasoning_content) && !nonEmptyString(delta.reasoning)) return null;
+  if (Object.keys(delta).some(key => !["reasoning_content", "reasoning"].includes(key) && delta[key] != null && delta[key] !== "")) return null;
+  return true;
+}
+
 // Peek a streaming Response body: read frames until the first content frame (→ "content"),
 // the stream ends (→ "empty"), or the deadline elapses (→ "content", fail-open: never hold a
 // possibly-valid slow stream). Returns the decision, the buffered head bytes, the live reader,
 // and — if the deadline fired mid-read — the still-pending read() (`pendingRead`) so the caller
 // can resume from it WITHOUT abandoning the chunk it will deliver.
-export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADLINE_MS } = {}) {
+export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADLINE_MS, onThinking, signal } = {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const headChunks = [];
   const state = { sawContent: false, finishReason: null };
   let textBuf = "";
+  let partial = [];
+  const cancel = () => reader.cancel(signal.reason).catch(() => {});
+  if (signal?.aborted) cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
 
   // Clamp: 0 / NaN / negative would otherwise disable the timeout and let a stalled-but-open
   // upstream hang the request forever in the hot path. There is no "disable" via this value.
   const validDeadline = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : EMPTY_PEEK_DEADLINE_MS;
   let timer = null;
   const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve("__deadline__"), validDeadline); });
-  const settle = (ret) => { if (timer) { clearTimeout(timer); timer = null; } return ret; };
+  const settle = ret => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+    if (partial.length) headChunks.push(...partial);
+    return ret;
+  };
 
   let pendingRead = null;
   while (true) {
@@ -187,10 +211,55 @@ export async function peekStreamForContent(body, { deadlineMs = EMPTY_PEEK_DEADL
       if (textBuf) scanSSEBuffer(textBuf + "\n", state); // final line without a trailing newline
       return settle({ outcome: state.sawContent ? "content" : "empty", timedOut: false, head: headChunks, reader, pendingRead: null, finishReason: state.finishReason });
     }
-    headChunks.push(value);
-    textBuf += decoder.decode(value, { stream: true });
-    scanSSEBuffer(textBuf, state);
-    textBuf = state.pending; // only the not-yet-complete line carries over
+    if (onThinking && !state.finishReason) {
+      // Keep original bytes for replay, including a UTF-8 character split at a
+      // read boundary. Only remove a line after its thinking was delivered.
+      let start = 0;
+      while (start < value.length) {
+        const end = value.indexOf(10, start);
+        if (end < 0) break;
+        const bytes = value.subarray(start, end + 1);
+        const line = textBuf + decoder.decode(bytes, { stream: true });
+        const event = parseSSELine(line.trimStart());
+        if (isThinkingFrame(event)) {
+          try {
+            await onThinking(event);
+          } catch (error) {
+            settle(null);
+            await reader.cancel(error);
+            throw error;
+          }
+        } else {
+          if (partial.length) headChunks.push(...partial);
+          headChunks.push(bytes);
+          const info = inspectEvent(event);
+          state.finishReason = info.finishReason;
+          state.sawContent = info.content;
+        }
+        partial = [];
+        textBuf = "";
+        start = end + 1;
+        if (state.sawContent || state.finishReason) break;
+      }
+      if (state.sawContent && start < value.length) {
+        headChunks.push(value.subarray(start));
+        return settle({ outcome: "content", timedOut: false, head: headChunks, reader, pendingRead: null, finishReason: state.finishReason });
+      }
+      if (start < value.length) {
+        const tail = value.subarray(start);
+        partial.push(tail);
+        textBuf += decoder.decode(tail, { stream: true });
+      }
+    } else {
+      if (partial.length) {
+        headChunks.push(...partial);
+        partial = [];
+      }
+      headChunks.push(value);
+      textBuf += decoder.decode(value, { stream: true });
+      scanSSEBuffer(textBuf, state);
+      textBuf = state.pending;
+    }
     if (state.sawContent) {
       return settle({ outcome: "content", timedOut: false, head: headChunks, reader, pendingRead: null, finishReason: state.finishReason });
     }

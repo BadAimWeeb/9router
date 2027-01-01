@@ -62,6 +62,18 @@ describe("dashboard handlers without Proxy (#6348)", () => {
     });
   }
 
+  it("accepts only booleans for interactive combo thinking", async () => {
+    const patch = comboStreamThinking => settings.PATCH(new NextRequest(url("settings"), {
+      method: "PATCH", headers: { cookie: session }, body: JSON.stringify({ comboStreamThinking }),
+    }));
+    expect((await patch("false")).status).toBe(400);
+    expect(db.updateSettings).not.toHaveBeenCalled();
+    db.updateSettings.mockImplementation(async update => update);
+    for (const enabled of [true, false]) {
+      expect(await (await patch(enabled)).json()).toMatchObject({ comboStreamThinking: enabled });
+    }
+  });
+
   it("accepts a signed session or direct CLI token and does not cache keys", async () => {
     for (const headers of [{ cookie: session }, cli]) {
       const response = await keys.GET(new NextRequest(url("keys"), { headers }));

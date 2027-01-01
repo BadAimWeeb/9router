@@ -21,6 +21,8 @@ export default function ProfilePage() {
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
   const [loading, setLoading] = useState(true);
+  const [comboSaving, setComboSaving] = useState(false);
+  const [comboError, setComboError] = useState(false);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
   const [passStatus, setPassStatus] = useState({ type: "", message: "" });
   const [passLoading, setPassLoading] = useState(false);
@@ -271,18 +273,21 @@ export default function ProfilePage() {
     }
   };
 
-  const updateComboStrategy = async (strategy) => {
+  const updateComboSettings = async (patch) => {
+    setComboSaving(true);
+    setComboError(false);
     try {
       const res = await fetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comboStrategy: strategy }),
+        body: JSON.stringify(patch),
       });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, comboStrategy: strategy }));
-      }
-    } catch (err) {
-      console.error("Failed to update combo strategy:", err);
+      if (res.ok) setSettings(prev => ({ ...prev, ...patch }));
+      else setComboError(true);
+    } catch {
+      setComboError(true);
+    } finally {
+      setComboSaving(false);
     }
   };
 
@@ -1466,8 +1471,8 @@ export default function ProfilePage() {
               </div>
               <Toggle
                 checked={settings.comboStrategy === "round-robin"}
-                onChange={() => updateComboStrategy(settings.comboStrategy === "round-robin" ? "fallback" : "round-robin")}
-                disabled={loading}
+                onChange={enabled => updateComboSettings({ comboStrategy: enabled ? "round-robin" : "fallback" })}
+                disabled={loading || comboSaving}
               />
             </div>
 
@@ -1491,6 +1496,22 @@ export default function ProfilePage() {
                 />
               </div>
             )}
+
+            <div className="flex items-start sm:items-center justify-between gap-4 pt-4 border-t border-border/50">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Stream Combo Thinking</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Show thinking as it arrives in streaming Chat Completions. If a model fails, clients keep its thinking and see a retry notice before the next model starts.
+                </p>
+              </div>
+              <Toggle
+                title="Stream Combo Thinking"
+                checked={settings.comboStreamThinking === true}
+                onChange={comboStreamThinking => updateComboSettings({ comboStreamThinking })}
+                disabled={loading || comboSaving}
+              />
+            </div>
+            {comboError && <p role="alert" className="text-sm text-red-500">Could not save combo settings. Try again.</p>}
 
             <p className="text-xs text-text-muted italic pt-2 border-t border-border/50">
               {settings.fallbackStrategy === "round-robin"

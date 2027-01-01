@@ -180,7 +180,11 @@ vi.mock("@/sse/services/tokenRefresh.js", () => ({ checkAndRefreshToken: async (
 vi.mock("open-sse/handlers/chatCore.js", () => ({
   handleChatCore: async ({ body, modelInfo }) => ({
     success: true,
-    response: Response.json(routing.empty.has(modelInfo.provider) ? { choices: [] } : { messages: body.messages }),
+    response: body.stream ? new Response(
+      `data: {"choices":[{"delta":{"reasoning_content":"${modelInfo.provider}"}}]}\n\n` +
+      (routing.empty.has(modelInfo.provider) ? "" : 'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n') +
+      "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }
+    ) : Response.json(routing.empty.has(modelInfo.provider) ? { choices: [] } : { messages: body.messages }),
   }),
 }));
 
@@ -190,12 +194,12 @@ describe("nested chat dispatch", () => {
   const fallback = "backup/gemini-4-hydrogen";
   const text = "plain/deepseek-chat";
 
-  async function send(combos, content = [audio], headers = {}) {
+  async function send(combos, content = [audio], headers = {}, stream = false) {
     routing.combos = Object.entries(combos).map(([name, models]) => ({ name, models }));
     const { handleChat } = await import("../../src/sse/handlers/chat.js");
     return handleChat(new Request("http://localhost/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify({ model: "main", messages: [{ role: "user", content }] }),
+      body: JSON.stringify({ model: "main", messages: [{ role: "user", content }], stream }),
     }));
   }
 
@@ -206,6 +210,19 @@ describe("nested chat dispatch", () => {
     routing.empty.clear();
     routing.list.mockClear();
     routing.settings = { capacityAdapter: { audioInput: { enabled: true, models: [] } } };
+  });
+
+  it("only exposes failed thinking when enabled in dashboard settings", async () => {
+    routing.empty.add("primary");
+    const combos = { main: [primary, fallback] };
+    const normal = await (await send(combos, "hi", { "x-9router-combo-thinking": "true" }, true)).text();
+    expect(normal).not.toContain("primary");
+    routing.settings.comboStreamThinking = true;
+    const live = await (await send(combos, "hi", {}, true)).text();
+    expect(live).toContain("primary");
+    expect(live).toContain("Trying the next model");
+    expect(live).toContain("answer");
+    expect(live.match(/\[DONE\]/g)).toHaveLength(1);
   });
 
   it("uses the actual nested provider before a direct or default adapter model", async () => {

@@ -153,6 +153,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
   const context = { clientRawRequest, request, apiKey, settings, keyAccess, keyRecord, sessionId, nativeCompaction, videoRead };
+  context.streamThinking = settings.comboStreamThinking === true && clientRawRequest?.endpoint?.endsWith("/chat/completions");
   const comboModels = await getComboModels(modelStr);
   if (comboModels) return handleChatCombo(body, modelStr, comboModels, context);
 
@@ -172,6 +173,7 @@ export async function handleChat(request, clientRawRequest = null, body = undefi
       const child = { ...context, routeCapabilities };
       return handleComboChat({
         body,
+        streamThinking: context.streamThinking,
         models: soloAugmented,
         routeCapabilities,
         capabilityRank,
@@ -277,6 +279,7 @@ async function handleChatCombo(body, modelStr, comboModels, context) {
   log.info("CHAT", `Combo "${modelStr}" with ${models.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
   return handleComboChat({
     body, models, comboLookup, capabilityRank, routeCapabilities, deferUnsupported,
+    streamThinking: context.streamThinking && !context.path,
     handleSingleModel: withCapacityAdapterStripping(
       (b, m, defer) => handleSingleModelChat(b, m, defer ? { ...child, deferUnsupported: defer } : child),
       adapterAdded

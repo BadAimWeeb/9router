@@ -10,6 +10,9 @@ import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
 import { peekStreamForContent, reconstructStream, isNoRetryFinish } from "./emptyFailover.js";
+import { buildStreamErrorBytes } from "../utils/streamHelpers.js";
+import { SSE_HEADERS_CORS } from "../utils/sseConstants.js";
+import { FORMATS } from "../translator/formats.js";
 import { requiresVisionWithTools } from "./mixedModality.js";
 import {
   getStickyComboModel,
@@ -31,16 +34,62 @@ function extractMemberRetryAtMs(errorBody, headers, now = Date.now()) {
 // Peek a 2xx combo response for real content. Returns null for non-SSE responses (leave
 // them untouched). For SSE, returns { outcome: "content"|"empty", finishReason, response }
 // where `response` is a faithful replay of the original stream (head buffer + live reader).
-async function peekComboResponse(result, log) {
+async function peekComboResponse(result, thinking) {
   const ct = (result.headers.get("content-type") || "").toLowerCase();
   if (!result.body || !ct.includes("text/event-stream")) return null;
-  const peeked = await peekStreamForContent(result.body);
+  const peeked = await peekStreamForContent(result.body, { onThinking: thinking?.emit, signal: thinking?.signal });
   const response = new Response(reconstructStream(peeked.head, peeked.reader, peeked.pendingRead), {
     status: result.status,
     statusText: result.statusText,
     headers: result.headers,
   });
   return { outcome: peeked.outcome, finishReason: peeked.finishReason, timedOut: peeked.timedOut, response };
+}
+
+// Once thinking is visible, the HTTP status is committed, but the candidate is
+// not. Only the selected response may supply the terminal frames and usage.
+function streamComboThinking(options) {
+  const encoder = new TextEncoder();
+  const channel = new TransformStream();
+  const writer = channel.writable.getWriter();
+  let last;
+  const abort = new AbortController();
+  writer.closed.catch(error => abort.abort(error));
+  return new Promise((resolve, reject) => {
+    const emit = async frame => {
+      if (!last) resolve(new Response(channel.readable, { headers: SSE_HEADERS_CORS }));
+      last = frame;
+      await writer.write(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+    };
+    const thinking = {
+      emit,
+      signal: abort.signal,
+      async retry() {
+        if (!last) return;
+        const { id, object, created, model, choices: [choice] } = last;
+        const key = choice.delta.reasoning_content ? "reasoning_content" : "reasoning";
+        await emit({ id, object, created, model, choices: [{ index: 0, finish_reason: null,
+          delta: { [key]: "\n\n[9Router: Attempt failed. Trying the next model.]\n\n" } }] });
+      },
+    };
+    runComboChat(options, thinking).then(async result => {
+      if (!last) {
+        await writer.close();
+        return resolve(result);
+      }
+      if (abort.signal.aborted) return result.body?.cancel();
+      if (!result.ok || !result.body || !result.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) {
+        await result.body?.cancel();
+        await writer.write(buildStreamErrorBytes(result.ok ? 502 : result.status, "Combo could not complete the stream", FORMATS.OPENAI));
+        return writer.close();
+      }
+      writer.releaseLock();
+      await result.body.pipeTo(channel.writable);
+    }).catch(error => {
+      if (!last) reject(error);
+      else if (!abort.signal.aborted) writer.abort(error).catch(() => {});
+    });
+  });
 }
 
 // Prefixes used when flattening tool turns into plain prose for panel models.
@@ -397,6 +446,7 @@ export function isZeroContentResponse(data) {
  * @param {number|string} [options.comboStickyLimit=1] - Requests per combo model before switching
  * @param {boolean} [options.autoSwitch=true] - Capability auto-switching
  * @param {boolean} [options.checkEmpty=true] - Chat-specific content checks on successful responses
+ * @param {boolean} [options.streamThinking=false] - Show provisional thinking and retry notices for Chat Completions
  * @param {Object} [options.comboLookup] - Combo members by name for this request
  * @param {Function} [options.capabilityRank] - Shared adapter and routing rank for this branch
  * @param {Function} [options.deferUnsupported] - Queue last-resort attempts behind capable siblings
@@ -408,7 +458,14 @@ export function isZeroContentResponse(data) {
  * @param {Map} [options.routeCapabilities] - Resolved capability overrides by route
  * @returns {Promise<Response>}
  */
-export async function handleComboChat({
+export async function handleComboChat(options) {
+  if (options.streamThinking && options.body?.stream === true && options.checkEmpty !== false) {
+    return streamComboThinking(options);
+  }
+  return runComboChat(options);
+}
+
+async function runComboChat({
   body,
   models,
   handleSingleModel,
@@ -427,7 +484,7 @@ export async function handleComboChat({
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
   routeCapabilities = null,
-}) {
+}, thinking) {
   let rotatedModels = models;
   let activeStickyModel = null;
   const required = autoSwitch || routeCapabilities ? detectRequiredCapabilities(body) : null;
@@ -591,6 +648,8 @@ export async function handleComboChat({
       deferUnsupported(attempts.slice(i));
       break;
     }
+    thinking?.signal.throwIfAborted();
+    if (i > 0) await thinking?.retry();
     log.info("COMBO", `Trying model ${i + 1}/${attempts.length}: ${modelStr}`);
 
     try {
@@ -607,8 +666,9 @@ export async function handleComboChat({
         }
         let peeked = null;
         try {
-          peeked = await peekComboResponse(result, log);
+          peeked = await peekComboResponse(result, thinking);
         } catch (peekErr) {
+          thinking?.signal.throwIfAborted();
           // peekStreamForContent is written not to throw; if reconstruction/Response
           // construction ever does, result.body is already locked by getReader() and can no
           // longer be streamed. Returning `result` would hand the client a locked, unreadable

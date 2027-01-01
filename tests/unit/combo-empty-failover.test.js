@@ -325,6 +325,76 @@ describe("combo fall-through per client format (real combo.js + streaming pipeli
     "Anthropic Messages": { sourceFormat: FORMATS.CLAUDE },
     "OpenAI Responses": { sourceFormat: FORMATS.OPENAI_RESPONSES },
   };
+  describe("opt-in live combo thinking", () => {
+    const run = (responses, streamThinking = true) => handleComboChat({
+      body: { stream: true }, streamThinking, log: LOG,
+      models: responses.map((_, i) => `openai/m${i}`),
+      handleSingleModel: async (_body, model) => {
+        const frames = responses[Number(model.slice(-1))];
+        return frames instanceof Response ? frames : new Response(sseStream(frames), { headers: { "Content-Type": "text/event-stream" } });
+      },
+    });
+    const read = async reader => dec.decode((await reader.read()).value);
+
+    it("delivers thinking before a stalled attempt ends, then retries without its terminal frames", async () => {
+      let source;
+      const first = new Response(new ReadableStream({ start(controller) {
+        source = controller;
+        controller.enqueue(enc.encode(ROLE + REASONING));
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+      const reader = (await run([first, [ROLE, CONTENT, STOP, DONE]])).body.getReader();
+      expect(await read(reader)).toContain("thinking...");
+      source.enqueue(enc.encode(EMPTY_STOP + DONE));
+      source.close();
+      expect(await read(reader)).toContain("Trying the next model");
+      expect(await new Response(new ReadableStream({ async pull(controller) {
+        const { value, done } = await reader.read();
+        if (done) controller.close(); else controller.enqueue(value);
+      } })).text()).toBe(ROLE + CONTENT + STOP + DONE);
+    });
+
+    it("keeps split UTF-8, thinking and tool calls exactly once", async () => {
+      const text = REASONING.replace("thinking...", "thinking \u2603");
+      const bytes = enc.encode(ROLE + text + TOOL + DONE);
+      const first = new Response(new ReadableStream({ start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+      const out = await (await run([first, [CONTENT, DONE]])).text();
+      expect(out.match(/thinking \u2603/g)).toHaveLength(1);
+      expect(out.match(/call_1/g)).toHaveLength(1);
+      expect(out).not.toContain("Trying the next model");
+      expect(out).not.toContain("OK");
+    });
+
+    it("does not expose rejected thinking by default or retry a policy block", async () => {
+      const attempts = [[REASONING, EMPTY_STOP, DONE], [CONTENT, STOP, DONE]];
+      expect(await (await run(attempts, false)).text()).toBe(CONTENT + STOP + DONE);
+      const blocked = await (await run([[REASONING, FILTER_STOP, DONE], attempts[1]])).text();
+      expect(blocked).toContain("content_filter");
+      expect(blocked).not.toContain("Trying the next model");
+      expect(blocked).not.toContain("OK");
+    });
+
+    it("ends with a safe SSE error when the next provider fails after thinking", async () => {
+      const failed = Response.json({ error: { message: "private upstream detail" } }, { status: 429 });
+      const out = await (await run([[REASONING, EMPTY_STOP, DONE], failed])).text();
+      expect(out).toContain('"error"');
+      expect(out).not.toContain("private upstream detail");
+      expect(out.match(/\[DONE\]/g)).toHaveLength(1);
+    });
+
+    it("cancels a stalled attempt when the client disconnects", async () => {
+      const cancel = vi.fn();
+      const first = new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(enc.encode(REASONING));
+      }, cancel }), { headers: { "Content-Type": "text/event-stream" } });
+      const reader = (await run([first, [CONTENT, DONE]])).body.getReader();
+      await read(reader);
+      await reader.cancel();
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    });
+  });
   for (const [name, fmt] of Object.entries(clients)) {
     describe(`${name} client`, () => {
       it("a good first member is committed — the next member is NOT called", async () => {

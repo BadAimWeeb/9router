@@ -115,6 +115,9 @@ export const PATCH = withDashboardAuth(async (request) => {
         (body.customPrompt !== undefined && typeof body.customPrompt !== "string")) {
       return NextResponse.json({ error: "Invalid custom prompt settings" }, { status: 400 });
     }
+    if ("comboStreamThinking" in body && typeof body.comboStreamThinking !== "boolean") {
+      return NextResponse.json({ error: "Combo thinking must be a boolean." }, { status: 400 });
+    }
     if ("nanoGptAutoSyncModels" in body && typeof body.nanoGptAutoSyncModels !== "boolean") {
       return NextResponse.json({ error: "NanoGPT model sync must be a boolean." }, { status: 400 });
     }
