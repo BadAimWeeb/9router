@@ -126,6 +126,7 @@ export async function beginAlibabaQuotaLogin(connection, provision) {
       server.close();
       if (attempt.browserId) closeBrowserLoginSession(attempt.browserId);
     }, 20_000);
+    let quotaError = "Alibaba did not send a usable console session. Return to 9Router and start the sign-in again.";
     try {
       const { token, apiKey } = await readCredentials(request, url, Boolean(provision));
       if (typeof token !== "string" || !token || token.length > MAX_BODY || /\s/.test(token)) throw new Error("Invalid console token.");
@@ -135,6 +136,7 @@ export async function beginAlibabaQuotaLogin(connection, provision) {
         if (!isCurrent()) throw new Error("Model Studio sign-in was canceled.");
         attempt.added = true;
       } else {
+        quotaError = "9Router could not save the Alibaba quota session. Check the server data directory and try again.";
         await connectAlibabaQuota(connection, token, isCurrent);
       }
       attempt.status = "connected";
@@ -144,7 +146,8 @@ export async function beginAlibabaQuotaLogin(connection, provision) {
       attempt.status = "failed";
       if (provision) attempt.error = error.code === "ALIBABA_SUBSCRIPTION_KEY" ? error.message
         : "Alibaba did not return a usable Model Studio API key. Retry or add a Studio key manually.";
-      response.writeHead(400).end(attempt.error || "Could not connect Alibaba quota. Return to 9Router and try again.");
+      else attempt.error = error.quotaLoginMessage || quotaError;
+      response.writeHead(400).end(attempt.error);
     } finally {
       clearTimeout(verification);
       server.close();

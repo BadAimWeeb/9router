@@ -27,6 +27,10 @@ function quota(used, total, time, unit) {
   return { used, total, unit, resetAt: date && Number.isFinite(date.getTime()) ? date.toISOString() : null };
 }
 
+function quotaVerificationError(message) {
+  return Object.assign(new Error(message), { quotaLoginMessage: message });
+}
+
 async function fetchQuota(connection, token) {
   const { provider } = connection;
   const domestic = provider === "alicode";
@@ -45,19 +49,30 @@ async function fetchQuota(connection, token) {
     data.queryFreeTierQuotaRequest = { models: models.map(({ id }) => id) };
   }
   const url = `https://${host}/cli/api.json?${new URLSearchParams({ action, product: "sfm_bailian", api })}`;
-  const response = await fetch(url, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000), cache: "no-store",
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    body: new URLSearchParams({ region, params: JSON.stringify({ Api: api, V: "1.0", Data: data }) }),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000), cache: "no-store",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      body: new URLSearchParams({ region, params: JSON.stringify({ Api: api, V: "1.0", Data: data }) }),
+    });
+  } catch (error) {
+    throw quotaVerificationError(error.name === "TimeoutError" ? "Alibaba quota verification timed out. Try again."
+      : "The 9Router server could not reach the Alibaba quota endpoint. Check server connectivity and try again.");
+  }
   if (response.status === 401) return { expired: true };
-  if (!response.ok) throw new Error("Alibaba console rejected the quota request.");
-  const outer = (await response.json())?.data;
+  if (!response.ok) throw quotaVerificationError(`Alibaba rejected the quota request (HTTP ${response.status}). Check that the signed-in account can view this plan's quota in Alibaba Console.`);
+  let outer;
+  try {
+    outer = (await response.json())?.data;
+  } catch {
+    throw quotaVerificationError("Alibaba returned a non-JSON quota response. Check whether quota loads in Alibaba Console.");
+  }
   const envelope = outer?.DataV2?.data ?? outer;
   if (/NotLogined|ConsoleNeedLogin/i.test(String(outer?.errorCode ?? envelope?.errorCode ?? ""))) return { expired: true };
   const payload = envelope?.data;
   if (outer?.success === false || envelope?.success === false || !payload || typeof payload !== "object") {
-    throw new Error("Alibaba did not return an authorized quota response.");
+    throw quotaVerificationError("Alibaba did not return an authorized quota response. Check whether quota loads for the signed-in account in Alibaba Console.");
   }
   const rows = new Map();
   if (coding) {
@@ -123,7 +138,7 @@ export async function disconnectAlibabaQuota(connectionId) {
 export async function connectAlibabaQuota(connection, token, isCurrent) {
   if (!supportsAlibabaQuota(connection)) throw Object.assign(new Error("Alibaba quota tracking is not available for this region."), { status: 400 });
   const result = await fetchQuota(connection, token);
-  if (result.expired) throw new Error("Alibaba rejected the console session.");
+  if (result.expired) throw quotaVerificationError("Alibaba rejected the console session during quota verification. Sign in again with the account that owns the plan.");
   const sealed = await saveAlibabaQuotaSession(connection, token, isCurrent);
   cacheAlibabaQuota(connection.id, { sealed, result, expiresAt: Date.now() + 60_000 });
 }

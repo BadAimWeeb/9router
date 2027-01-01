@@ -83,6 +83,29 @@ it.each([
   expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
 });
 
+it.each([
+  [false, () => {}, "did not send a usable console session"],
+  [true, () => new Response(null, { status: 401 }), "rejected the console session"],
+  [true, () => new Response("private-upstream-data", { status: 403 }), "HTTP 403"],
+  [true, () => new Response("private-upstream-data"), "non-JSON quota response"],
+  [true, () => Response.json({ data: { success: false, message: "private-upstream-data" } }), "did not return an authorized quota response"],
+  [true, () => Promise.reject(new Error("private-upstream-data")), "could not reach the Alibaba quota endpoint"],
+])("reports the quota login failure safely: token=%s, %s, %s", async (withToken, reply, message) => {
+  const { connection, callback } = await start("alitp-intl");
+  const upstream = vi.fn(reply);
+  vi.stubGlobal("fetch", upstream);
+  const response = await localFetch(callback, {
+    method: "POST", body: new URLSearchParams(withToken ? { access_token: "private-console-token" } : {}),
+  });
+  expect(response.status).toBe(400);
+  const status = login.getManagedAlibabaQuotaLogin(connection.id);
+  expect(status).toMatchObject({ status: "failed", error: expect.stringContaining(message) });
+  expect(await response.text()).toBe(status.error);
+  expect(status.error).not.toMatch(/private-(upstream-data|console-token)/);
+  expect(upstream).toHaveBeenCalledTimes(Number(withToken));
+  expect(await quota.hasAlibabaQuotaSession(connection)).toBe(false);
+});
+
 it("does not save a session if the operator cancels while quota authorization is pending", async () => {
   const { connection, callback } = await start("alitp-intl");
   let complete;
