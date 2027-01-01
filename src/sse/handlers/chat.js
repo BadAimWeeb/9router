@@ -421,11 +421,9 @@ async function handleSingleModelChat(body, modelStr, context, { requestedModel, 
     const chatSettings = await getSettings();
     const invalidCompaction = compactionError(body, provider, model, credentials, chatSettings);
     if (invalidCompaction) return errorResponse(400, invalidCompaction);
-    const headroomUrl = chatSettings.headroomEnabled ? await approvedHeadroomUrl(chatSettings.headroomUrl) : null;
-    const { active, presets } = chatSettings.customPromptConfig || {};
-    const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const keyFlags = resolveKeyFeatureFlags(keyRecord, chatSettings);
+    const headroomUrl = keyFlags.headroomEnabled ? await approvedHeadroomUrl(chatSettings.headroomUrl) : null;
     const nanoGptDefaults = provider === NANO_GPT_PAYG_PROVIDER ? chatSettings.nanoGptPaygProviderDefaults : null;
     const nanoGptModelId = nanoGptDefaults && stripThinkingSuffix(model);
     const nanoGptDefault = nanoGptModelId && Object.hasOwn(nanoGptDefaults, nanoGptModelId)
@@ -444,7 +442,7 @@ async function handleSingleModelChat(body, modelStr, context, { requestedModel, 
       apiKey,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
       rtkEnabled: keyFlags.rtkEnabled,
-      headroomEnabled: keyFlags.headroomEnabled && !!headroomUrl,
+      headroomEnabled: !!headroomUrl,
       headroomUrl,
       headroomFetch: directFetch,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,

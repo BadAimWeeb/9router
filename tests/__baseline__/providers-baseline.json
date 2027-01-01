@@ -1098,9 +1098,14 @@
   "chatgpt": {
     "baseUrl": "https://api.openai.com/v1/responses",
     "format": "openai-responses",
+    "thinkingFormat": "openai-responses",
     "headers": {
       "User-Agent": "9Router"
     }
+  },
+  "upstage": {
+    "baseUrl": "https://api.upstage.ai/v1/chat/completions",
+    "format": "openai"
   },
   "pollinations": {
     "baseUrl": "https://gen.pollinations.ai/v1/chat/completions",

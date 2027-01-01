@@ -7,6 +7,7 @@ const previousSecret = process.env.JWT_SECRET;
 process.env.JWT_SECRET = randomUUID();
 const token = await new SignJWT({ authenticated: true })
   .setProtectedHeader({ alg: "HS256" })
+  .setIssuedAt()
   .setExpirationTime("1h")
   .sign(new TextEncoder().encode(process.env.JWT_SECRET));
 

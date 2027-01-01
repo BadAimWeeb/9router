@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { dashboardRequest } from "../auth/dashboardRequest.js";
 import { proxy } from "@/dashboardGuard";
@@ -15,6 +15,24 @@ import * as combos from "@/app/api/combos/route";
 import * as combo from "@/app/api/combos/[id]/route";
 import * as presets from "@/app/api/combos/presets/route";
 import { POST as resetPassword } from "@/app/api/auth/reset-password/route";
+
+const testData = vi.hoisted(() => {
+  const fs = process.getBuiltinModule("node:fs");
+  const { tmpdir } = process.getBuiltinModule("node:os");
+  const { join } = process.getBuiltinModule("node:path");
+  const path = fs.mkdtempSync(join(tmpdir(), "9router-dashboard-auth-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = path;
+  return { fs, path, previous };
+});
+
+afterAll(() => {
+  globalThis._dbAdapter?.instance?.close?.();
+  delete globalThis._dbAdapter;
+  testData.fs.rmSync(testData.path, { recursive: true, force: true });
+  if (testData.previous === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = testData.previous;
+});
 
 const db = vi.hoisted(() => ({
   getSettings: vi.fn(), updateSettings: vi.fn(), getApiKeys: vi.fn(), createApiKey: vi.fn(),

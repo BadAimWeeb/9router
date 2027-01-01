@@ -112,7 +112,9 @@ describe("what still works", () => {
 
   it("creates directly when the environment proxy is down", async () => {
     const requests = await startUpstream(accept);
-    process.env.HTTP_PROXY = "http://127.0.0.1:1";
+    const proxy = http.createServer();
+    process.env.HTTP_PROXY = await listen(proxy);
+    await new Promise(resolve => proxy.close(resolve));
     expect((await create()).success).toBe(true);
     expect(requests).toEqual(["POST"]);
   });

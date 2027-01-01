@@ -3,11 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fx = vi.hoisted(() => ({ fetch: vi.fn(), settings: {}, discovery: null }));
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: fx.fetch }));
-vi.mock("@/lib/db/repos/settingsRepo.js", () => ({
+vi.mock("@/lib/db/repos/settingsRepo.js", async (original) => ({
+  ...await original(),
+  getPasswordSessionVersion: async () => null,
   getSettings: async () => fx.settings,
   updateSettings: async (patch) => Object.assign(fx.settings, typeof patch === "function" ? patch(fx.settings) : patch),
 }));
-vi.mock("@/lib/db/helpers/kvStore.js", () => ({ makeKv: () => ({ get: async () => null, set: async () => {} }) }));
+vi.mock("@/lib/db/helpers/kvStore.js", async (original) => ({
+  ...await original(),
+  makeKv: () => ({ get: async () => null, set: async () => {} }),
+  makeExpiringKeys: () => ({ get: async () => null }),
+}));
 vi.mock("@/lib/usageDb.js", () => ({
   appendRequestLog: async () => {}, saveRequestDetail: async () => {}, saveRequestUsage: async () => {},
   trackPendingRequest: () => null,

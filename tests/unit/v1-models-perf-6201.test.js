@@ -9,7 +9,7 @@ const catalogFile = path.join(dataDir, "model-catalog.json");
 fs.writeFileSync(
   catalogFile,
   JSON.stringify({
-    v: 3,
+    v: 4,
     models: { "glm:glm-4.6v": { vision: true } },
     providers: { glm: { "glm-4.6v": { contextWindow: 200000, maxOutput: 65536 } } },
     prices: { "glm:glm-4.6v": { input: 1, output: 2 } },
